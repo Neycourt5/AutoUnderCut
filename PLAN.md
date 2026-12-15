@@ -52,6 +52,20 @@ The trading rules (v1.0.0.77) already match the request: food and potions are th
   - The update-limit unwind left a pending fill-only request set.
   - Not changed: a refused visit on a buy leg still waits the 10-minute travel deadline (only the scouting legs detect a refusal after a minute). With the count fixed, that costs two waits before a region is closed.
 
+## Publication
+
+- [x] Commits eea3706, f0de18d, 82a661a, 4ab19cf and 7055bfa pushed to origin/main on 2026-12-15. Build workflow 49569099007 succeeded on 7055bfa (Windows runner: tests, then the plugin build).
+- [ ] **Tag `v1.0.0.78` is not pushed, so nothing is released and the installer still serves 1.0.0.77.** The session that did this work could push branches, but its push of the tag was refused (HTTP 403, twice; not retried further). The release workflow runs only on a `v*` tag push. To publish, from any clone with normal access:
+
+  ```text
+  git fetch origin
+  git tag -a v1.0.0.78 origin/main -m "v1.0.0.78: run overnight, shop Europe, fill every retainer"
+  git push origin v1.0.0.78
+  ```
+
+  Push the tag only. Do not create the release by hand on GitHub first: the workflow creates it, and fails if it already exists.
+- [ ] After the release workflow finishes: check that the public latest `repo.json` and the ZIP manifest report 1.0.0.78 / API 15 with the install and update URLs unchanged, and record it here.
+
 ## Not done
 
 - No re-login. A disconnect, a maintenance kick or a data center visit that ends at the title screen still ends the night. Lifestream exposes `ConnectAndLogin`, which could bring the character back; it was left out because logging in unattended is a larger decision than recovering a menu.
