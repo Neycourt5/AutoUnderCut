@@ -57,16 +57,14 @@ The trading rules (v1.0.0.77) already match the request: food and potions are th
 - [x] Commits eea3706, f0de18d, 82a661a, 4ab19cf and 7055bfa pushed to origin/main on 2026-12-15. Build workflow 49569099007 succeeded on 7055bfa (Windows runner: tests, then the plugin build).
 - [x] **v1.0.0.78 was tagged but never released.** The session that did this work could push branches but not tags, so the user pushed the tag. It points at d7c274b, a commit whose message carries the skip-CI marker, and GitHub does not start push workflows for such a commit, tag pushes included. No release exists for it and the installer still served 1.0.0.77. The tag is left in place (published tags are not replaced).
 - [x] The version is 1.0.0.79, with the same code, on a commit without the marker.
-- [ ] Push the tag, from a clone with normal access. Tag before any commit that carries the skip-CI marker is added to main:
-
-  ```text
-  git fetch origin
-  git tag -a v1.0.0.79 origin/main -m "v1.0.0.79: run overnight, shop Europe, fill every retainer"
-  git push origin v1.0.0.79
-  ```
-
-  Push the tag only. Do not create the release by hand on GitHub first: the workflow creates it, and fails if it already exists.
-- [ ] After the release workflow finishes: check that the public latest `repo.json` and the ZIP manifest report 1.0.0.79 / API 15 with the install and update URLs unchanged, and record it here.
+- [x] The user pushed annotated tag v1.0.0.79 at 93dad48 on 2026-12-15. Release workflow 49639680497 succeeded; Build 49638533871 had succeeded on the same commit.
+- [x] Verified 2026-12-15 from the public download URLs:
+  - the latest release is v1.0.0.79, published 20:29 UTC, not a draft or prerelease;
+  - the public latest `repo.json` and the ZIP manifest report 1.0.0.79 / API 15, with the install and update URLs unchanged;
+  - both DLLs and the manifest are at the ZIP root;
+  - the ZIP is 839,064 bytes, and its SHA-256 matches GitHub's digest: 73D6427CC8097CBB2C7AE96E82F347088F12B7811855EA46B71B34BE2450ABC1.
+- Ready through the Dalamud installer.
+- For next time: tag the release commit first and record the publication afterwards. A tag on a commit whose message carries the skip-CI marker starts no workflow.
 
 ## Not done
 
