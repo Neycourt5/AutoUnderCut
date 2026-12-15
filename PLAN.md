@@ -27,7 +27,7 @@ The trading rules (v1.0.0.77) already match the request: food and potions are th
 - [x] **Unattended recovery, shopping side** (`ProcurementController.ResolveUnconfirmedPurchase`, `LeaveUnresolvedPurchase`).
   - Wallet and bag count both exactly where they were before the request: nothing was bought. The listing is excluded for the rest of the trip and the route carries on. A second one on the same trip sends the character home.
   - Anything else (the wallet moved, an exception while waiting, lost state): nothing more is bought on that trip, the character goes home, nothing is written to the ledger, and the next trip plans from the bags and the wallet.
-  - More than `UnattendedRecoveryAttempts` unresolved purchases with none confirmed in between stops shopping as before.
+  - More than `UnattendedRecoveryAttempts` unconfirmed purchases of either kind with none confirmed in between stops shopping. The stop is made by `TryAutomaticStart` once the character is home, so retainer checks carry on.
 - [x] **Europe** (`WorldDirectory`, new in Core).
   - Data centers and regions are read from the game's World sheet (`WorldRegionGroup` 2 = North America, 3 = Europe) with a built-in table as fallback. The route planner groups by real data center: home data center, then the home region, then the other region.
   - Price hints and the 30-minute scans ask Universalis for each region separately; one failing does not lose the other.
@@ -38,10 +38,19 @@ The trading rules (v1.0.0.77) already match the request: food and potions are th
 - [x] Config v47: both new features on; a `ProcurementTargetSaleSlots` the user changed from 60 is kept and `MatchSaleSlotsToRetainers` stays off for it. `PriorityWorldsPerTrip` may now go to 64.
 - [x] Dashboard: the other-region checkbox and retry hours, the recovery checkbox and attempts, the retainer-count checkbox with what the last check counted.
 - [x] README: a "Running overnight" section, and the statements about stops, scopes and scans corrected.
-- [x] Tests: 678 pass (49 new since v77).
+- [x] Tests: 686 pass (57 new since v77).
   - Retainer recovery, purchase resolution and cross-region routes each run the production controller against the simulated game services.
   - The older route cases pin `CrossRegionShoppingEnabled = false`; the four cases that assert the old stop pin `UnattendedRecoveryEnabled = false`.
 - [x] Release build: 0 warnings, 0 errors, built here against the current Dalamud development files.
+- [x] Review follow-up before the tag. An independent read of the diff found these; each is fixed with a test that fails when the fix is reverted.
+  - Prices remembered from Europe were still compared, travelled to and bought after the setting was switched off or the breaker opened (reproduced: 40,100 gil spent on Cerberus and Lich with the setting off). `IsHeldRegionWorld` now filters the comparison, and `DropHeldRegionWorlds` takes such worlds off a route in hand.
+  - A failed visit was attributed to the other region from where the character stood, so two busy home-region worlds retried from Europe closed Europe for 6 hours. It is judged from home now.
+  - Any arrival reset the failed-visit count, so a buy route alternating regions never closed an unreachable Europe. Only an arrival in the other region resets it.
+  - `StartNow` refilled the recovery attempts, and shopping calls it after every trip. `ResetRecoveryBudget` is now separate and only a Start the user pressed calls it.
+  - An unconfirmed listing left its purchase entry pending, so a run that carried on could list the same quantity again from other stock of that item. `WriteOffUnconfirmedListing` counts it as listed first.
+  - Unconfirmed purchases that took no gil were bounded per trip only, so a broken purchase window meant a trip out and back all night.
+  - The update-limit unwind left a pending fill-only request set.
+  - Not changed: a refused visit on a buy leg still waits the 10-minute travel deadline (only the scouting legs detect a refusal after a minute). With the count fixed, that costs two waits before a region is closed.
 
 ## Not done
 

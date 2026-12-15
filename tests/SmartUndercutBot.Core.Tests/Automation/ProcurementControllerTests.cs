@@ -1049,6 +1049,41 @@ public sealed class ProcurementControllerTests
     }
 
     [Fact]
+    public void WhenNothingIsEverConfirmedShoppingStopsAtHomeAfterAFewTrips()
+    {
+        // No gil is lost when a purchase takes nothing, but travelling out to fail
+        // again all night is no use either. The count runs across trips.
+        using var run = new Route();
+        run.Config.Current.EnableStockAutomation();
+        var attempts = run.Config.Current.UnattendedRecoveryAttempts;
+        var gil = run.Game.Gil;
+        var trips = 0;
+        for (; trips < 20 && !run.Controller.RequiresManualRestart; trips++)
+        {
+            run.Game.World = "Siren";
+            run.Game.BellOpen = true;
+            run.Game.Commands.Clear();
+            run.Controller.RunNow();
+            for (var i = 0; i < 2_000 && run.Controller.IsActive; i++)
+            {
+                var last = run.Game.Commands.LastOrDefault();
+                if (last == "/li Cactuar") run.Game.World = "Cactuar";
+                if (last == "/li Siren") run.Game.World = "Siren";
+                run.Tick(2);
+            }
+            Assert.False(run.Controller.RequiresManualRestart);
+            Assert.Equal("Siren", run.Game.World);
+            run.Repricing.IsActive = false;
+            run.Tick(2);
+        }
+        Assert.True(run.Controller.RequiresManualRestart);
+        Assert.Contains("SHOPPING STOPPED", run.Controller.Status.Detail);
+        Assert.Equal(attempts + 1, run.Game.Purchases);
+        Assert.Equal(attempts + 1, trips);
+        Assert.Equal(gil, run.Game.Gil);
+    }
+
+    [Fact]
     public void RunningOutOfGilMidRouteReturnsHomeToCollectRetainerSales()
     {
         using var run = new Route();

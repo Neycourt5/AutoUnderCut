@@ -80,6 +80,8 @@ with **Recover by itself when left running** on (Home, default on) they no longe
   half-finished step is looked at again rather than assumed.
 - A new listing is never confirmed, or a bag fill is aborted: bag filling waits
   (5 minutes, longer each time in a row), a full check runs, and filling resumes.
+  The unconfirmed stack is counted as listed so the same quantity cannot go up
+  twice; if it turns out to be still in the bags, list it by hand.
 - The per-session update limit is reached: the pass returns to the bell and the
   next scheduled check runs, instead of ending with the sell list open.
 - A purchase is never confirmed. If no gil left the wallet and nothing reached the
@@ -89,9 +91,11 @@ with **Recover by itself when left running** on (Home, default on) they no longe
   goes home, and the next trip plans from the bags and wallet as they then are.
 
 Recovery is bounded. After **Recovery attempts before stopping for good** (5) in a
-row without a finished pass, a validated new listing or a confirmed purchase, the
-old stop applies. **Stop all automation** and `/sub stop` always stop; closing the
-bell list no longer does. Moving the character or logging out still stops the
+row without a finished pass or a validated new listing, the old stop applies. After
+that many unconfirmed purchases in a row with none going through, shopping stops
+once the character is home, and the retainer checks carry on. Only a Start you
+press gives the attempts back. **Stop all automation** and `/sub stop` always
+stop; closing the bell list no longer does. Moving the character or logging out still stops the
 retainer loop, and the plugin does not log back in after a disconnect or
 maintenance.
 
@@ -102,7 +106,8 @@ price scans, after the home region. Which worlds belong to which data center and
 region is read from the game's own world list. Travel there goes through
 Lifestream's data center visit, so Lifestream needs data center travel allowed.
 If travel to the other region fails to start twice in a row, that region is left
-out for 6 hours (configurable) and shopping continues at home. A full circuit
+out for 6 hours (configurable) and shopping continues at home. While a region is
+left out or the setting is off, prices remembered from it are not bought either. A full circuit
 still checkpoints after 31 worlds, so Europe is usually priced on the circuit
 after the North American one; targeted trips go straight to whichever world the
 price memory shows cheap, in either region.

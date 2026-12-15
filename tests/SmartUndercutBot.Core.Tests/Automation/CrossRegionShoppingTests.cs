@@ -195,10 +195,8 @@ public sealed class CrossRegionShoppingTests
     }
 
     [Fact]
-    public void AHomeRegionArrivalBetweenTwoFailedEuropeanVisitsDoesNotResetTheCount()
+    public void TwoFailedEuropeanVisitsCloseEuropeAndNothingEuropeanIsTriedAfterwards()
     {
-        // Europe will not load at all. Whatever order the worlds come in, two failed
-        // visits to it close it, and nothing European is tried after that.
         using var run = Europe();
         foreach (var world in WorldDirectory.Default.ShoppingWorlds("Siren", true).Where(European))
             run.Game.CongestedWorlds.Add(world);
@@ -206,6 +204,44 @@ public sealed class CrossRegionShoppingTests
 
         Assert.False(run.Controller.CrossRegionShoppingActive);
         Assert.Equal(2, run.Game.GatewayRequests.Count(x => European(x.World)));
+        Assert.Equal("Siren", run.Game.World);
+    }
+
+    [Fact]
+    public void AHomeRegionStopBetweenTwoFailedEuropeanStopsDoesNotResetTheCount()
+    {
+        // A buy route orders its stops by profit, so regions alternate: Cerberus,
+        // Cactuar, Lich. Europe stops loading once the circuit has been priced.
+        using var run = Europe();
+        run.Game.AutomaticPurchaseConfirmation = true;
+        run.Game.Gil = 1_000_000;
+        run.Game.LiveProvider = (world, item) => world switch
+        {
+            "Siren" => [new(0, item, 11, 21, 2_000, 99, true, 0)],
+            "Cerberus" => [new(0, item, 10, 20, 900, 20, true, 45)],
+            "Cactuar" => [new(0, item, 13, 23, 1_000, 20, true, 50)],
+            "Lich" => [new(0, item, 12, 22, 1_100, 20, true, 55)],
+            _ => [],
+        };
+        run.Controller.RunNow();
+        var europeClosed = false;
+        for (var i = 0; i < 40_000 && run.Controller.IsActive; i++)
+        {
+            if (!europeClosed && run.Controller.State == ProcurementState.WaitingBeforeWorldTravel &&
+                run.Log.Messages.Any(x => x.Contains("SCOUT COMPARISON")))
+            {
+                europeClosed = true;
+                foreach (var world in WorldDirectory.Default.ShoppingWorlds("Siren", true).Where(European))
+                    run.Game.CongestedWorlds.Add(world);
+            }
+            run.Tick(2);
+        }
+
+        Assert.True(europeClosed);
+        var stops = run.Log.Messages.Where(x => x.StartsWith("SKIPPED WORLD") || x.StartsWith("PURCHASED")).ToArray();
+        Assert.True(stops.Length == 3 && stops[0].Contains("Cerberus") && stops[1].Contains("Cactuar") &&
+            stops[2].Contains("Lich"), string.Join(" | ", stops));
+        Assert.False(run.Controller.CrossRegionShoppingActive);
         Assert.Equal("Siren", run.Game.World);
     }
 }
