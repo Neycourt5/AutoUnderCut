@@ -165,6 +165,11 @@ public sealed class Configuration : IPluginConfiguration
     // same recovery has failed UnattendedRecoveryAttempts times in a row.
     public bool UnattendedRecoveryEnabled { get; set; } = true;
     public int UnattendedRecoveryAttempts { get; set; } = 5;
+    // Keep every retainer stocked however many there are: the number of sale slots
+    // to fill follows what the last full retainer check counted (20 a retainer)
+    // instead of ProcurementTargetSaleSlots, which then only covers the time before
+    // the first check. Off, the fixed number is the limit again.
+    public bool MatchSaleSlotsToRetainers { get; set; } = true;
     // The same freshness limit applies to reusing a quote and approving a buy.
     public int HomePriceMaxAgeMinutes { get; set; } = 30;
     // The home price is the resale anchor, so it is kept fresh - and a retainer pass
@@ -818,6 +823,9 @@ public sealed class Configuration : IPluginConfiguration
             // by the route planner as soon as it sees the larger world list.
             CrossRegionShoppingEnabled = true;
             UnattendedRecoveryEnabled = true;
+            // A limit someone chose is kept; the untouched default of 60 (three
+            // retainers) gives way to the real retainer count.
+            MatchSaleSlotsToRetainers = ProcurementTargetSaleSlots == 60;
             Version = 47;
         }
         Version = Math.Max(Version, 47);

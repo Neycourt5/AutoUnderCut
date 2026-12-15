@@ -89,6 +89,9 @@ public sealed partial class ProcurementController : IDisposable
     private int worldIndex;
     private int orderIndex;
     private int inventoryBefore;
+    private uint gilBeforePurchase;
+    private int unconfirmedPurchasesThisTrip;
+    private int unresolvedPurchasesSinceConfirmed;
     private int lastScannedFreeSaleSlots = -1;
     private uint lastScannedBudget;
     private ProcurementRunMode runAfterScan;
@@ -297,6 +300,7 @@ public sealed partial class ProcurementController : IDisposable
         resumeStoppedRouteAt = DateTimeOffset.MaxValue;
         retryReturnHome = false;
         ownsRetainerPause = false;
+        unresolvedPurchasesSinceConfirmed = 0;
         nextAutomaticScan = timeProvider.GetUtcNow();
         lastScannedFreeSaleSlots = -1;
         lastScannedBudget = 0;
@@ -442,6 +446,7 @@ public sealed partial class ProcurementController : IDisposable
         confirmedPurchases = 0;
         purchaseConfirmations = 0;
         skippedPurchases = 0;
+        unconfirmedPurchasesThisTrip = 0;
         gilSpent = 0;
         State = ProcurementState.ScanningUniversalis;
         detail = priorityShopping
@@ -485,7 +490,7 @@ public sealed partial class ProcurementController : IDisposable
             // is awaiting confirmation. Its outcome must be checked by the user.
             if (State == ProcurementState.WaitingForPurchase)
             {
-                Halt($"PURCHASE OUTCOME UNKNOWN: {ex.Message}. Check inventory before restarting.");
+                LeaveUnresolvedPurchase($"PURCHASE OUTCOME UNKNOWN: {ex.Message}.");
                 return;
             }
             retryReturnHome = activeRunMode != ProcurementRunMode.None &&
@@ -684,7 +689,7 @@ public sealed partial class ProcurementController : IDisposable
         // portfolio can tier owned stock on real demand rather than assuming the
         // worst about everything that is not pinned.
         priorityDemand = scanTask.Result;
-        var freeSaleSlots = repricing.LastKnownFreeSaleSlots ?? config.ProcurementTargetSaleSlots;
+        var freeSaleSlots = repricing.LastKnownFreeSaleSlots ?? TargetSaleSlots;
         var plannedSaleSlots = PlannedSaleSlots(freeSaleSlots);
         var freeInventorySlots = Math.Max(0, (int)market.FreeInventorySlots - config.ProcurementInventoryReserve);
         Plan = planner.BuildPlan(new(
@@ -797,6 +802,7 @@ public sealed partial class ProcurementController : IDisposable
         confirmedPurchases = 0;
         purchaseConfirmations = 0;
         skippedPurchases = 0;
+        unconfirmedPurchasesThisTrip = 0;
         successfulLiveScans = 0;
         failedLiveScans = 0;
         routeOutcome = string.Empty;
@@ -886,6 +892,7 @@ public sealed partial class ProcurementController : IDisposable
             confirmedPurchases = 0;
             purchaseConfirmations = 0;
             skippedPurchases = 0;
+            unconfirmedPurchasesThisTrip = 0;
             purchasedSlotsByItem.Clear();
         }
         finishedBargainSweeps.Clear();
@@ -1516,7 +1523,7 @@ public sealed partial class ProcurementController : IDisposable
             return;
         }
         if (currentOrder.IsFillOrder && ResaleBagSlots >= Math.Min(repricing.LastKnownFreeSaleSlots ?? 0,
-            configuration.Current.ProcurementTargetSaleSlots))
+            TargetSaleSlots))
         {
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: empty retainer slots are already covered; the lower fill margin no longer applies.");
             return;
@@ -1681,6 +1688,7 @@ public sealed partial class ProcurementController : IDisposable
         positionUnitsBeforePurchase = (ulong)CollectOwnedStock().Where(x => x.ItemId == live.ItemId)
             .Sum(x => (long)x.Quantity);
         inventoryBefore = market.GetInventoryCount(live.ItemId, live.IsHighQuality);
+        gilBeforePurchase = market.Gil;
         currentLiveListing = live;
         // Once submission begins, an exception cannot prove that the game did
         // not receive the request. Enter verification before crossing that boundary.
@@ -1697,7 +1705,7 @@ public sealed partial class ProcurementController : IDisposable
     {
         if (currentOrder is null || currentLiveListing is null)
         {
-            Halt("PURCHASE OUTCOME UNKNOWN: purchase state was lost. Check inventory before restarting.");
+            LeaveUnresolvedPurchase("PURCHASE OUTCOME UNKNOWN: purchase state was lost.");
             return;
         }
         var count = market.GetInventoryCount(currentLiveListing.ItemId, currentLiveListing.IsHighQuality);
@@ -1716,9 +1724,7 @@ public sealed partial class ProcurementController : IDisposable
             }
             if (timeProvider.GetUtcNow() < deadline)
                 return;
-            Halt($"PURCHASE OUTCOME UNKNOWN for {currentOrder.ItemName}: a request was submitted, " +
-                 $"but inventory did not confirm it before the timeout ({purchaseConfirmations} confirmation " +
-                 "prompt(s) answered). Procurement stopped to prevent a duplicate buy.");
+            ResolveUnconfirmedPurchase(count);
             return;
         }
 
@@ -1763,6 +1769,7 @@ public sealed partial class ProcurementController : IDisposable
         configuration.Save();
         gilSpent += (uint)Math.Min(purchaseCost, uint.MaxValue - gilSpent);
         confirmedPurchases++;
+        unresolvedPurchasesSinceConfirmed = 0;
         // Bulk part-stack buys can legitimately take longer than 20 minutes. The
         // watchdog measures stalled progress; home-quote freshness still applies.
         if (priorityShopping) comparisonBuyingStarted = timeProvider.GetUtcNow();
@@ -1790,6 +1797,76 @@ public sealed partial class ProcurementController : IDisposable
         if (!reuse && sessionPurchases > 1)
             EndListingSession(ListingSessionEndReason(actual, sweep));
         AdvanceOrder(repeatBargain: sweep, reuseSession: reuse);
+    }
+
+    /// <summary>
+    /// A purchase that the bags never confirmed. The wallet settles it: a market
+    /// purchase always takes gil, so a wallet and a bag count that both stand exactly
+    /// where they stood before the request mean nothing was bought, and the route
+    /// carries on without that listing. Anything else is left unresolved.
+    /// </summary>
+    private void ResolveUnconfirmedPurchase(int inventoryNow)
+    {
+        var order = currentOrder!;
+        var listing = currentLiveListing!;
+        var gilNow = market.Gil;
+        var waited = $"{purchaseConfirmations} confirmation prompt(s) answered";
+        if (configuration.Current.UnattendedRecoveryEnabled &&
+            gilNow == gilBeforePurchase && inventoryNow == inventoryBefore)
+        {
+            unconfirmedPurchasesThisTrip++;
+            // Never offered again on this trip, whatever the board keeps showing. The
+            // per-search exclusions are rebuilt from this set, so it has to go in both.
+            confirmedListingIds.Add((WorldName, listing.ListingId));
+            excludedListingIds.Add(listing.ListingId);
+            var message = $"PURCHASE NOT COMPLETED for {order.ItemName} on {WorldName}: no gil left the wallet " +
+                $"and nothing reached the bags before the timeout ({waited}), so the request did not go through.";
+            if (unconfirmedPurchasesThisTrip >= 2)
+            {
+                // Twice on one trip is the purchase window failing, not one listing.
+                EndListingSession("a purchase request went unanswered");
+                FinishShopping($"{message} That is the second one this trip; returning home instead of buying more.");
+                return;
+            }
+            EndListingSession("a purchase request went unanswered");
+            SkipCurrentOrder($"{message} Skipping that listing.");
+            return;
+        }
+        var spent = gilBeforePurchase >= gilNow ? gilBeforePurchase - gilNow : 0;
+        LeaveUnresolvedPurchase(
+            $"PURCHASE OUTCOME UNKNOWN for {order.ItemName}: a request was submitted, but inventory did not confirm " +
+            $"it before the timeout ({waited}; wallet down {spent:N0} gil, expected {GetPurchaseCost(listing):N0}).");
+    }
+
+    /// <summary>
+    /// Stop buying after a purchase whose result cannot be told. Unattended, the
+    /// trip ends and the character goes home: nothing more is bought on it, and the
+    /// next trip plans from the bags and the wallet as they then are, so the stack
+    /// in doubt is counted if it arrived. Otherwise shopping stays stopped until the
+    /// user has looked.
+    /// </summary>
+    private void LeaveUnresolvedPurchase(string reason)
+    {
+        // Bounded: if purchase after purchase ends this way with none confirmed in
+        // between, something is wrong that another trip will not fix.
+        unresolvedPurchasesSinceConfirmed++;
+        if (!configuration.Current.UnattendedRecoveryEnabled || activeRunMode == ProcurementRunMode.None ||
+            string.IsNullOrWhiteSpace(homeWorld) ||
+            unresolvedPurchasesSinceConfirmed > Math.Max(1, configuration.Current.UnattendedRecoveryAttempts))
+        {
+            Halt($"{reason} Procurement stopped to prevent a duplicate buy. Check inventory before restarting.");
+            return;
+        }
+        try
+        {
+            portfolioSummary = null;
+            FinishShopping($"{reason} No more is bought on this trip; returning home. " +
+                "The bags and the wallet are counted again before the next one.");
+        }
+        catch (Exception ex)
+        {
+            Halt($"{reason} Returning home failed ({ex.Message}). Check inventory before restarting.");
+        }
     }
 
     /// <summary>
@@ -2366,7 +2443,7 @@ public sealed partial class ProcurementController : IDisposable
         // exposure: gil can keep going into them while the cap still restrains
         // everything else.
         var bags = CollectBagStock().Where(x => !IsPreferredStock(x.ItemId)).ToArray();
-        if (Math.Min(repricing.LastKnownFreeSaleSlots ?? 0, config.ProcurementTargetSaleSlots) > bags.Sum(x => x.SaleSlots))
+        if (Math.Min(repricing.LastKnownFreeSaleSlots ?? 0, TargetSaleSlots) > bags.Sum(x => x.SaleSlots))
             return available;
 
         var wallet = ResaleStockPolicy.SpendableGil(market.Gil, config.ProcurementTravelReserve, true, 0);
@@ -2472,12 +2549,24 @@ public sealed partial class ProcurementController : IDisposable
     }
 
     /// <summary>
+    /// How many sale slots shopping aims to keep filled. With "match my retainers"
+    /// on, that is what the last full retainer check counted - twenty a retainer,
+    /// however many there are - so a fourth retainer is stocked like the first three
+    /// without touching a setting. Until a check has run, or with it off, the fixed
+    /// number applies.
+    /// </summary>
+    public int TargetSaleSlots => configuration.Current.MatchSaleSlotsToRetainers &&
+        repricing.LastKnownSaleSlotCapacity is > 0 and var observed
+            ? observed
+            : configuration.Current.ProcurementTargetSaleSlots;
+
+    /// <summary>
     /// The denominator for the portfolio percentages: the whole trading position,
     /// not one shopping run. Without this a single trip with three free slots would
     /// treat one dye as a third of the portfolio.
     /// </summary>
     private int PortfolioCapacitySlots() => Math.Max(
-        configuration.Current.ProcurementTargetSaleSlots,
+        TargetSaleSlots,
         (repricing.LastKnownFreeSaleSlots ?? 0) + repricing.ListedStock.Sum(x => x.SaleSlots));
 
     /// <summary>
@@ -2599,7 +2688,7 @@ public sealed partial class ProcurementController : IDisposable
 
     private int OrdinaryPurchaseSlots(int? freeSaleSlots = null)
     {
-        var free = Math.Min(freeSaleSlots ?? FreeSaleSlots, configuration.Current.ProcurementTargetSaleSlots);
+        var free = Math.Min(freeSaleSlots ?? FreeSaleSlots, TargetSaleSlots);
         var held = ResaleBagSlots;
         // Fill real vacancies first. Buffer shopping gets a separate, smaller
         // budget once bags can cover those vacancies.

@@ -106,6 +106,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     private int unattendedRecoveries;
     private int consecutiveFillAborts;
     private bool updateLimitReached;
+    // After a recovered error nothing is done until this time. An error that is
+    // thrown every frame would otherwise use up every attempt within a second.
+    private DateTimeOffset resumeAfterFaultAt;
     private int selectionAttempts;
     private DateTimeOffset retrySelectionAt;
     private DateTimeOffset nextBellInteractionAt;
@@ -384,6 +387,14 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
 
     private void OnFrameworkUpdate(IFramework _)
     {
+        if (resumeAfterFaultAt != default)
+        {
+            var paused = State is not (AutomationState.Halted or AutomationState.Faulted) &&
+                timeProvider.GetUtcNow() < resumeAfterFaultAt;
+            if (paused)
+                return;
+            resumeAfterFaultAt = default;
+        }
         try
         {
             Tick();
@@ -402,7 +413,14 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                     AutomationState.Halted or AutomationState.Faulted);
                 if (inRun && !RequiresManualRestart &&
                     TryRecoverUnattended($"The retainer pass hit an error ({ex.Message})."))
+                {
+                    // 4, 8, 16, 32, then 60 seconds: time for a window that was not
+                    // ready to become ready before the next attempt is spent.
+                    var pause = TimeSpan.FromSeconds(Math.Min(60, 2 << Math.Min(5, unattendedRecoveries)));
+                    resumeAfterFaultAt = timeProvider.GetUtcNow() + pause;
+                    stateDeadline += pause;
                     return;
+                }
             }
             catch (Exception recovery)
             {

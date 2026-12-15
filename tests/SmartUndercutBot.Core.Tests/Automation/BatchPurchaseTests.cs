@@ -132,6 +132,7 @@ public sealed class BatchPurchaseTests
     {
         using var run = Batch(5, 25);
         run.Game.AutomaticPurchaseConfirmation = false;
+        run.Config.Current.UnattendedRecoveryEnabled = false;
         run.Controller.RunNow();
         for (var i = 0; i < 2000 && run.Controller.IsActive; i++) run.Tick(2);
 
@@ -139,6 +140,24 @@ public sealed class BatchPurchaseTests
         Assert.Equal(1, run.Game.Purchases);
         run.Tick(3600);
         Assert.Equal(1, run.Game.Purchases);
+    }
+
+    [Fact]
+    public void WhenNothingIsEverConfirmedTheTripTriesTwiceAndGoesHome()
+    {
+        // The purchase window failing outright: no gil leaves and nothing arrives.
+        using var run = Batch(5, 25);
+        run.Game.AutomaticPurchaseConfirmation = false;
+        var gil = run.Game.Gil;
+        run.Controller.RunNow();
+        for (var i = 0; i < 2000 && run.Controller.IsActive; i++) run.Tick(2);
+
+        Assert.False(run.Controller.RequiresManualRestart);
+        Assert.Equal(2, run.Game.Purchases);
+        // Two different listings: the first is never asked for a second time.
+        Assert.Equal(2, run.Game.BoughtListingIds.Distinct().Count());
+        Assert.Equal(gil, run.Game.Gil);
+        Assert.Contains(run.Log.Messages, x => x.Contains("second one this trip"));
     }
 
     [Fact]

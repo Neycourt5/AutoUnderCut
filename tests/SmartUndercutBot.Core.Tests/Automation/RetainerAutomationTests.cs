@@ -608,6 +608,25 @@ public sealed class RetainerAutomationTests
     }
 
     [Fact]
+    public void AnErrorThrownEveryFrameDoesNotUseUpEveryAttemptAtOnce()
+    {
+        // A window that is not ready for a second or two throws on every frame.
+        using var run = new Session();
+        run.Game.ThrowOnEverySellListOpen = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 20 && run.Bot.UnattendedRecoveries == 0; i++) run.Tick();
+        Assert.Equal(1, run.Bot.UnattendedRecoveries);
+        // Sixty frames inside the same second: still one attempt, not five.
+        for (var i = 0; i < 60; i++) run.Tick(0);
+        Assert.Equal(1, run.Bot.UnattendedRecoveries);
+        Assert.False(run.Bot.RequiresManualRestart);
+        // It clears, and the pass then runs to the end.
+        run.Game.ThrowOnEverySellListOpen = false;
+        run.CompletePass();
+        Assert.Equal(0, run.Bot.UnattendedRecoveries);
+    }
+
+    [Fact]
     public void AnErrorThatNeverClearsStillEndsInAStop()
     {
         using var run = new Session();

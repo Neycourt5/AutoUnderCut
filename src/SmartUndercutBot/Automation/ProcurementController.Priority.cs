@@ -359,7 +359,7 @@ public sealed partial class ProcurementController
     private ProcurementPlan TopUpEmptySaleSlots(ProcurementPlan compared, IReadOnlyList<ProcurementMarketItem> markets)
     {
         var config = configuration.Current;
-        var uncovered = Math.Max(0, Math.Min(repricing.LastKnownFreeSaleSlots ?? 0, config.ProcurementTargetSaleSlots) - ResaleBagSlots);
+        var uncovered = Math.Max(0, Math.Min(repricing.LastKnownFreeSaleSlots ?? 0, TargetSaleSlots) - ResaleBagSlots);
         var free = Math.Min(AvailablePurchaseSlots(), uncovered) - compared.Orders.Count;
         if (free <= 0 || config.ProcurementFillRoiPercent >= config.ProcurementMinimumRoiPercent)
             return compared;

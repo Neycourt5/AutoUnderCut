@@ -1,4 +1,62 @@
-# Current: Phase 2, the user's nine decisions (v1.0.0.77)
+# Current: v1.0.0.78 run overnight, shop Europe, fill every retainer
+
+On 2026-12-15 the user asked for a full review aimed at one thing: leave it running overnight and have it keep making gil. It should travel, buy deals, keep every retainer stocked (however many there are) and listing the whole time, on food, potions and other high-volume stock. They added that travel to Europe is now possible, and said to make whatever changes were needed and push them.
+
+## What the review found
+
+The trading rules (v1.0.0.77) already match the request: food and potions are the preferred core, bag refills come before shopping, a sale brings the next check forward, and the whole wallet is reinvested. What stood between that and an unattended night was not the economics but the stops:
+
+- [x] The summoning-bell list closing between two checks halted scheduled runs until Start was pressed.
+- [x] Any exception in a retainer pass latched `Faulted` for the night.
+- [x] A new listing the game did not confirm, and every aborted bag fill, latched `RequiresManualRestart`.
+- [x] Reaching `MaximumUpdatesPerSession` called `Complete` with the sell list open and nothing scheduled, so the loop never ran again.
+- [x] A purchase the bags did not confirm in 30 s latched shopping with the character standing at a foreign market board. Nothing at home was repriced or restocked until morning.
+- [x] Shopping only knew North America: a hard-coded 31-world list, with data centers assumed to be eight-world blocks of it.
+- [x] The stock target was a fixed 60 sale slots, which is three retainers.
+
+## Work checklist
+
+- [x] **Unattended recovery, retainer side** (`AutomationController`).
+  - `TryRecoverUnattended` returns to the bell through the existing `RecoveringRetainerInterface` state and starts a fresh pass. A fresh pass re-reads listings, prices, gil and bag counts, so an unanswered price or gil request is seen done or made again.
+  - Used for: bell closed while waiting, an exception during a run, an unconfirmed new listing, and an action left "needing server verification".
+  - An aborted bag fill no longer latches. Free slots become unknown so no fill restarts straight away, a full check follows after 5 minutes (longer each time in a row, 30 at most), and filling resumes.
+  - The update limit unwinds to the bell and takes the next scheduled run.
+  - Bounded by `UnattendedRecoveryAttempts` (5). A finished pass clears the count. Aborted fills are counted on their own and cleared only by a listing that went up at a validated price, so full checks in between cannot let a failing fill repeat for ever.
+  - After a recovered exception nothing runs for 4, 8, 16, 32, then 60 seconds, so an error thrown every frame cannot use up every attempt in one second.
+  - A deliberate Stop is never undone. Movement and logout still stop the loop.
+- [x] **Unattended recovery, shopping side** (`ProcurementController.ResolveUnconfirmedPurchase`, `LeaveUnresolvedPurchase`).
+  - Wallet and bag count both exactly where they were before the request: nothing was bought. The listing is excluded for the rest of the trip and the route carries on. A second one on the same trip sends the character home.
+  - Anything else (the wallet moved, an exception while waiting, lost state): nothing more is bought on that trip, the character goes home, nothing is written to the ledger, and the next trip plans from the bags and the wallet.
+  - More than `UnattendedRecoveryAttempts` unresolved purchases with none confirmed in between stops shopping as before.
+- [x] **Europe** (`WorldDirectory`, new in Core).
+  - Data centers and regions are read from the game's World sheet (`WorldRegionGroup` 2 = North America, 3 = Europe) with a built-in table as fallback. The route planner groups by real data center: home data center, then the home region, then the other region.
+  - Price hints and the 30-minute scans ask Universalis for each region separately; one failing does not lose the other.
+  - Travel uses Lifestream `TPAndChangeWorld` with the data-center-transfer flag. `/li <world>` and `ChangeWorld` only accept the home region's worlds, so they are not used for the other region.
+  - Two failed starts in a row drop the other region for `CrossRegionRetryHours` (6); shopping continues at home.
+  - `CrossRegionShoppingEnabled` defaults to on. A European home character gets the mirror image.
+- [x] **Every retainer.** `LastKnownSaleSlotCapacity` is 20 times the retainers a full check visited. `ProcurementController.TargetSaleSlots` uses it in place of `ProcurementTargetSaleSlots` when `MatchSaleSlotsToRetainers` is on.
+- [x] Config v47: both new features on; a `ProcurementTargetSaleSlots` the user changed from 60 is kept and `MatchSaleSlotsToRetainers` stays off for it. `PriorityWorldsPerTrip` may now go to 64.
+- [x] Dashboard: the other-region checkbox and retry hours, the recovery checkbox and attempts, the retainer-count checkbox with what the last check counted.
+- [x] README: a "Running overnight" section, and the statements about stops, scopes and scans corrected.
+- [x] Tests: 678 pass (49 new since v77).
+  - Retainer recovery, purchase resolution and cross-region routes each run the production controller against the simulated game services.
+  - The older route cases pin `CrossRegionShoppingEnabled = false`; the four cases that assert the old stop pin `UnattendedRecoveryEnabled = false`.
+- [x] Release build: 0 warnings, 0 errors, built here against the current Dalamud development files.
+
+## Not done
+
+- No re-login. A disconnect, a maintenance kick or a data center visit that ends at the title screen still ends the night. Lifestream exposes `ConnectAndLogin`, which could bring the character back; it was left out because logging in unattended is a larger decision than recovering a menu.
+- A full circuit still checkpoints at 31 worlds, so Europe is normally priced on the circuit after the North American one. Targeted trips are not affected.
+
+## Validation boundary
+
+Nothing was run in the game. Unverified until the first session log:
+- Lifestream carrying a North American character to Chaos or Light through `TPAndChangeWorld`. This was read from Lifestream's source (2.6.2.0), where the lobby step looks the data center up by name across every region the lobby lists; it has not been watched working.
+- Whether the market board sells to a visitor from the other region exactly as it does to a visitor from another data center.
+- Each recovery path against the real retainer and market windows.
+- The World sheet's region numbers on the live client; the built-in table is used if fewer than two regions are found.
+
+# Completed: Phase 2, the user's nine decisions (v1.0.0.77)
 
 On 2026-11-01 the user answered the decision list from the review with "All recommendations". Each decision is implemented as recommended in the review report; the shipped values are listed below.
 

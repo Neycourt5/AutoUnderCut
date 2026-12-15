@@ -450,7 +450,26 @@ public sealed partial class DashboardWindow : Window
                 config.RepeatMaximumMinutes = maximumMinutes;
                 SaveConfiguration();
             }
-            ImGui.TextWrapped("The next interval is randomized within this range. Scheduled runs continue only while logged in, stationary, and the summoning-bell retainer list remains open.");
+            ImGui.TextWrapped("The next interval is randomized within this range. Scheduled runs continue only while logged in and standing at the summoning bell.");
+            var recover = config.UnattendedRecoveryEnabled;
+            if (ImGui.Checkbox("Recover by itself when left running (overnight)", ref recover))
+            {
+                config.UnattendedRecoveryEnabled = recover;
+                SaveConfiguration();
+            }
+            if (recover)
+            {
+                var attempts = config.UnattendedRecoveryAttempts;
+                if (InputInt("Recovery attempts before stopping for good", ref attempts, 1, 20))
+                {
+                    config.UnattendedRecoveryAttempts = attempts;
+                    SaveConfiguration();
+                }
+                ImGui.TextWrapped("If the bell list closes, a menu stalls, a pass hits an error or a new listing or purchase is never confirmed, the plugin goes back to the bell (or home from a shopping trip) and starts a fresh check, which re-reads listings, gil and bags before doing anything. It stops for good only after this many attempts in a row without a finished pass. Stop always stops it; closing the bell list no longer does." +
+                    (automation.UnattendedRecoveries > 0 ? $" Recoveries since the last finished pass: {automation.UnattendedRecoveries}." : string.Empty));
+            }
+            else
+                ImGui.TextWrapped("Off: a closed bell list, an unconfirmed listing or an unconfirmed purchase stops everything until Start is pressed.");
         }
 
         var writes = config.AllowAutomaticWrites;
@@ -1469,8 +1488,20 @@ public sealed partial class DashboardWindow : Window
                 config.ProcurementIntervalMinutes = interval;
                 configurationDirty = true;
             }
+            var matchRetainers = config.MatchSaleSlotsToRetainers;
+            if (ImGui.Checkbox("Fill every retainer I have (20 sale slots each)", ref matchRetainers))
+            {
+                config.MatchSaleSlotsToRetainers = matchRetainers;
+                configurationDirty = true;
+            }
+            ImGui.TextDisabled(matchRetainers
+                ? automation.LastKnownSaleSlotCapacity is > 0 and var capacity
+                    ? $"The last full retainer check counted {capacity / 20} retainer(s): shopping keeps {capacity} sale slots filled."
+                    : "Counted at the next full retainer check; the number below is used until then."
+                : "Off: the number below is the limit, however many retainers there are.");
             var targetSlots = config.ProcurementTargetSaleSlots;
-            if (InputInt("Maximum sale slots to fill", ref targetSlots, 1, 200))
+            if (InputInt(matchRetainers ? "Sale slots to fill before retainers are counted" : "Maximum sale slots to fill",
+                    ref targetSlots, 1, 200))
             {
                 config.ProcurementTargetSaleSlots = targetSlots;
                 configurationDirty = true;

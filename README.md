@@ -16,8 +16,10 @@ home to list them. Retainer checks repeat every 5 minutes by default, so sold
 slots are detected on the next check. Bag refills get priority before shopping.
 The default priority shopper checks recent home-world sales, then live home
 prices for every configured buyable flip with sufficient demand. Item priority
-comes first, then observed sales volume. It visits Aether, Primal, Crystal and
-Dynamis in that order, buying qualifying live deals during each visit. A home
+comes first, then observed sales volume. It visits the home data center first,
+then the rest of the home region (Aether, Primal, Crystal and Dynamis for a North
+American character), then the other region (Chaos and Light), buying qualifying
+live deals during each visit. A home
 bargain may be bought immediately when recent sales and another competing listing
 support the resale price. One purchase per item per world favors variety.
 
@@ -39,7 +41,8 @@ item row and opens it once. A visible results window is insufficient: the server
 must declare its listing count, matching listing packets must arrive, and the
 rows must settle. Every selected row, quantity, tax, budget and profit is checked
 again before the purchase packet. Inventory must confirm receipt within 30 seconds;
-explicit server rejection skips the order, while an unknown outcome stops buying.
+explicit server rejection skips the order. A purchase that is never confirmed is
+settled from the wallet (see **Running overnight** below).
 **Shopping > Recent live price comparisons** and the session log record each
 world's prices, quantities and decisions. Own retainers are excluded from resale
 comparisons. The older cached-deal plan and full live tour remain optional tools.
@@ -62,6 +65,52 @@ re-bought every trip until it crowds out everything else. One full target stack 
 always allowed, so an item with no stock can always be restocked. Bag-space
 reserves, per-item slot limits, minimum profit, and sale capacity still apply. If
 no deal qualifies, slots stay empty and another search runs later.
+
+### Running overnight (1.0.0.78)
+
+The loop is meant to be left running. Three things changed for that.
+
+**It recovers by itself.** These used to stop everything until Start was pressed;
+with **Recover by itself when left running** on (Home, default on) they no longer do:
+- The summoning-bell list closes while waiting for the next check: the bell is
+  opened again and the check runs.
+- A retainer pass hits an error, a menu stalls, or a price or gil request is never
+  answered: the plugin goes back to the bell and starts a fresh pass. A fresh pass
+  re-reads every listing, price, gil balance and bag count before acting, so a
+  half-finished step is looked at again rather than assumed.
+- A new listing is never confirmed, or a bag fill is aborted: bag filling waits
+  (5 minutes, longer each time in a row), a full check runs, and filling resumes.
+- The per-session update limit is reached: the pass returns to the bell and the
+  next scheduled check runs, instead of ending with the sell list open.
+- A purchase is never confirmed. If no gil left the wallet and nothing reached the
+  bags, the request did not go through: that listing is skipped for the trip and
+  shopping carries on, and a second one on the same trip sends the character home.
+  If the wallet did change, nothing more is bought on that trip, the character
+  goes home, and the next trip plans from the bags and wallet as they then are.
+
+Recovery is bounded. After **Recovery attempts before stopping for good** (5) in a
+row without a finished pass, a validated new listing or a confirmed purchase, the
+old stop applies. **Stop all automation** and `/sub stop` always stop; closing the
+bell list no longer does. Moving the character or logging out still stops the
+retainer loop, and the plugin does not log back in after a disconnect or
+maintenance.
+
+**Europe is on the route.** Data Center Travel between North America and Europe
+opened on 1 December 2026. With **Shop the other region too** on (Shopping, default
+on), Chaos and Light join the full circuit, the targeted trips and the 30-minute
+price scans, after the home region. Which worlds belong to which data center and
+region is read from the game's own world list. Travel there goes through
+Lifestream's data center visit, so Lifestream needs data center travel allowed.
+If travel to the other region fails to start twice in a row, that region is left
+out for 6 hours (configurable) and shopping continues at home. A full circuit
+still checkpoints after 31 worlds, so Europe is usually priced on the circuit
+after the North American one; targeted trips go straight to whichever world the
+price memory shows cheap, in either region.
+
+**Every retainer is filled.** With **Fill every retainer I have** on (Shopping,
+default on), the number of sale slots shopping keeps filled is what the last full
+retainer check counted, 20 per retainer, instead of a fixed 60. A limit you had
+set yourself is kept and this stays off; the untouched default of 60 switches over.
 
 ### The portfolio comes before the slot count
 
@@ -110,9 +159,10 @@ How it is used:
 
 **Market scans** run without travelling. Turn them off or change the interval on the Market tab.
 - Every 30 minutes, for each traded line, Universalis is asked:
-  - for the cheapest listings across North America, each dated by its world's last upload;
+  - for the cheapest listings across North America, and across Europe when the
+    other region is shopped, each dated by its world's last upload;
   - for the home market.
-- This costs about two small requests per twenty items.
+- This costs about two small requests per twenty items, three with Europe.
 - Once a day, Saddlebag Exchange is asked what sold on the home world over the
   last week, and Universalis where each of those items is cheapest elsewhere.
 
@@ -249,7 +299,7 @@ attempt; they do not start another shopping route on the visited world.
 - Defaults to undercutting the lowest real competitor by one gil with no tolerance band.
 - Detects extreme crash listings (60% below recent history by default) and leaves the item unchanged without blocking normal market swings.
 - Submits through the real Adjust Price numeric control and confirm callback, then verifies the server-updated retainer slot.
-- Uses randomized 250-450 ms action delays and stops on movement, logout, changed listings, or unknown write outcomes; known menu/read failures have bounded recovery.
+- Uses randomized 250-450 ms action delays and stops on movement, logout or changed listings. Menu and read failures, unanswered requests and errors have bounded recovery: the pass returns to the bell and starts again from a fresh read.
 - Supports price floors, cost-basis margins, HQ/NQ filtering, match-lowest mode, optional tolerance bands, and 99/999 rounding.
 - Provides an ImGui status dashboard, per-retainer progress, queue with live/target prices, configuration, and audit log.
 - Saves retainer holdings and gil per character across bell closes, travel, and plugin restarts, refreshing each retainer when scanned. Earnings history uses atomic saves with backup recovery; frequent scans retain the graph's starting point, and even its first observation is visible.
@@ -257,7 +307,7 @@ attempt; they do not start another shopping route on the visited world.
 - Automatically filters bag stock to HQ Grade 4 gemdraughts and HQ Caramel Popcorn, prices them from the current-world market, and fills free retainer slots with complete 99-stacks while preserving 100 of each item for personal use by default.
 - Consolidates inventory stacks before bag filling, skips retainers already at 20/20 during fill-only runs, validates the exact visible safety-seeded row before every write, and returns to the main bell list before idling.
 - Builds diversified purchase plans from home-world Universalis sale history and competing listings, constrained by gil, bag slots, confirmed retainer sale slots, weekly sales, ROI, and per-item limits.
-- Searches North America by default. Oceania is excluded from saved search scopes, automatic plans, guided routes, live tours and outgoing shopping travel.
+- Searches the home region and, by default, the other one of North America and Europe; no other region is on a route. Oceania is excluded from saved search scopes, automatic plans, guided routes, live tours and outgoing shopping travel.
 - Full live tours are limited to 8 low-stock items; regular automation uses targeted deal routes.
 - Uses Lifestream for world and cross-data-center travel and vnavmesh for local approaches, then revalidates every candidate against the live in-game listing before submitting a purchase.
 - Offers a guided deal route that prioritizes Universalis opportunities by world, travels to each market board, flashes the FFXIV taskbar icon, shows expected prices and guarded ceilings, and waits for a manual Done / Next command.
@@ -301,7 +351,7 @@ Game structures and UI callbacks can change after an FFXIV patch. Rebuild agains
 
 The procurement workflow expects Lifestream and vnavmesh to be installed. Its default Lifestream shortcut is `/li mb`; this can be changed in Shopping. Automatic procurement only starts while the character is idle at an open summoning-bell retainer list. A completed retainer pass supplies the current free-slot count; newly empty slots trigger a bag refill first, followed by a guarded deal scan if capacity remains. Shopping skips scans while no unreserved sale slots or bag space are available.
 
-A user stop, an uncertain purchase submission, and an unverified listing stay halted until explicitly started again. Closing and reopening the retainer window does not clear a safety stop. Passing procurement failures such as Lifestream being busy or a failed Universalis scan schedule a retry after the procurement interval. Failed returns home also retry the home journey while automatic procurement remains enabled. Stop all automation and `/sub stop` cancel owned Lifestream travel, vnavmesh movement/pathfinding, and pending bag-listing scans. Retainer, bag-listing, and procurement controllers coordinate access to the game UI. Purchases recheck the destination world, open board, purchase arming, inventory reserve, budget, and profit after live buyer tax immediately before submission.
+A user stop stays halted until explicitly started again, and closing and reopening the retainer window does not clear it. An uncertain purchase and an unverified listing are recovered from a bounded number of times (see **Running overnight**); with **Recover by itself when left running** off they stay halted as before. Passing procurement failures such as Lifestream being busy or a failed Universalis scan schedule a retry after the procurement interval. Failed returns home also retry the home journey while automatic procurement remains enabled. Stop all automation and `/sub stop` cancel owned Lifestream travel, vnavmesh movement/pathfinding, and pending bag-listing scans. Retainer, bag-listing, and procurement controllers coordinate access to the game UI. Purchases recheck the destination world, open board, purchase arming, inventory reserve, budget, and profit after live buyer tax immediately before submission.
 
 World transfers wait for market windows to close and allow up to ten minutes for cross-data-center queues. Approach and interaction failures have bounded retries. The live tour includes larger home-world stacks when calculating the resale floor, even when those stacks exceed the configured purchase size.
 
