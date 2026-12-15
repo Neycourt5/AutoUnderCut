@@ -100,7 +100,7 @@ public sealed partial class ProcurementController
                     {
                         if (snapshot.Source != PriceSource.LiveBoard && now - snapshot.ObservedAt > CachedRouteEvidenceAge ||
                             snapshot.World.Equals(home, StringComparison.OrdinalIgnoreCase) ||
-                            !NorthAmericaWorlds.Contains(snapshot.World, StringComparer.OrdinalIgnoreCase) ||
+                            !IsShoppingWorld(snapshot.World, home) ||
                             !ProcurementTravelPolicy.CanShopOnWorld(snapshot.World))
                             continue;
                         // A few lots at most per line: depth beyond what one trip can
@@ -118,8 +118,7 @@ public sealed partial class ProcurementController
                             profit += (net - landed) * take;
                         }
                         if (profit > 0)
-                            Add(NorthAmericaWorlds.First(w => w.Equals(snapshot.World, StringComparison.OrdinalIgnoreCase)),
-                                profit, rule.ItemId);
+                            Add(worlds.Canonical(snapshot.World) ?? snapshot.World, profit, rule.ItemId);
                     }
                 }
             }
@@ -127,7 +126,7 @@ public sealed partial class ProcurementController
         // A market still selling cheaply when buying last stopped is evidence too.
         foreach (var bargain in BargainMemoryPolicy.Fresh(config.RememberedBargains, now, ScoutKnowledgeLife))
             if (!bargain.WorldName.Equals(home, StringComparison.OrdinalIgnoreCase) &&
-                ProcurementTravelPolicy.CanShopOnWorld(bargain.WorldName) &&
+                ProcurementTravelPolicy.CanShopOnWorld(bargain.WorldName) && IsShoppingWorld(bargain.WorldName, home) &&
                 rules.Any(x => x.ItemId == bargain.ItemId))
                 Add(bargain.WorldName, lotProfit, bargain.ItemId);
 
@@ -171,7 +170,7 @@ public sealed partial class ProcurementController
         var config = configuration.Current;
         var scores = targets.ToDictionary(x => x.World, x => x.ExpectedProfit, StringComparer.OrdinalIgnoreCase);
         var revisit = BargainMemoryPolicy.RevisitOrder(remembered).Where(scores.ContainsKey).ToArray();
-        var ordered = ShoppingScoutPolicy.BuildRoute(NorthAmericaWorlds, homeWorld, scores, revisit)
+        var ordered = ShoppingScoutPolicy.BuildRoute(ShoppingWorldsFor(homeWorld), homeWorld, scores, revisit, worlds)
             .Where(scores.ContainsKey).ToArray();
         targetedTrip = true;
         stockHuntWorlds = [homeWorld, .. ordered];

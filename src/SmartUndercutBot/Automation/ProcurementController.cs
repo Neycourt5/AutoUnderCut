@@ -51,13 +51,9 @@ public sealed record ProcurementStatus(
 
 public sealed partial class ProcurementController : IDisposable
 {
-    private static readonly string[] NorthAmericaWorlds =
-    [
-        "Adamantoise", "Cactuar", "Faerie", "Gilgamesh", "Jenova", "Midgardsormr", "Sargatanas", "Siren",
-        "Behemoth", "Excalibur", "Exodus", "Famfrit", "Hyperion", "Lamia", "Leviathan", "Ultros",
-        "Balmung", "Brynhildr", "Coeurl", "Diabolos", "Goblin", "Malboro", "Mateus", "Zalera",
-        "Cuchulainn", "Golem", "Halicarnassus", "Kraken", "Maduin", "Marilith", "Rafflesia", "Seraph",
-    ];
+    // Which worlds exist and how they group into data centers and regions. Built
+    // from the game's world sheet by the plugin; the built-in table otherwise.
+    private readonly WorldDirectory worlds;
 
     private readonly IFramework framework;
     private readonly IPlayerState playerState;
@@ -177,8 +173,10 @@ public sealed partial class ProcurementController : IDisposable
         AutomationLog log,
         TimeProvider? timeProvider = null,
         MarketDiscoveryService? discovery = null,
-        Func<PriceMemory>? priceMemory = null)
+        Func<PriceMemory>? priceMemory = null,
+        WorldDirectory? worlds = null)
     {
+        this.worlds = worlds ?? WorldDirectory.Default;
         this.discovery = discovery;
         this.priceMemory = priceMemory;
         this.framework = framework;
@@ -447,7 +445,7 @@ public sealed partial class ProcurementController : IDisposable
         gilSpent = 0;
         State = ProcurementState.ScanningUniversalis;
         detail = priorityShopping
-            ? $"Comparing {buyRules.Length} flips across North America against home sales to shortlist quick visits."
+            ? $"Comparing {buyRules.Length} flips across {string.Join(" and ", ShoppingRegionsFor(planningHomeWorld))} against home sales to shortlist quick visits."
             : $"Scanning {buyRules.Length} item(s) on {dataCenter} via Universalis.";
         log.Add(AutomationLogLevel.Information, detail);
     }
@@ -545,7 +543,11 @@ public sealed partial class ProcurementController : IDisposable
                 break;
             case ProcurementState.WaitingForWorld:
                 if (IsOnWorld(WorldName) && !lifestream.IsBusy)
+                {
+                    travelCrossesRegion = false;
+                    consecutiveCrossRegionFailures = 0;
                     Delay(ProcurementState.WaitingAfterWorldArrival, "Destination world loaded; allowing the character to settle.", 8_000);
+                }
                 else if (stockHuntScanning && playerState.IsLoaded && !lifestream.IsBusy &&
                          timeProvider.GetUtcNow() >= travelAbandonedAt)
                     // Lifestream has stopped and we are still standing on the world
@@ -807,7 +809,7 @@ public sealed partial class ProcurementController : IDisposable
         // Scan the home world last. Its prices are the resale anchor for every
         // prospective deal, so they should be the freshest data in the tour
         // when the guarded purchase plan is built.
-        stockHuntWorlds = NorthAmericaWorlds
+        stockHuntWorlds = ShoppingWorldsFor(homeWorld)
             .Where(x => !string.Equals(x, homeWorld, StringComparison.OrdinalIgnoreCase))
             .Append(homeWorld)
             .Where(ProcurementTravelPolicy.CanShopOnWorld)
@@ -819,7 +821,7 @@ public sealed partial class ProcurementController : IDisposable
         stockHuntScanning = true;
         nextLiveStockHunt = timeProvider.GetUtcNow().AddMinutes(configuration.Current.LiveWorldStockHuntCooldownMinutes);
         lastDealHuntAt = timeProvider.GetUtcNow();
-        detail = $"Starting live stock hunt for {stockHuntRules.Count} configured item(s) (maximum 8) across {stockHuntWorlds.Count} North American worlds.";
+        detail = $"Starting live stock hunt for {stockHuntRules.Count} configured item(s) (maximum 8) across {stockHuntWorlds.Count} worlds.";
         log.Add(AutomationLogLevel.Information, detail);
         TravelToCurrentWorld();
     }
@@ -964,10 +966,14 @@ public sealed partial class ProcurementController : IDisposable
         // beginning travel on some versions. The literal chat command is the
         // same path the user has confirmed works reliably.
         var currentWorld = playerState.CurrentWorld.Value.Name.ToString();
-        var sourceIndex = Array.FindIndex(NorthAmericaWorlds, x => x.Equals(currentWorld, StringComparison.OrdinalIgnoreCase));
-        var targetIndex = Array.FindIndex(NorthAmericaWorlds, x => x.Equals(destination, StringComparison.OrdinalIgnoreCase));
-        var viaLimsa = sourceIndex >= 0 && targetIndex >= 0 &&
-            lifestream.TryChangeWorldViaLimsa(destination, sourceIndex / 8 != targetIndex / 8);
+        // A hop that leaves the data center goes out through character selection,
+        // and Lifestream has to be told so. That includes Europe: its chat command
+        // only knows the home region's worlds, but the gateway call takes any world
+        // and picks the data center from the lobby's own list.
+        var crossDataCenter = worlds.IsCrossDataCenter(currentWorld, destination);
+        travelCrossesRegion = !returningHome && worlds.IsCrossRegion(currentWorld, destination);
+        var viaLimsa = worlds.Contains(currentWorld) && worlds.Contains(destination) &&
+            lifestream.TryChangeWorldViaLimsa(destination, crossDataCenter);
         var accepted = viaLimsa || commandManager.ProcessCommand($"/li {destination}");
         if (!accepted)
         {
@@ -984,7 +990,76 @@ public sealed partial class ProcurementController : IDisposable
         // task through character selection, so it never trips this.
         travelAbandonedAt = timeProvider.GetUtcNow().AddSeconds(60);
         Wait(returningHome ? ProcurementState.WaitingForHomeWorld : ProcurementState.WaitingForWorld,
-            $"Travelling to {destination} with Lifestream{(viaLimsa ? " via Limsa" : string.Empty)}.", 600);
+            $"Travelling to {destination} with Lifestream{(viaLimsa ? " via Limsa" : string.Empty)}" +
+            (worlds.IsCrossRegion(currentWorld, destination) ? $" ({worlds.RegionOf(destination)} data center travel)." : "."), 600);
+    }
+
+    // Whether the travel in progress crosses regions, for the cross-region breaker.
+    private bool travelCrossesRegion;
+    private int consecutiveCrossRegionFailures;
+    private DateTimeOffset crossRegionBlockedUntil = DateTimeOffset.MinValue;
+    // Two refusals in a row is not a congested world: travel to that region is not
+    // starting at all (an older Lifestream, the service closed, a queue).
+    private const int CrossRegionFailureLimit = 2;
+
+    /// <summary>
+    /// Whether the other region's data centers are part of shopping right now: the
+    /// setting is on and travel there has not just failed repeatedly.
+    /// </summary>
+    public bool CrossRegionShoppingActive => configuration.Current.CrossRegionShoppingEnabled &&
+        timeProvider.GetUtcNow() >= crossRegionBlockedUntil;
+
+    /// <summary>When cross-region travel is retried after failing, or null when it is not held.</summary>
+    public DateTimeOffset? CrossRegionRetryAt => configuration.Current.CrossRegionShoppingEnabled &&
+        timeProvider.GetUtcNow() < crossRegionBlockedUntil ? crossRegionBlockedUntil : null;
+
+    private IReadOnlyList<string> ShoppingWorldsFor(string home) =>
+        worlds.ShoppingWorlds(home, CrossRegionShoppingActive);
+
+    private IReadOnlyList<string> ShoppingRegionsFor(string home) =>
+        worlds.ShoppingRegions(home, CrossRegionShoppingActive);
+
+    private bool IsShoppingWorld(string world, string home) =>
+        worlds.Contains(world) && (CrossRegionShoppingActive || !worlds.IsCrossRegion(home, world));
+
+    /// <summary>
+    /// Travel to another region did not start. One failure is a busy world like any
+    /// other; a second in a row drops that region from this trip and from the next
+    /// few hours of trips, so the home region is not held up by it all night.
+    /// </summary>
+    private void NoteCrossRegionTravelFailure(string destination)
+    {
+        if (!travelCrossesRegion)
+            return;
+        travelCrossesRegion = false;
+        if (++consecutiveCrossRegionFailures < CrossRegionFailureLimit)
+            return;
+        consecutiveCrossRegionFailures = 0;
+        var region = worlds.RegionOf(destination) ?? "the other region";
+        var hours = Math.Max(1, configuration.Current.CrossRegionRetryHours);
+        crossRegionBlockedUntil = timeProvider.GetUtcNow().AddHours(hours);
+        targetCache = null;
+        bool Away(string world) => worlds.IsCrossRegion(homeWorld, world);
+        // Drop what is left of that region from this trip. The saved circuit keeps
+        // its order; the planner rebuilds it without the region next time.
+        if (stockHuntScanning)
+        {
+            var kept = stockHuntWorlds.Take(stockHuntWorldIndex + 1)
+                .Concat(stockHuntWorlds.Skip(stockHuntWorldIndex + 1).Where(w => !Away(w))).ToList();
+            stockHuntWorlds = kept;
+        }
+        else if (worldIndex < worldGroups.Count)
+        {
+            var dropped = worldGroups.Skip(worldIndex + 1).Where(g => Away(g.Key)).ToArray();
+            skippedPurchases += dropped.Sum(g => g.Count());
+            worldGroups = worldGroups.Take(worldIndex + 1)
+                .Concat(worldGroups.Skip(worldIndex + 1).Where(g => !Away(g.Key))).ToList();
+        }
+        log.Add(AutomationLogLevel.Warning,
+            $"CROSS-REGION TRAVEL UNAVAILABLE: {CrossRegionFailureLimit} visits to {region} in a row did not start. " +
+            $"Leaving {region} out until {crossRegionBlockedUntil.LocalDateTime:t} and carrying on in the home region. " +
+            "If this keeps happening, check that Lifestream is current and allows data center travel, and that " +
+            "the game is letting this character visit that region.");
     }
 
     private void BeginLocalTravel(bool returningHome)
@@ -1237,13 +1312,19 @@ public sealed partial class ProcurementController : IDisposable
         vnavmesh.Stop();
         market.CloseMarketBoard();
         stockHuntListings.RemoveAll(x => string.Equals(x.WorldName, world, StringComparison.OrdinalIgnoreCase));
-        consecutiveUnreachableWorlds++;
+        var crossRegion = travelCrossesRegion;
+        NoteCrossRegionTravelFailure(world);
+        // A region that will not be travelled to is one fault, not sixteen busy
+        // worlds: it must not use up the limit that ends the whole trip.
+        if (!crossRegion)
+            consecutiveUnreachableWorlds++;
         worldSuccessfulScans = 0;
         stockHuntWorldIndex++;
         stockHuntRuleIndex = 0;
         currentStockHuntRule = null;
         SavePriorityCursor();
-        if (priorityShopping && stockHuntWorldIndex < stockHuntWorlds.Count && deferredWorlds.Add(world))
+        if (priorityShopping && stockHuntWorldIndex < stockHuntWorlds.Count && IsShoppingWorld(world, homeWorld) &&
+            deferredWorlds.Add(world))
         {
             stockHuntWorlds.Add(world);
             var route = configuration.Current.PriorityScoutRoute;
@@ -1286,7 +1367,7 @@ public sealed partial class ProcurementController : IDisposable
             configuration.Current.PriorityNextItem = 0;
             configuration.Current.PriorityScoutRoute.Clear();
             configuration.Save();
-            FinishPriorityScouting("Priority circuit compared. The next circuit starts at Aether.");
+            FinishPriorityScouting("Priority circuit compared. The next circuit starts from the top of the route.");
             return;
         }
         stockHuntScanning = false;
@@ -2602,6 +2683,8 @@ public sealed partial class ProcurementController : IDisposable
             log.Add(AutomationLogLevel.Warning, $"SKIPPED WORLD {WorldName}: {reason}");
             lifestream.Abort();
             vnavmesh.Stop();
+            if (State is ProcurementState.WaitingBeforeWorldTravel or ProcurementState.WaitingForWorld)
+                NoteCrossRegionTravelFailure(WorldName);
             if (worldIndex < worldGroups.Count)
                 skippedPurchases += Math.Max(0, worldGroups[worldIndex].Count() - orderIndex);
             currentOrder = null;

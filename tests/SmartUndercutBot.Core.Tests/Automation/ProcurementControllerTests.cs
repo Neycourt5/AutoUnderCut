@@ -1897,6 +1897,9 @@ public sealed class ProcurementControllerTests
             Config.Current.ProcurementEmergencyMaximumSlotsPerItem = 20;
             // They also drive the full circuit. Targeted trips have their own tests.
             Config.Current.TargetedTripsEnabled = false;
+            // And they assert the 31-world North American circuit. Europe has its
+            // own tests in CrossRegionShoppingTests.
+            Config.Current.CrossRegionShoppingEnabled = false;
             // And the margin bars before the 2026-11-01 floors (20%/25%, 25,000 gil
             // a lot), which have their own tests.
             Config.Current.ProcurementFastMoverRoiPercent = 10m;
@@ -2007,6 +2010,18 @@ public sealed class ProcurementControllerTests
             return true;
         }
         public bool ChangeWorld(string world) => true;
+        // Lifestream's gateway call, the only path that can leave the home region.
+        // Off by default, as on an install without it: travel falls back to /li.
+        public bool GatewayTravel { get; set; }
+        public List<(string From, string World, bool CrossDataCenter)> GatewayRequests { get; } = [];
+        public bool TryChangeWorldViaLimsa(string world, bool crossDataCenter)
+        {
+            if (!GatewayTravel) return false;
+            GatewayRequests.Add((World, world, crossDataCenter));
+            if (AutomaticWorldArrival && !CongestedWorlds.Contains(world)) World = world;
+            return true;
+        }
+        public List<string> HintScopes { get; } = [];
         public void Abort() { Aborts++; IsBusy = false; }
         public string ResolveDataCenter(string configured) => configured;
 
@@ -2030,6 +2045,7 @@ public sealed class ProcurementControllerTests
             string scope, CancellationToken cancellationToken)
         {
             HintRequests++;
+            HintScopes.Add(scope);
             if (HintsFail)
                 return Task.FromException<IReadOnlyList<MarketPriceHint>>(new HttpRequestException("aggregate down"));
             return Task.FromResult<IReadOnlyList<MarketPriceHint>>(rules

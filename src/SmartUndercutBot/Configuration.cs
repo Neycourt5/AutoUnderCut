@@ -7,7 +7,7 @@ namespace SmartUndercutBot;
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 46;
+    public int Version { get; set; } = 47;
     public bool AutomationEnabled { get; set; }
     public bool ProcessAllRetainers { get; set; } = true;
     public bool RepeatBellRuns { get; set; }
@@ -152,6 +152,19 @@ public sealed class Configuration : IPluginConfiguration
     public int TargetedTripMinutes { get; set; } = 40;
     public int FullCircuitIntervalHours { get; set; } = 6;
     public DateTimeOffset? LastFullCircuitAt { get; set; }
+    // Data Center Travel between North America and Europe opened on 1 December
+    // 2026. When on, the other region's data centers join the full circuit, the
+    // targeted trips and the periodic price scans. Travel there goes through
+    // Lifestream like any other data center visit; if it will not start, that
+    // region is left out for CrossRegionRetryHours and shopping carries on at home.
+    public bool CrossRegionShoppingEnabled { get; set; } = true;
+    public int CrossRegionRetryHours { get; set; } = 6;
+    // Unattended recovery. A closed bell, a stalled menu or an exception stops the
+    // loop for the night unless something restarts it; with this on the plugin
+    // reopens the bell and resumes by itself, and only stops for good when the
+    // same recovery has failed UnattendedRecoveryAttempts times in a row.
+    public bool UnattendedRecoveryEnabled { get; set; } = true;
+    public int UnattendedRecoveryAttempts { get; set; } = 5;
     // The same freshness limit applies to reusing a quote and approving a buy.
     public int HomePriceMaxAgeMinutes { get; set; } = 30;
     // The home price is the resale anchor, so it is kept fresh - and a retainer pass
@@ -798,7 +811,18 @@ public sealed class Configuration : IPluginConfiguration
             ClearedLegacyMinimumsReported = false;
             Version = 46;
         }
-        Version = Math.Max(Version, 46);
+        if (Version < 47)
+        {
+            // North America <-> Europe data center travel (1 December 2026) and the
+            // overnight recovery both default to on. The saved circuit is rebuilt
+            // by the route planner as soon as it sees the larger world list.
+            CrossRegionShoppingEnabled = true;
+            UnattendedRecoveryEnabled = true;
+            Version = 47;
+        }
+        Version = Math.Max(Version, 47);
+        CrossRegionRetryHours = Math.Clamp(CrossRegionRetryHours, 1, 168);
+        UnattendedRecoveryAttempts = Math.Clamp(UnattendedRecoveryAttempts, 1, 20);
         ProcurementPreferredCoverageDays = Math.Clamp(ProcurementPreferredCoverageDays, 0.25m, 7m);
         ProcurementSecondaryCoverageDays = Math.Clamp(ProcurementSecondaryCoverageDays, 0.25m, 7m);
         ProcurementOpportunisticCoverageDays = Math.Clamp(ProcurementOpportunisticCoverageDays, 0.1m, 2m);
@@ -841,7 +865,7 @@ public sealed class Configuration : IPluginConfiguration
             .ToList();
         PriorityItemsPerWorld = Math.Clamp(PriorityItemsPerWorld, 1, 40);
         ProcurementBufferValueTarget = Math.Min(ProcurementBufferValueTarget, 999_999_999u);
-        PriorityWorldsPerTrip = Math.Clamp(PriorityWorldsPerTrip, 1, 40);
+        PriorityWorldsPerTrip = Math.Clamp(PriorityWorldsPerTrip, 1, 64);
         PriorityMinutesPerTrip = Math.Clamp(PriorityMinutesPerTrip, 5, 480);
         TargetedTripMaximumWorlds = Math.Clamp(TargetedTripMaximumWorlds, 1, 20);
         TargetedTripMinimumWorlds = Math.Clamp(TargetedTripMinimumWorlds, 1, TargetedTripMaximumWorlds);

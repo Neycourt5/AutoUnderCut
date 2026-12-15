@@ -182,6 +182,7 @@ public sealed class Plugin : IDalamudPlugin
         }
         taskbarAttention = new TaskbarAttentionService();
         marketPurchase = new MarketPurchaseService(ObjectTable, GameGui, DataManager, automationLog, MarketBoard, Interop);
+        var worldDirectory = universalis.BuildWorldDirectory();
         procurement = new ProcurementController(
             Framework,
             PlayerState,
@@ -198,7 +199,8 @@ public sealed class Plugin : IDalamudPlugin
             configuration,
             automationLog,
             discovery: marketDiscovery,
-            priceMemory: () => priceMemory.Memory);
+            priceMemory: () => priceMemory.Memory,
+            worlds: worldDirectory);
         bagListing = new BagListingController(
             Framework,
             CommandManager,
@@ -235,7 +237,9 @@ public sealed class Plugin : IDalamudPlugin
             universalis.LookupItem,
             universalis.ResolveWorldName,
             automationLog,
-            offerLines: marketDiscovery.Offer);
+            offerLines: marketDiscovery.Offer,
+            // The other region is scanned only while shopping may travel there.
+            regions: () => worldDirectory.ShoppingRegions(HomeWorldName(), procurement.CrossRegionShoppingActive));
         retainerSales = new RetainerSaleService(
             ChatGui,
             configuration,

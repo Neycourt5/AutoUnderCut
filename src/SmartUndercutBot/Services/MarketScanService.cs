@@ -29,9 +29,10 @@ public interface IMarketScanSource
 /// Keeps the price memory current without anyone travelling.
 ///
 /// Every <see cref="Configuration.MarketScanIntervalMinutes"/> it reads, for each
-/// traded item, the cheapest listings across North America (where the cheap stock
-/// is, dated by each world's last upload) and the home market (floor, depth, a
-/// week of sales). About two requests per twenty items. Once a day it asks
+/// traded item, the cheapest listings across every region shopping may travel to
+/// (where the cheap stock is, dated by each world's last upload) and the home
+/// market (floor, depth, a week of sales). One request per region and one for
+/// home, per twenty items. Once a day it asks
 /// Saddlebag what actually sold on the home world, and Universalis where each of
 /// those items is cheapest, so the dashboard can show what else is worth trading.
 ///
@@ -57,6 +58,8 @@ public sealed class MarketScanService : IDisposable
     private readonly Func<IReadOnlySet<ulong>> ownRetainerIds;
     private readonly Func<uint, MarketItemFacts?> lookup;
     private readonly Func<uint, string?> worldName;
+    // The regions shopping may travel to right now, home region first.
+    private readonly Func<IReadOnlyList<string>> regions;
     // Food and medicine the daily ranking qualifies, handed to the discovery merge.
     private readonly Action<IReadOnlyList<ProcurementRule>>? offerLines;
     private readonly AutomationLog log;
@@ -78,8 +81,10 @@ public sealed class MarketScanService : IDisposable
         Func<uint, string?> worldName,
         AutomationLog log,
         TimeProvider? timeProvider = null,
-        Action<IReadOnlyList<ProcurementRule>>? offerLines = null)
+        Action<IReadOnlyList<ProcurementRule>>? offerLines = null,
+        Func<IReadOnlyList<string>>? regions = null)
     {
+        this.regions = regions ?? (() => [Region]);
         this.source = source;
         this.configuration = configuration;
         this.memory = memory;
@@ -138,13 +143,17 @@ public sealed class MarketScanService : IDisposable
             var configured = config.ProcurementRules.Where(x => x.ItemId != 0 && !x.DiscoveredAutomatically)
                 .Select(x => x.ItemId).ToHashSet();
             var fees = config.Fees;
+            var scanRegions = regions().Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (scanRegions.Length == 0)
+                scanRegions = [Region];
             if (tracked)
                 nextTrackedScan = now + TrackedInterval;
             if (discovery)
                 nextDiscoveryScan = now + DiscoveryInterval;
             var target = memory();
             running = Task.Run(() => RunAsync(target, home!, items, names, ids, tracked, discovery,
-                new(configured, fees), stopping.Token));
+                new(configured, fees), scanRegions, stopping.Token));
         }
     }
 
@@ -165,13 +174,13 @@ public sealed class MarketScanService : IDisposable
 
     private async Task RunAsync(PriceMemory target, string home, IReadOnlyList<(uint ItemId, bool HighQuality)> items,
         IReadOnlySet<string> names, IReadOnlySet<ulong> ids, bool tracked, bool discovery, DiscoveryContext context,
-        CancellationToken token)
+        IReadOnlyList<string> scanRegions, CancellationToken token)
     {
         var parts = new List<string>();
         try
         {
             if (tracked)
-                parts.Add(await ScanTrackedAsync(target, home, items, names, ids, token).ConfigureAwait(false));
+                parts.Add(await ScanTrackedAsync(target, home, items, names, ids, scanRegions, token).ConfigureAwait(false));
             if (discovery)
                 parts.Add(await ScanDiscoveryAsync(target, home, context, token).ConfigureAwait(false));
         }
@@ -189,7 +198,7 @@ public sealed class MarketScanService : IDisposable
 
     private async Task<string> ScanTrackedAsync(PriceMemory target, string home,
         IReadOnlyList<(uint ItemId, bool HighQuality)> items, IReadOnlySet<string> names, IReadOnlySet<ulong> ids,
-        CancellationToken token)
+        IReadOnlyList<string> scanRegions, CancellationToken token)
     {
         if (items.Count == 0)
             return "No traded lines to price.";
@@ -200,21 +209,25 @@ public sealed class MarketScanService : IDisposable
                          .Chunk(ItemsPerRequest))
             {
                 token.ThrowIfCancellationRequested();
-                requests += 2;
-                var fetchedAt = timeProvider.GetUtcNow();
-                using (var region = await source.RegionListingsAsync(batch, Region, quality, RegionListings, token)
-                           .ConfigureAwait(false))
+                foreach (var scanRegion in scanRegions)
                 {
+                    requests++;
+                    var fetchedAt = timeProvider.GetUtcNow();
+                    using var region = await source.RegionListingsAsync(batch, scanRegion, quality, RegionListings, token)
+                        .ConfigureAwait(false);
                     if (region is null)
+                    {
                         failed++;
-                    else
-                        foreach (var snapshot in UniversalisMemoryParser.ParseWorldSnapshots(
-                                     region.RootElement, quality, home, RegionListings, fetchedAt))
-                        {
-                            target.RecordWorld(snapshot);
-                            worlds++;
-                        }
+                        continue;
+                    }
+                    foreach (var snapshot in UniversalisMemoryParser.ParseWorldSnapshots(
+                                 region.RootElement, quality, home, RegionListings, fetchedAt))
+                    {
+                        target.RecordWorld(snapshot);
+                        worlds++;
+                    }
                 }
+                requests++;
                 using (var market = await source.WorldMarketAsync(batch, home, quality, token).ConfigureAwait(false))
                 {
                     if (market is null)
@@ -231,7 +244,7 @@ public sealed class MarketScanService : IDisposable
         }
         if (failed < requests)
             LastTrackedScanAt = timeProvider.GetUtcNow();
-        return $"{items.Count} traded line(s): {worlds} cheapest-world reading(s) across {Region}, " +
+        return $"{items.Count} traded line(s): {worlds} cheapest-world reading(s) across {string.Join(" and ", scanRegions)}, " +
                $"{homes} {home} market reading(s)" +
                (failed > 0 ? $"; {failed} of {requests} request(s) went unanswered." : ".");
     }

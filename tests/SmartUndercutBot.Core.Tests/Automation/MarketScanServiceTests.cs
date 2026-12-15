@@ -66,7 +66,7 @@ public sealed class MarketScanServiceTests
     }
 
     private static (MarketScanService Scan, PriceMemory Memory, FakeSource Source, Clock Clock, AutomationLog Log)
-        Create(string? home = "Siren")
+        Create(string? home = "Siren", Func<IReadOnlyList<string>>? regions = null)
     {
         var config = new ConfigurationService();
         config.Current.ProcurementRules.Add(new()
@@ -82,7 +82,7 @@ public sealed class MarketScanServiceTests
         var scan = new MarketScanService(source, config, () => memory, () => home,
             () => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Mine" }, () => new HashSet<ulong>(),
             id => id == 49240 ? new MarketItemFacts(id, "Caramel Popcorn", true, true, true, 999, "Meals") : null,
-            id => worlds.GetValueOrDefault(id), log, clock);
+            id => worlds.GetValueOrDefault(id), log, clock, regions: regions);
         return (scan, memory, source, clock, log);
     }
 
@@ -115,6 +115,33 @@ public sealed class MarketScanServiceTests
         Assert.Equal("Marilith", candidate.CheapestWorld);
         Assert.Contains(log.Messages, x => x.StartsWith("MARKET SCAN:"));
         Assert.Contains(source.Calls, x => x.StartsWith("aggregated Siren"));
+    }
+
+    [Fact]
+    public void EveryShoppingRegionIsPricedSoATripCanBeAimedAtEurope()
+    {
+        // North America <-> Europe travel opened on 1 December 2026. Memory only
+        // knew North American worlds, so no trip could ever be aimed at Europe.
+        var (scan, _, source, _, log) = Create(regions: () => [WorldDirectory.NorthAmerica, WorldDirectory.Europe]);
+        scan.Update();
+        WaitFor(scan);
+
+        Assert.Contains(source.Calls, x => x.StartsWith("region North-America 49240"));
+        Assert.Contains(source.Calls, x => x.StartsWith("region Europe 49240"));
+        // Still one home-market read per batch, whatever the number of regions.
+        Assert.Single(source.Calls, x => x.StartsWith("world Siren"));
+        Assert.Contains(log.Messages, x => x.Contains("across North-America and Europe"));
+    }
+
+    [Fact]
+    public void WithoutARegionListOnlyTheHomeRegionIsPriced()
+    {
+        var (scan, _, source, _, _) = Create();
+        scan.Update();
+        WaitFor(scan);
+
+        Assert.Contains(source.Calls, x => x.StartsWith("region North-America"));
+        Assert.DoesNotContain(source.Calls, x => x.StartsWith("region Europe"));
     }
 
     [Fact]

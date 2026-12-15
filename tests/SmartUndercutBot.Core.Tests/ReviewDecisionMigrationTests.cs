@@ -56,7 +56,7 @@ public sealed class ReviewDecisionMigrationTests
         var config = LiveShaped();
         config.Normalize();
 
-        Assert.Equal(46, config.Version);
+        Assert.Equal(new Configuration().Version, config.Version);
         Assert.Equal(20m, config.ProcurementFastMoverRoiPercent);
         Assert.Equal(25m, config.ProcurementHighVolumeRoiPercent);
         Assert.Equal(25m, config.ProcurementMinimumRoiPercent);

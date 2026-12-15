@@ -1,0 +1,147 @@
+using SmartUndercutBot.Automation;
+using SmartUndercutBot.Core.Services;
+using Xunit;
+using Route = SmartUndercutBot.Core.Tests.Automation.ProcurementControllerTests.Route;
+
+namespace SmartUndercutBot.Core.Tests.Automation;
+
+/// <summary>
+/// North America &lt;-&gt; Europe data center travel opened on 1 December 2026. The
+/// circuit, the hints and the travel calls all assumed the 32 North American worlds.
+/// </summary>
+public sealed class CrossRegionShoppingTests
+{
+    private static Route Europe()
+    {
+        var run = new Route(priority: true);
+        run.Config.Current.CrossRegionShoppingEnabled = true;
+        run.Config.Current.PriorityWorldsPerTrip = 64;
+        run.Config.Current.PriorityMinutesPerTrip = 480;
+        run.Game.AutomaticWorldArrival = true;
+        run.Game.GatewayTravel = true;
+        run.Game.LiveProvider = (_, item) => [new(0, item, 10, 20, 2000, 99, true, 0)];
+        return run;
+    }
+
+    private static void Run(Route run, int ticks = 9000)
+    {
+        run.Controller.RunNow();
+        for (var i = 0; i < ticks && run.Controller.IsActive; i++) run.Tick(2);
+    }
+
+    [Fact]
+    public void TheCircuitPricesEuropeAfterEveryNorthAmericanWorld()
+    {
+        using var run = Europe();
+        Run(run);
+
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+        var visited = run.Game.Searches.Select(x => x.World).Distinct().ToList();
+        // 31 away worlds at home, 16 in Europe, and the home board.
+        Assert.Equal(48, visited.Count);
+        var firstEuropean = visited.FindIndex(w => WorldDirectory.Default.RegionOf(w) == WorldDirectory.Europe);
+        Assert.All(visited.Skip(firstEuropean).Where(w => w != "Siren"),
+            w => Assert.Equal(WorldDirectory.Europe, WorldDirectory.Default.RegionOf(w)));
+        Assert.Equal(31, visited.Take(firstEuropean).Count(w => w != "Siren"));
+        Assert.Equal("Siren", run.Game.World);
+        // Both regions' cached hints were asked for.
+        Assert.Contains(WorldDirectory.NorthAmerica, run.Game.HintScopes);
+        Assert.Contains(WorldDirectory.Europe, run.Game.HintScopes);
+    }
+
+    [Fact]
+    public void EuropeanTravelGoesThroughTheGatewayCallAsADataCenterTransfer()
+    {
+        // Lifestream's chat command only knows the home region's worlds. The
+        // gateway call takes any world, and has to be told the hop leaves the
+        // data center so it goes out through character selection.
+        using var run = Europe();
+        Run(run);
+
+        var european = run.Game.GatewayRequests
+            .Where(x => WorldDirectory.Default.RegionOf(x.World) == WorldDirectory.Europe).ToList();
+        Assert.Equal(16, european.Select(x => x.World).Distinct().Count());
+        // Into Europe, and between Chaos and Light: data center transfers.
+        Assert.True(european[0].CrossDataCenter);
+        Assert.Equal(2, european.Count(x => x.CrossDataCenter));
+        // Inside one European data center: an ordinary world visit.
+        Assert.Equal(14, european.Count(x => !x.CrossDataCenter));
+        // Coming home from Europe is a data center transfer too.
+        var home = run.Game.GatewayRequests.Last();
+        Assert.Equal(("Siren", true), (home.World, home.CrossDataCenter));
+        Assert.Equal(WorldDirectory.Europe, WorldDirectory.Default.RegionOf(home.From));
+        Assert.DoesNotContain(run.Game.Commands, c => c.StartsWith("/li ") && c != "/li mb" &&
+            WorldDirectory.Default.RegionOf(c[4..]) == WorldDirectory.Europe);
+    }
+
+    [Fact]
+    public void WhenEuropeWillNotLoadItIsDroppedAfterTwoTriesAndHomeShoppingCarriesOn()
+    {
+        using var run = Europe();
+        foreach (var world in WorldDirectory.Default.DataCenters
+                     .Where(dc => dc.Region == WorldDirectory.Europe).SelectMany(dc => dc.Worlds))
+            run.Game.CongestedWorlds.Add(world);
+        Run(run);
+
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+        // Every North American world was still priced.
+        Assert.Equal(32, run.Game.Searches.Select(x => x.World).Distinct().Count());
+        // Two attempts, not sixteen ten-minute timeouts and not the six-in-a-row
+        // limit that would have ended the trip.
+        var attempts = run.Game.GatewayRequests
+            .Where(x => WorldDirectory.Default.RegionOf(x.World) == WorldDirectory.Europe).ToList();
+        Assert.Equal(2, attempts.Count);
+        Assert.Contains(run.Log.Messages, m => m.StartsWith("CROSS-REGION TRAVEL UNAVAILABLE"));
+        Assert.DoesNotContain(run.Log.Messages, m => m.Contains("worlds in a row could not be travelled to"));
+        Assert.False(run.Controller.CrossRegionShoppingActive);
+        Assert.NotNull(run.Controller.CrossRegionRetryAt);
+        Assert.Equal("Siren", run.Game.World);
+    }
+
+    [Fact]
+    public void ADroppedRegionIsLeftOutOfTheNextTripAndTriedAgainAfterTheRetryHours()
+    {
+        using var run = Europe();
+        run.Config.Current.CrossRegionRetryHours = 6;
+        foreach (var world in WorldDirectory.Default.DataCenters
+                     .Where(dc => dc.Region == WorldDirectory.Europe).SelectMany(dc => dc.Worlds))
+            run.Game.CongestedWorlds.Add(world);
+        Run(run);
+        Assert.False(run.Controller.CrossRegionShoppingActive);
+
+        // The next trip does not go near Europe, or ask for its hints.
+        run.Game.GatewayRequests.Clear();
+        run.Game.HintScopes.Clear();
+        run.Repricing.IsActive = false;
+        run.Tick(60 * 60);
+        Run(run);
+        Assert.DoesNotContain(run.Game.GatewayRequests,
+            x => WorldDirectory.Default.RegionOf(x.World) == WorldDirectory.Europe);
+        Assert.DoesNotContain(WorldDirectory.Europe, run.Game.HintScopes);
+
+        // Six hours on, travel works again and Europe is back in the circuit.
+        run.Game.CongestedWorlds.Clear();
+        run.Game.GatewayRequests.Clear();
+        run.Repricing.IsActive = false;
+        run.Tick(6 * 60 * 60);
+        Assert.True(run.Controller.CrossRegionShoppingActive);
+        Assert.Null(run.Controller.CrossRegionRetryAt);
+        Run(run);
+        Assert.Contains(run.Game.GatewayRequests,
+            x => WorldDirectory.Default.RegionOf(x.World) == WorldDirectory.Europe);
+    }
+
+    [Fact]
+    public void WithTheSettingOffNothingEuropeanIsPricedOrVisited()
+    {
+        using var run = Europe();
+        run.Config.Current.CrossRegionShoppingEnabled = false;
+        Run(run);
+
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+        Assert.Equal(32, run.Game.Searches.Select(x => x.World).Distinct().Count());
+        Assert.DoesNotContain(WorldDirectory.Europe, run.Game.HintScopes);
+        Assert.DoesNotContain(run.Game.GatewayRequests,
+            x => WorldDirectory.Default.RegionOf(x.World) == WorldDirectory.Europe);
+    }
+}

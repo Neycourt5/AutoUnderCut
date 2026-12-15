@@ -1373,8 +1373,27 @@ public sealed partial class DashboardWindow : Window
                 configurationDirty = true;
             }
             ImGui.TextDisabled("Spendable gil after the travel reserve and any trip cap. Preferred stock is exempt from the smaller spare-stock budget.");
+            var crossRegion = config.CrossRegionShoppingEnabled;
+            if (ImGui.Checkbox("Shop the other region too (North America <-> Europe travel)", ref crossRegion))
+            {
+                config.CrossRegionShoppingEnabled = crossRegion;
+                SaveConfiguration();
+            }
+            ImGui.TextWrapped("Adds the other region's data centers (Chaos and Light for a North American character) to price " +
+                              "scans, targeted trips and the full circuit, visited after the home region. Travel uses " +
+                              "Lifestream's data center visit. If two visits in a row do not start, that region is left out " +
+                              "for the hours below and shopping carries on at home.");
+            if (procurement.CrossRegionRetryAt is { } crossRegionRetry)
+                ImGui.TextColored(new Vector4(1f, 0.72f, 0.2f, 1f),
+                    $"Cross-region travel did not start; trying that region again at {crossRegionRetry.LocalDateTime:t}.");
+            var crossRegionHours = config.CrossRegionRetryHours;
+            if (InputInt("Hours to leave a region out after travel fails", ref crossRegionHours, 1, 168))
+            {
+                config.CrossRegionRetryHours = crossRegionHours;
+                configurationDirty = true;
+            }
             var worldsPerTrip = config.PriorityWorldsPerTrip;
-            if (InputInt("Full circuit: worlds before comparing", ref worldsPerTrip, 1, 40))
+            if (InputInt("Full circuit: worlds before comparing", ref worldsPerTrip, 1, 64))
             {
                 config.PriorityWorldsPerTrip = worldsPerTrip;
                 configurationDirty = true;
@@ -1480,7 +1499,7 @@ public sealed partial class DashboardWindow : Window
                 config.ProcurementDataCenter = dataCenter;
                 configurationDirty = true;
             }
-            ImGui.TextDisabled("Default: North-America. Oceania worlds are excluded from all shopping routes.");
+            ImGui.TextDisabled("Used by manual Universalis scans only. Default: North-America. Oceania worlds are excluded from all shopping routes.");
             var liveHunt = config.LiveWorldStockHuntEnabled;
             if (ImGui.Checkbox("Use live in-game markets for automatic procurement", ref liveHunt))
             {
@@ -1493,7 +1512,7 @@ public sealed partial class DashboardWindow : Window
                 config.LiveWorldStockHuntMaximumItems = tourItems;
                 configurationDirty = true;
             }
-            ImGui.TextWrapped("Full live tours walk every North America world and use your home-world price as the resale anchor. " +
+            ImGui.TextWrapped("Full live tours walk every world shopping may travel to and use your home-world price as the resale anchor. " +
                               "Only stock marked for the tour is walked, in order: raid food and potions, then General-Purpose and " +
                               "Wide-Spectrum dyes, then current materia (grades XI and XII). Each extra item is multiplied by every " +
                               "world visited, so the limit above is what keeps a tour finishing. Start all automation uses targeted " +

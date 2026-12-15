@@ -61,20 +61,30 @@ public sealed partial class ProcurementController
     private async Task<IReadOnlyList<ProcurementMarketItem>> ScanPriorityRegionAsync(
         IReadOnlyList<ProcurementRule> rules, string home, CancellationToken token)
     {
-        var regional = universalis.FetchPriceHintsAsync(rules, "North-America", token);
+        // One aggregate request per region in play: the home region, and the other
+        // one when cross-region shopping is on. Each fails on its own, so Europe
+        // not answering never costs the North American hints.
+        var regions = ShoppingRegionsFor(home);
+        var regional = regions.Select(region => FetchRegionHintsAsync(rules, region, token)).ToArray();
         var local = universalis.ScanAsync(rules, home, token);
-        try { regionHints = await regional.ConfigureAwait(false); }
-        catch (Exception) when (!token.IsCancellationRequested)
-        {
-            // Cached scouting is a hint, never a prerequisite for live prices.
-            regionHints = [];
-            log.Add(AutomationLogLevel.Warning,
-                "Regional price hints unavailable; using rotating live scouts across all four data centers.");
-        }
+        regionHints = (await Task.WhenAll(regional).ConfigureAwait(false)).SelectMany(x => x).ToArray();
         // The hints deliberately do not feed home demand. Their velocity is the
         // whole region's rate, and shopping priority is judged on what actually
         // sells on the home world.
         return await local.ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<MarketPriceHint>> FetchRegionHintsAsync(
+        IReadOnlyList<ProcurementRule> rules, string region, CancellationToken token)
+    {
+        try { return await universalis.FetchPriceHintsAsync(rules, region, token).ConfigureAwait(false); }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            // Cached scouting is a hint, never a prerequisite for live prices.
+            log.Add(AutomationLogLevel.Warning,
+                $"{region} price hints unavailable; its worlds are scouted live in rotation instead.");
+            return [];
+        }
     }
 
     /// <summary>
@@ -92,7 +102,7 @@ public sealed partial class ProcurementController
         // revalidated live with our own retainers excluded.
         var hints = regionHints
             .Where(h => !h.WorldName.Equals(homeWorld, StringComparison.OrdinalIgnoreCase) &&
-                        ProcurementTravelPolicy.CanShopOnWorld(h.WorldName))
+                        ProcurementTravelPolicy.CanShopOnWorld(h.WorldName) && IsShoppingWorld(h.WorldName, homeWorld))
             .Select(h => (Hint: h, Rule: stockHuntRules.FirstOrDefault(r => r.ItemId == h.ItemId &&
                 ResaleStockPolicy.BuyableQuality(r, h.IsHighQuality, config.BuyHighQualityOnly))))
             .Where(x => x.Rule is not null)
@@ -113,7 +123,8 @@ public sealed partial class ProcurementController
         // periodic regional scan, pulls its world forward in the same way.
         foreach (var (world, score) in MemoryRouteScores())
             scores[world] = scores.GetValueOrDefault(world) + score;
-        var expectedWorlds = NorthAmericaWorlds.Where(w => !w.Equals(homeWorld, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var shoppingWorlds = ShoppingWorldsFor(homeWorld);
+        var expectedWorlds = shoppingWorlds.Where(w => !w.Equals(homeWorld, StringComparison.OrdinalIgnoreCase)).ToArray();
         // Markets that were still selling cheaply when the last trip ran out of gil
         // or space. Their listings did not disappear because the wallet emptied, so
         // the circuit opens there rather than rediscovering them twenty stops later.
@@ -121,7 +132,7 @@ public sealed partial class ProcurementController
             TimeSpan.FromHours(Math.Clamp(config.ScoutKnowledgeMaxAgeHours, 1, 168)));
         var revisit = BargainMemoryPolicy.RevisitOrder(remembered)
             .Where(w => !w.Equals(homeWorld, StringComparison.OrdinalIgnoreCase) &&
-                        ProcurementTravelPolicy.CanShopOnWorld(w))
+                        ProcurementTravelPolicy.CanShopOnWorld(w) && IsShoppingWorld(w, homeWorld))
             .ToArray();
         // The snipe block - food, potions and the rare dyes - is checked on every
         // world; only the secondary lines rotate. Rotating the whole list is what
@@ -170,7 +181,7 @@ public sealed partial class ProcurementController
             !leadsRoute)
         {
             config.PriorityScoutRoute = ShoppingScoutPolicy
-                .BuildRoute(NorthAmericaWorlds, homeWorld, scores, revisit).ToList();
+                .BuildRoute(shoppingWorlds, homeWorld, scores, revisit, worlds).ToList();
             if (!leadsRoute)
             {
                 // Start at the top of the new route instead of resuming behind the

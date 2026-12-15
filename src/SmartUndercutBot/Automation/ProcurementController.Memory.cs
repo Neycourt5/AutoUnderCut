@@ -100,12 +100,12 @@ public sealed partial class ProcurementController
         {
             if (!items.Contains(snapshot.ItemId) ||
                 snapshot.World.Equals(homeWorld, StringComparison.OrdinalIgnoreCase) ||
-                !NorthAmericaWorlds.Contains(snapshot.World, StringComparer.OrdinalIgnoreCase) ||
+                !IsShoppingWorld(snapshot.World, homeWorld) ||
                 scoutObservedAt.ContainsKey((snapshot.World, snapshot.ItemId)) ||
                 scoutListings.Any(x => x.ItemId == snapshot.ItemId && x.IsHighQuality == snapshot.IsHighQuality &&
                                        x.WorldName.Equals(snapshot.World, StringComparison.OrdinalIgnoreCase)))
                 continue;
-            var world = NorthAmericaWorlds.First(w => w.Equals(snapshot.World, StringComparison.OrdinalIgnoreCase));
+            var world = worlds.Canonical(snapshot.World) ?? snapshot.World;
             scoutListings.AddRange(snapshot.Cheapest.Select(x => new ProcurementMarketListing(snapshot.ItemId,
                 x.ListingId, x.RetainerId, world, 0, x.PricePerUnit, x.Quantity, snapshot.IsHighQuality)));
             // Stamp the reading's own time, so it ages out exactly as if it had
