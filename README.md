@@ -66,7 +66,7 @@ always allowed, so an item with no stock can always be restocked. Bag-space
 reserves, per-item slot limits, minimum profit, and sale capacity still apply. If
 no deal qualifies, slots stay empty and another search runs later.
 
-### Running overnight (1.0.0.78)
+### Running overnight (1.0.0.79)
 
 The loop is meant to be left running. Three things changed for that.
 

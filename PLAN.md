@@ -1,4 +1,4 @@
-# Current: v1.0.0.78 run overnight, shop Europe, fill every retainer
+# Current: v1.0.0.79 run overnight, shop Europe, fill every retainer
 
 On 2026-12-15 the user asked for a full review aimed at one thing: leave it running overnight and have it keep making gil. It should travel, buy deals, keep every retainer stocked (however many there are) and listing the whole time, on food, potions and other high-volume stock. They added that travel to Europe is now possible, and said to make whatever changes were needed and push them.
 
@@ -55,16 +55,18 @@ The trading rules (v1.0.0.77) already match the request: food and potions are th
 ## Publication
 
 - [x] Commits eea3706, f0de18d, 82a661a, 4ab19cf and 7055bfa pushed to origin/main on 2026-12-15. Build workflow 49569099007 succeeded on 7055bfa (Windows runner: tests, then the plugin build).
-- [ ] **Tag `v1.0.0.78` is not pushed, so nothing is released and the installer still serves 1.0.0.77.** The session that did this work could push branches, but its push of the tag was refused (HTTP 403, twice; not retried further). The release workflow runs only on a `v*` tag push. To publish, from any clone with normal access:
+- [x] **v1.0.0.78 was tagged but never released.** The session that did this work could push branches but not tags, so the user pushed the tag. It points at d7c274b, a commit whose message carries the skip-CI marker, and GitHub does not start push workflows for such a commit, tag pushes included. No release exists for it and the installer still served 1.0.0.77. The tag is left in place (published tags are not replaced).
+- [x] The version is 1.0.0.79, with the same code, on a commit without the marker.
+- [ ] Push the tag, from a clone with normal access. Tag before any commit that carries the skip-CI marker is added to main:
 
   ```text
   git fetch origin
-  git tag -a v1.0.0.78 origin/main -m "v1.0.0.78: run overnight, shop Europe, fill every retainer"
-  git push origin v1.0.0.78
+  git tag -a v1.0.0.79 origin/main -m "v1.0.0.79: run overnight, shop Europe, fill every retainer"
+  git push origin v1.0.0.79
   ```
 
   Push the tag only. Do not create the release by hand on GitHub first: the workflow creates it, and fails if it already exists.
-- [ ] After the release workflow finishes: check that the public latest `repo.json` and the ZIP manifest report 1.0.0.78 / API 15 with the install and update URLs unchanged, and record it here.
+- [ ] After the release workflow finishes: check that the public latest `repo.json` and the ZIP manifest report 1.0.0.79 / API 15 with the install and update URLs unchanged, and record it here.
 
 ## Not done
 
