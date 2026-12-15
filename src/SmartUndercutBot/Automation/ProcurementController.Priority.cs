@@ -314,7 +314,10 @@ public sealed partial class ProcurementController
         var config = configuration.Current;
         var markets = priorityDemand.Select(m => m with
         {
-            Listings = scoutListings.Where(l => l.ItemId == m.ItemId && HomePriceIsFresh(l.ItemId)).ToArray(),
+            // Remembered prices outlive the setting and the breaker, so a region that
+            // is not being shopped right now is left out of the comparison itself.
+            Listings = scoutListings.Where(l => l.ItemId == m.ItemId && HomePriceIsFresh(l.ItemId) &&
+                !IsHeldRegionWorld(l.WorldName)).ToArray(),
         }).ToArray();
         var compared = planner.BuildPlan(new(markets, ShoppingRules(stockHuntRules), SpendableGil(), AvailablePurchaseSlots(),
             Math.Max(0, (int)market.FreeInventorySlots - config.ProcurementInventoryReserve),

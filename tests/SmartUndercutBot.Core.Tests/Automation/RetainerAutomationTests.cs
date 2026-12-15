@@ -692,13 +692,60 @@ public sealed class RetainerAutomationTests
             run.Bot.StartBagListingNow();
             for (var i = 0; i < 100 && run.Bot.IsActive; i++) run.Tick();
             if (run.Bot.RequiresManualRestart) break;
-            // The scheduled full check in between succeeds, and must not reset the count.
+            // The full check in between succeeds, and must not reset the count. On
+            // odd rounds it is the restart shopping makes after a trip, which goes
+            // through StartNow just as a scheduled check does not.
             run.Game.UnverifiedListing = false;
+            if (round % 2 == 1) run.Bot.StartNow();
             for (var i = 0; i < 200 && run.Bot.LastKnownFreeSaleSlots is null; i++) run.Tick(30);
             Assert.Equal(20, run.Bot.LastKnownFreeSaleSlots);
         }
         Assert.True(run.Bot.RequiresManualRestart);
         Assert.Equal(attempts + 1, run.Game.ListingSubmissions);
+    }
+
+    [Fact]
+    public void OnlyAStartTheUserPressedGivesTheAttemptsBack()
+    {
+        using var run = new Session();
+        run.Game.ThrowOnEverySellListOpen = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 20 && run.Bot.UnattendedRecoveries == 0; i++) run.Tick();
+        Assert.Equal(1, run.Bot.UnattendedRecoveries);
+        run.Bot.ResetRecoveryBudget();
+        Assert.Equal(0, run.Bot.UnattendedRecoveries);
+    }
+
+    [Fact]
+    public void AnUnconfirmedListingIsCountedAsListedSoItCannotGoUpTwice()
+    {
+        // Five were bought for resale. One listing goes unconfirmed: if it did land,
+        // listing five more would take stock that was never meant for sale.
+        using var run = new Session();
+        run.Ledger.RecordPurchase(new ProcurementOrder(1, "Test Dye", 1, 2, "Cactuar", 2, 500, 5, false,
+            1_000, 1_000, 2_500, 5), 1);
+        Assert.Equal(5u, Assert.Single(run.Ledger.Snapshot()).PendingQuantity);
+        run.Game.UnverifiedListing = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 400 && run.Bot.UnattendedRecoveries == 0; i++) run.Tick();
+        Assert.Equal(1, run.Bot.UnattendedRecoveries);
+        Assert.Equal(1, run.Game.ListingSubmissions);
+        Assert.Equal(4u, Assert.Single(run.Ledger.Snapshot()).PendingQuantity);
+        Assert.Contains(run.Log.Messages, x => x.Contains("counted as listed"));
+    }
+
+    [Fact]
+    public void WithRecoveryOffAnUnconfirmedListingLeavesTheLedgerAsItWas()
+    {
+        using var run = new Session();
+        run.Config.Current.UnattendedRecoveryEnabled = false;
+        run.Ledger.RecordPurchase(new ProcurementOrder(1, "Test Dye", 1, 2, "Cactuar", 2, 500, 5, false,
+            1_000, 1_000, 2_500, 5), 1);
+        run.Game.UnverifiedListing = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 400 && !run.Bot.RequiresManualRestart; i++) run.Tick();
+        Assert.True(run.Bot.RequiresManualRestart);
+        Assert.Equal(5u, Assert.Single(run.Ledger.Snapshot()).PendingQuantity);
     }
 
     [Fact]
@@ -757,6 +804,8 @@ public sealed class RetainerAutomationTests
         public Game Game { get; } = new();
         public AutomationController Bot { get; }
         public ConfigurationService Config { get; } = new();
+        public ProcurementLedger Ledger { get; } = new();
+        public AutomationLog Log { get; } = new();
         private readonly Clock clock = new();
         public Session(string? cacheDirectory = null)
         {
@@ -764,7 +813,7 @@ public sealed class RetainerAutomationTests
             config.Current.EnableStockAutomation();
             config.Current.RepeatMinimumMinutes = config.Current.RepeatMaximumMinutes = 5;
             Bot = new(Game, Game, Game, new PricingStrategyService(), new PortfolioValuationService(),
-                config, new ProcurementLedger(), new AutomationLog(), clock,
+                config, Ledger, Log, clock,
                 cacheDirectory is null ? null : new PortfolioCacheService(cacheDirectory, () => Game.CharacterId, new AutomationLog()));
         }
         public void Tick(int seconds = 2) { clock.Advance(seconds); Game.Tick(); }

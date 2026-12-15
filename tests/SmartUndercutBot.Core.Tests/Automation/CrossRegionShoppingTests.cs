@@ -144,4 +144,68 @@ public sealed class CrossRegionShoppingTests
         Assert.DoesNotContain(run.Game.GatewayRequests,
             x => WorldDirectory.Default.RegionOf(x.World) == WorldDirectory.Europe);
     }
+
+    private static bool European(string world) => WorldDirectory.Default.RegionOf(world) == WorldDirectory.Europe;
+
+    [Fact]
+    public void PricesRememberedInEuropeAreNotBoughtOnceTheSettingIsTurnedOff()
+    {
+        // Trip one prices two European worlds but cannot afford them. The readings
+        // stay in memory for a day; the setting is then switched off.
+        using var run = Europe();
+        run.Game.AutomaticPurchaseConfirmation = true;
+        run.Game.Gil = 30_000;
+        run.Game.LiveProvider = (world, item) => world switch
+        {
+            "Siren" => [new(0, item, 11, 21, 2_000, 99, true, 0)],
+            "Cerberus" => [new(0, item, 10, 20, 1_000, 20, true, 50)],
+            "Lich" => [new(0, item, 12, 22, 1_000, 20, true, 50)],
+            _ => [],
+        };
+        Run(run, 20_000);
+        Assert.Contains(run.Game.Searches, x => European(x.World));
+
+        run.Config.Current.CrossRegionShoppingEnabled = false;
+        run.Game.Gil = 1_000_000;
+        var boughtBefore = run.Game.Bought.Count;
+        run.Game.GatewayRequests.Clear();
+        run.Repricing.IsActive = false;
+        run.Tick(60 * 60);
+        Run(run, 20_000);
+
+        Assert.DoesNotContain(run.Game.GatewayRequests, x => European(x.World));
+        Assert.DoesNotContain(run.Game.Bought.Skip(boughtBefore), x => European(x.World));
+        Assert.Equal("Siren", run.Game.World);
+    }
+
+    [Fact]
+    public void BusyHomeRegionWorldsRetriedFromEuropeDoNotCloseEurope()
+    {
+        // Two congested North American worlds are put back at the end of the
+        // circuit, which is after Europe. Failing again from there is about them.
+        using var run = Europe();
+        run.Game.CongestedWorlds.Add("Balmung");
+        run.Game.CongestedWorlds.Add("Mateus");
+        Run(run, 20_000);
+
+        Assert.True(run.Controller.CrossRegionShoppingActive);
+        Assert.DoesNotContain(run.Log.Messages, x => x.Contains("CROSS-REGION TRAVEL UNAVAILABLE"));
+        Assert.Equal(16, run.Game.Searches.Select(x => x.World).Distinct().Count(European));
+        Assert.Equal("Siren", run.Game.World);
+    }
+
+    [Fact]
+    public void AHomeRegionArrivalBetweenTwoFailedEuropeanVisitsDoesNotResetTheCount()
+    {
+        // Europe will not load at all. Whatever order the worlds come in, two failed
+        // visits to it close it, and nothing European is tried after that.
+        using var run = Europe();
+        foreach (var world in WorldDirectory.Default.ShoppingWorlds("Siren", true).Where(European))
+            run.Game.CongestedWorlds.Add(world);
+        Run(run, 20_000);
+
+        Assert.False(run.Controller.CrossRegionShoppingActive);
+        Assert.Equal(2, run.Game.GatewayRequests.Count(x => European(x.World)));
+        Assert.Equal("Siren", run.Game.World);
+    }
 }

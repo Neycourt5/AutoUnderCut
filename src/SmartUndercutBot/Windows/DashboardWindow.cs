@@ -486,7 +486,10 @@ public sealed partial class DashboardWindow : Window
 
         ImGui.Spacing();
         if (ImGui.Button("Start / Rescan"))
+        {
+            automation.ResetRecoveryBudget();
             automation.StartNow();
+        }
         ImGui.SameLine();
         if (ImGui.Button("Stop all##Advanced"))
             stockAutomation.Stop();

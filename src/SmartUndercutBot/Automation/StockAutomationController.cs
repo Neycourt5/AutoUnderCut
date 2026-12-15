@@ -32,6 +32,7 @@ public sealed class StockAutomationController(
         procurement.ResumeAutomatic();
         bagListing.ResumeAutomatic();
         // Re-read every retainer before using previous capacity to plan a trip.
+        automation.ResetRecoveryBudget();
         automation.StartNow();
         return true;
     }

@@ -1011,15 +1011,25 @@ public sealed class ProcurementControllerTests
             Assert.Equal(ProcurementState.WaitingForPurchase, run.Controller.State);
             run.Game.Gil -= 1_000;
             run.Tick(31);
-            if (run.Controller.RequiresManualRestart) break;
+            // Never stopped abroad: every one of these trips comes home first.
+            Assert.False(run.Controller.RequiresManualRestart);
             for (var i = 0; i < 400 && run.Controller.IsActive; i++)
             {
                 if (run.Game.Commands.LastOrDefault() == "/li Siren") run.Game.World = "Siren";
                 run.Tick(2);
             }
+            Assert.Equal("Siren", run.Game.World);
+            // Back at the bell with the retainer pass done, the scheduler looks again.
+            run.Repricing.IsActive = false;
+            run.Tick(2);
         }
         Assert.True(run.Controller.RequiresManualRestart);
+        Assert.Contains("SHOPPING STOPPED", run.Controller.Status.Detail);
+        Assert.Equal("Siren", run.Game.World);
         Assert.Equal(attempts + 1, run.Game.Purchases);
+        // Start gives it another go.
+        run.Controller.ResumeAutomatic();
+        Assert.False(run.Controller.RequiresManualRestart);
     }
 
     [Fact]

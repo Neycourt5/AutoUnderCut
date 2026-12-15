@@ -334,6 +334,17 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                 MarketPriceSafety.IsSafeAutomaticUnitPrice(x.ItemName, x.EstimatedUnitPrice, x.Quantity))
             .Select(x => (uint?)x.EstimatedUnitPrice).Min();
 
+    /// <summary>
+    /// Give unattended recovery its full number of attempts back. For a Start the
+    /// user pressed: shopping also calls <see cref="StartNow"/> after every trip,
+    /// and that must not let a fault that never clears be retried for ever.
+    /// </summary>
+    public void ResetRecoveryBudget()
+    {
+        unattendedRecoveries = 0;
+        consecutiveFillAborts = 0;
+    }
+
     public void StartNow()
     {
         EnsurePortfolioCharacter();
@@ -341,8 +352,6 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             return;
         RequiresManualRestart = false;
         requestedFillOnlyRun = false;
-        unattendedRecoveries = 0;
-        consecutiveFillAborts = 0;
         ForgetProblemListings();
         if (retainerListings.IsRetainerListOpen)
             BeginBellSession();
@@ -999,14 +1008,17 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             }
             log.Add(AutomationLogLevel.Error,
                 $"AUTO-LIST OUTCOME UNKNOWN {pendingAutoListing.ItemName} x{pendingAutoListing.Quantity}; stopping further listing attempts.");
+            var unconfirmed = pendingAutoListing;
             pendingAutoListing = null;
             if (fillOnlyRun)
             {
                 AbortFreshAutoListing("The game did not verify the newly created retainer listing.");
+                if (!RequiresManualRestart)
+                    WriteOffUnconfirmedListing(unconfirmed);
                 return;
             }
-            // The next pass counts the bags and the sale slots again, so stock
-            // that did reach the retainer is not listed a second time.
+            if (UnattendedRecoveryAvailable)
+                WriteOffUnconfirmedListing(unconfirmed);
             if (!TryRecoverUnattended("The game did not confirm a new retainer listing."))
                 Halt("Automatic listing outcome is unknown; stopped to prevent listing the same queued stock twice.");
             return;
@@ -1034,6 +1046,20 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         freshlyRepricedAutoListingSlots.Add(verified.MarketSlot);
         Transition(AutomationState.ReadingListings,
             "Validated listing created; looking for the next eligible stack.");
+    }
+
+    /// <summary>
+    /// Count a listing nobody confirmed as made. If it did reach the retainer, a
+    /// run that carries on would otherwise put the same quantity up again out of
+    /// whatever else of that item is in the bags, including stock that was never
+    /// bought for resale. If it did not, the stack simply stays in the bags.
+    /// </summary>
+    private void WriteOffUnconfirmedListing(PendingAutoListing unconfirmed)
+    {
+        procurementLedger.MarkListed(unconfirmed.ItemId, unconfirmed.IsHighQuality, unconfirmed.Quantity);
+        log.Add(AutomationLogLevel.Warning,
+            $"{unconfirmed.ItemName} x{unconfirmed.Quantity} is counted as listed so it cannot go up twice. " +
+            "If it is still in the bags it was not listed; list it by hand.");
     }
 
     private void BeginSafetySeedPricing(RetainerListing listing, int visibleRowCount)
@@ -1466,6 +1492,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             if (bellSession && configuration.Current.AutomationEnabled && configuration.Current.RepeatBellRuns)
             {
                 updateLimitReached = true;
+                requestedFillOnlyRun = false;
+                fillOnlyRun = false;
                 sessionCancellation?.Cancel();
                 marketTask = null;
                 nextActionAt = timeProvider.GetUtcNow();

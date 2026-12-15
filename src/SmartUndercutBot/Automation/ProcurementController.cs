@@ -550,7 +550,11 @@ public sealed partial class ProcurementController : IDisposable
                 if (IsOnWorld(WorldName) && !lifestream.IsBusy)
                 {
                     travelCrossesRegion = false;
-                    consecutiveCrossRegionFailures = 0;
+                    // Only reaching the other region proves travel there works. A buy
+                    // route orders its stops by profit, so home-region arrivals fall
+                    // between two failed visits to it.
+                    if (worlds.IsCrossRegion(homeWorld, WorldName))
+                        consecutiveCrossRegionFailures = 0;
                     Delay(ProcurementState.WaitingAfterWorldArrival, "Destination world loaded; allowing the character to settle.", 8_000);
                 }
                 else if (stockHuntScanning && playerState.IsLoaded && !lifestream.IsBusy &&
@@ -927,6 +931,7 @@ public sealed partial class ProcurementController : IDisposable
     private void TravelToCurrentWorld()
     {
         market.CloseMarketBoard();
+        DropHeldRegionWorlds();
         if (stockHuntScanning && stockHuntWorldIndex >= stockHuntWorlds.Count)
         {
             CompleteStockHuntScan();
@@ -978,7 +983,9 @@ public sealed partial class ProcurementController : IDisposable
         // only knows the home region's worlds, but the gateway call takes any world
         // and picks the data center from the lobby's own list.
         var crossDataCenter = worlds.IsCrossDataCenter(currentWorld, destination);
-        travelCrossesRegion = !returningHome && worlds.IsCrossRegion(currentWorld, destination);
+        // Judged from home, not from where the character stands: a home-region world
+        // that will not load while visiting Europe says nothing about Europe.
+        travelCrossesRegion = !returningHome && worlds.IsCrossRegion(homeWorld, destination);
         var viaLimsa = worlds.Contains(currentWorld) && worlds.Contains(destination) &&
             lifestream.TryChangeWorldViaLimsa(destination, crossDataCenter);
         var accepted = viaLimsa || commandManager.ProcessCommand($"/li {destination}");
@@ -1028,6 +1035,44 @@ public sealed partial class ProcurementController : IDisposable
 
     private bool IsShoppingWorld(string world, string home) =>
         worlds.Contains(world) && (CrossRegionShoppingActive || !worlds.IsCrossRegion(home, world));
+
+    /// <summary>
+    /// A world in the other region while that region is switched off or held after
+    /// failed travel. Prices read there earlier are still remembered, so every place
+    /// that turns a remembered price into a plan or a journey has to ask this.
+    /// </summary>
+    private bool IsHeldRegionWorld(string world) =>
+        !CrossRegionShoppingActive && !string.IsNullOrWhiteSpace(homeWorld) &&
+        worlds.IsCrossRegion(homeWorld, world);
+
+    /// <summary>
+    /// Take what is left of a held region off the route in hand. The setting can be
+    /// switched off, and the breaker can open, after a trip was planned.
+    /// </summary>
+    private void DropHeldRegionWorlds()
+    {
+        if (CrossRegionShoppingActive || string.IsNullOrWhiteSpace(homeWorld))
+            return;
+        if (stockHuntScanning)
+        {
+            var kept = stockHuntWorlds.Take(stockHuntWorldIndex)
+                .Concat(stockHuntWorlds.Skip(stockHuntWorldIndex).Where(w => !IsHeldRegionWorld(w))).ToList();
+            if (kept.Count == stockHuntWorlds.Count)
+                return;
+            log.Add(AutomationLogLevel.Warning,
+                $"Left {stockHuntWorlds.Count - kept.Count} world(s) of the other region off this trip; that region is not being shopped right now.");
+            stockHuntWorlds = kept;
+            return;
+        }
+        var dropped = worldGroups.Skip(worldIndex).Where(g => IsHeldRegionWorld(g.Key)).ToArray();
+        if (dropped.Length == 0)
+            return;
+        skippedPurchases += dropped.Sum(g => g.Count());
+        worldGroups = worldGroups.Take(worldIndex)
+            .Concat(worldGroups.Skip(worldIndex).Where(g => !IsHeldRegionWorld(g.Key))).ToList();
+        log.Add(AutomationLogLevel.Warning,
+            $"SKIPPED {dropped.Length} world(s) of the other region ({string.Join(", ", dropped.Select(g => g.Key))}); that region is not being shopped right now.");
+    }
 
     /// <summary>
     /// Travel to another region did not start. One failure is a busy world like any
@@ -1815,6 +1860,7 @@ public sealed partial class ProcurementController : IDisposable
             gilNow == gilBeforePurchase && inventoryNow == inventoryBefore)
         {
             unconfirmedPurchasesThisTrip++;
+            unresolvedPurchasesSinceConfirmed++;
             // Never offered again on this trip, whatever the board keeps showing. The
             // per-search exclusions are rebuilt from this set, so it has to go in both.
             confirmedListingIds.Add((WorldName, listing.ListingId));
@@ -1847,12 +1893,11 @@ public sealed partial class ProcurementController : IDisposable
     /// </summary>
     private void LeaveUnresolvedPurchase(string reason)
     {
-        // Bounded: if purchase after purchase ends this way with none confirmed in
-        // between, something is wrong that another trip will not fix.
+        // Counted towards the limit that TryAutomaticStart enforces once home. The
+        // stop is made there, at the bell, where the retainers keep being repriced.
         unresolvedPurchasesSinceConfirmed++;
         if (!configuration.Current.UnattendedRecoveryEnabled || activeRunMode == ProcurementRunMode.None ||
-            string.IsNullOrWhiteSpace(homeWorld) ||
-            unresolvedPurchasesSinceConfirmed > Math.Max(1, configuration.Current.UnattendedRecoveryAttempts))
+            string.IsNullOrWhiteSpace(homeWorld))
         {
             Halt($"{reason} Procurement stopped to prevent a duplicate buy. Check inventory before restarting.");
             return;
@@ -2271,6 +2316,17 @@ public sealed partial class ProcurementController : IDisposable
             !configuration.Current.AutomaticProcurementEnabled || !retainerListings.IsRetainerListOpen ||
             repricing.IsActive || repricing.RequiresManualRestart || !playerState.IsLoaded)
             return;
+
+        // Purchase after purchase went unconfirmed with none succeeding in between.
+        // Another trip will not fix that; stop shopping here, at home, and leave the
+        // retainer checks running.
+        if (unresolvedPurchasesSinceConfirmed > Math.Max(1, configuration.Current.UnattendedRecoveryAttempts))
+        {
+            Halt($"SHOPPING STOPPED: {unresolvedPurchasesSinceConfirmed} purchases in a row were never confirmed " +
+                 "and none went through in between. Retainer checks carry on. Check the Market Board purchase " +
+                 "window in game, then press Start.");
+            return;
+        }
 
         // Never buy against the fallback UI target before an actual retainer pass has
         // reported real capacity - but a completed pass reporting zero free slots is
