@@ -6,8 +6,11 @@ namespace SmartUndercutBot.Core.Services;
 
 public static class UniversalisResponseParser
 {
-    public static IReadOnlyList<ProcurementMarketItem> Parse(JsonElement root, IReadOnlyDictionary<uint, string> itemNames)
+    /// <param name="requestedSales">How many recent sales the request asked for per item, at most.</param>
+    public static IReadOnlyList<ProcurementMarketItem> Parse(JsonElement root, IReadOnlyDictionary<uint, string> itemNames,
+        int requestedSales = int.MaxValue, DateTimeOffset? now = null)
     {
+        var at = now ?? DateTimeOffset.UtcNow;
         var results = new List<ProcurementMarketItem>();
         var worldName = GetString(root, "worldName");
         var worldId = GetUInt32(root, "worldID");
@@ -16,15 +19,15 @@ public static class UniversalisResponseParser
             foreach (var item in items.EnumerateObject())
                 if (uint.TryParse(item.Name, NumberStyles.None, CultureInfo.InvariantCulture, out var itemId) &&
                     itemNames.TryGetValue(itemId, out var name))
-                    results.Add(ParseItem(itemId, name, item.Value, worldName, worldId));
+                    results.Add(ParseItem(itemId, name, item.Value, worldName, worldId, requestedSales, at));
         }
         else if (GetUInt32(root, "itemID") is var itemId && itemNames.TryGetValue(itemId, out var name))
-            results.Add(ParseItem(itemId, name, root, worldName, worldId));
+            results.Add(ParseItem(itemId, name, root, worldName, worldId, requestedSales, at));
         return results;
     }
 
     private static ProcurementMarketItem ParseItem(uint itemId, string itemName, JsonElement item,
-        string fallbackWorldName, uint fallbackWorldId)
+        string fallbackWorldName, uint fallbackWorldId, int requestedSales, DateTimeOffset now)
     {
         var itemWorldName = GetString(item, "worldName");
         if (string.IsNullOrWhiteSpace(itemWorldName)) itemWorldName = fallbackWorldName;
@@ -70,7 +73,8 @@ public static class UniversalisResponseParser
             }
         }
         return new(itemId, itemName, listings, sales,
-            GetVelocity(item, "nqSaleVelocity"), GetVelocity(item, "hqSaleVelocity"));
+            SalesVelocityPolicy.Measured(GetVelocity(item, "nqSaleVelocity"), sales, false, requestedSales, now),
+            SalesVelocityPolicy.Measured(GetVelocity(item, "hqSaleVelocity"), sales, true, requestedSales, now));
     }
 
     private static decimal? GetVelocity(JsonElement element, string name)

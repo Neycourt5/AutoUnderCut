@@ -42,6 +42,66 @@ public sealed class ProcurementPlannerServiceTests
     }
 
     [Fact]
+    public void SaleSlotsAreCountedInTheListingsALotWillFill()
+    {
+        // Popcorn is bought in 99s and listed in 50s: four open slots hold two lots, not
+        // four. Counting lots bought twice what the retainers could then show.
+        var market = new ProcurementMarketItem(1, "Popcorn",
+            Enumerable.Range(1, 6).Select(i => new ProcurementMarketListing(1, (ulong)i, 20, "Cactuar", 2, 1_000, 99, true)).ToArray(),
+            Enumerable.Range(1, 5).Select(i => new ProcurementSale(3_000, 5_000, true, DateTimeOffset.UtcNow.AddHours(-i))).ToArray());
+        var rule = new ProcurementRule { ItemId = 1, RequireHighQuality = true, MaximumSaleSlots = 60, ListingStackSize = 50 };
+        ProcurementPlan Plan(int slots, int bags = 20) => planner.BuildPlan(new([market], [rule], 50_000_000, slots, bags, 20m, 0));
+
+        Assert.Equal((2, 4), (Plan(4).Orders.Count, Plan(4).SaleSlots));
+        Assert.All(Plan(4).Orders, x => Assert.Equal(2, x.Listings));
+        // Bags are filled by lots, whatever they become at home.
+        Assert.Equal(3, Plan(60, bags: 3).Orders.Count);
+        // The last open slot still takes a lot; the rest of it is the next refill.
+        Assert.Equal(1, Plan(1).Orders.Count);
+    }
+
+    [Fact]
+    public void SmallLotsOfOneItemShareAListing()
+    {
+        // Nine lots of ten units make one listing of 99, so two open slots take them all.
+        // Pinned stock: cheap filler is still held to one slot a lot by its own cap.
+        var market = new ProcurementMarketItem(1, "Popcorn",
+            Enumerable.Range(1, 9).Select(i => new ProcurementMarketListing(1, (ulong)i, 20, "Cactuar", 2, 1_000, 10, true)).ToArray(),
+            Enumerable.Range(1, 5).Select(i => new ProcurementSale(3_000, 5_000, true, DateTimeOffset.UtcNow.AddHours(-i))).ToArray());
+        var plan = planner.BuildPlan(new([market],
+            [new() { ItemId = 1, RequireHighQuality = true, MaximumSaleSlots = 60, PreferredStock = true }],
+            50_000_000, 2, 20, 20m, 0));
+        Assert.Equal((9, 1), (plan.Orders.Count, plan.SaleSlots));
+    }
+
+    [Fact]
+    public void ARememberedPlanBuysWhatTheRealPlanWould()
+    {
+        // The same board, gil, slots and stock, once as live rows with a home market and
+        // once as a memory of them. A trip is chosen by the second and buys by the first.
+        var now = DateTimeOffset.UtcNow;
+        ProcurementMarketListing Away(ulong id, string world, uint price, uint quantity) => new(1, id, 20, world, 2, price, quantity, true);
+        ProcurementMarketListing[] away = [Away(1, "Cactuar", 1_000, 99), Away(2, "Faerie", 1_200, 99), Away(3, "Faerie", 1_500, 99),
+            Away(4, "Cactuar", 1_000, 5), Away(5, "Jenova", 900, 400), Away(6, "Jenova", 1_100, 60)];
+        var sales = Enumerable.Range(1, 7).Select(i => new ProcurementSale(2_000, 99, true, now.AddDays(-i).AddHours(1))).ToArray();
+        var home = new ProcurementMarketListing(1, 9, 30, "Siren", 1, 1_900, 990, true);
+        var rule = new ProcurementRule { ItemId = 1, ItemName = "Popcorn", RequireHighQuality = true, PreferredStock = true, MaximumSaleSlots = 9 };
+        var request = new ProcurementPlanRequest([], [rule], 400_000, 5, 5, 20m, 0, HomeWorld: "Siren",
+            Economics: new ProcurementEconomicPolicy(PreferredCoverageDays: 7m), Portfolio: PortfolioGates.Default with { MinimumProfitPerSaleSlot = 25_000 },
+            OwnedStock: [new(1, true, 99, 1)], PortfolioCapacitySlots: 60);
+
+        var real = planner.BuildPlan(request with { Markets = [new(1, "Popcorn", [.. away, home], sales, HqSalesPerDay: 99m)] });
+        var remembered = planner.BuildRememberedPlan(request, [new(1, "Popcorn", true, 1_899, 99m, true, away, WeekUnits: 693)]);
+        Assert.NotEmpty(real.Orders);
+        Assert.Equal(real.Orders.Select(x => (x.WorldName, x.ListingId, x.TargetSalePrice, x.ExpectedProfit)),
+            remembered.Orders.Select(x => (x.WorldName, x.ListingId, x.TargetSalePrice, x.ExpectedProfit)));
+        Assert.Equal((real.TotalCost, real.ExpectedProfit, real.SaleSlots), (remembered.TotalCost, remembered.ExpectedProfit, remembered.SaleSlots));
+        // The weekly minimum is held against what really sold, as the real plan does.
+        rule.MinimumWeeklyUnitsSold = 700;
+        Assert.Empty(planner.BuildRememberedPlan(request, [new(1, "Popcorn", true, 1_899, 101m, true, away, WeekUnits: 693)]).Orders);
+    }
+
+    [Fact]
     public void OversizedHomeStacksStillSetTheResaleFloor()
     {
         var market = new ProcurementMarketItem(1, "Popcorn",

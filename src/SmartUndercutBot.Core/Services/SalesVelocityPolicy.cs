@@ -4,6 +4,39 @@ namespace SmartUndercutBot.Core.Services;
 
 public static class SalesVelocityPolicy
 {
+    /// <summary>
+    /// Recent sales asked for per item. Enough to reach back a week for a line that
+    /// sells forty times a day.
+    /// </summary>
+    public const int HistoryEntries = 300;
+
+    /// <summary>
+    /// Units a day, corrected for a list of sales that was cut off.
+    ///
+    /// Universalis works its daily rate out from the sales it was asked to return and
+    /// divides them by the whole week. Asked for a hundred, it reported popcorn at 946
+    /// units a day while it was selling 2,018: a line that sells its hundred in under
+    /// a week looks slower the faster it really is. When the list came back full, the
+    /// rate is measured over the days it does cover.
+    /// </summary>
+    /// <param name="returned">Every sale in the answer, of both qualities.</param>
+    /// <param name="requested">How many were asked for at most.</param>
+    public static decimal? Measured(decimal? reported, IReadOnlyCollection<ProcurementSale> returned, bool highQuality,
+        int requested, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(returned);
+        if (returned.Count == 0 || returned.Count < requested)
+            return reported;
+        var oldest = returned.Min(x => x.SoldAt);
+        var days = (decimal)(now - oldest).TotalDays;
+        if (days >= 7m)
+            return reported;
+        // The oldest sale only marks where the list starts. A list covering less than a
+        // day is one busy evening, not a daily rate.
+        var units = returned.Where(x => x.IsHighQuality == highQuality && x.SoldAt > oldest).Sum(x => (decimal)x.Quantity);
+        return Math.Max(reported ?? 0m, units / Math.Max(1m, days));
+    }
+
     // Universalis velocity counts units sold per day, separately for HQ and NQ.
     // It ranks opportunities; it never replaces actual sales/price/budget guards.
     public static decimal DailyUnits(ProcurementMarketItem? market, bool highQuality, DateTimeOffset? now = null)

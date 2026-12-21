@@ -143,7 +143,8 @@ public sealed class TradeLedgerFeedTests : IDisposable
         using var second = new Route(ledgerDirectory: directory);
         second.ReachListings();
         second.Books!.Dispose(); // saved mid-trip, as a crash a minute later would leave it
-        var reloaded = new TradeLedgerService(directory, () => 7, second.Log);
+        // Disposed before the folder goes, so its background save has finished.
+        using var reloaded = new TradeLedgerService(directory, () => 7, second.Log);
         reloaded.Update(false);
         Assert.Contains("Cut off", reloaded.Books.Trips[0].Outcome);
         Assert.NotNull(reloaded.Books.Trips[0].EndedAt);

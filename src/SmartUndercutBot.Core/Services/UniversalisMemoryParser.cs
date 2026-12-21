@@ -10,13 +10,17 @@ namespace SmartUndercutBot.Core.Services;
 /// A regional request (<c>/api/v2/North-America/{ids}?listings=100&amp;hq=true</c>)
 /// returns the cheapest rows across every world, each with its world name, so it
 /// says exactly where the cheap stock is. Each world's rows are dated by that
-/// world's last upload, not by when we asked. Universalis listing and retainer ids
-/// are hashes, so our own retainers are recognised by name.
+/// world's last upload, not by when we asked. A world that uploaded but has no row in
+/// the answer is remembered as holding nothing that cheap: without that, stock which
+/// sold out kept sending trips to its world until the old reading aged away.
+/// Universalis listing and retainer ids are hashes, so our own retainers are
+/// recognised by name.
 /// </summary>
 public static class UniversalisMemoryParser
 {
     public static IReadOnlyList<WorldPriceSnapshot> ParseWorldSnapshots(
-        JsonElement root, bool highQuality, string homeWorld, int requestedListings, DateTimeOffset fetchedAt)
+        JsonElement root, bool highQuality, string homeWorld, int requestedListings, DateTimeOffset fetchedAt,
+        Func<uint, string?>? worldName = null)
     {
         var snapshots = new List<WorldPriceSnapshot>();
         foreach (var (itemId, item) in Items(root))
@@ -25,6 +29,7 @@ public static class UniversalisMemoryParser
                 continue;
             var uploads = UploadTimes(item);
             var rows = new List<(string World, uint WorldId, uint Price, uint Quantity, DateTimeOffset? Reviewed)>();
+            var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { homeWorld };
             var returned = 0;
             uint dearest = 0;
             foreach (var listing in listings.EnumerateArray())
@@ -42,6 +47,7 @@ public static class UniversalisMemoryParser
                 DateTimeOffset? reviewed = reviewedSeconds is > 0 and < 253402300799
                     ? DateTimeOffset.FromUnixTimeSeconds(reviewedSeconds) : null;
                 rows.Add((world, UInt(listing, "worldID"), price, quantity, reviewed));
+                listed.Add(world);
             }
             // A full page means the view stopped at the hundredth row: everything
             // cheaper than its dearest row is present, anything dearer may not be.
@@ -59,6 +65,12 @@ public static class UniversalisMemoryParser
                 snapshots.Add(new(group.First().World, itemId, highQuality, PriceSource.Universalis, observed,
                     group.Count(), group.Aggregate(0UL, (sum, x) => sum + x.Quantity), cheapest, completeBelow));
             }
+            if (worldName is null)
+                continue;
+            foreach (var (worldId, uploaded) in uploads)
+                if (worldName(worldId) is { Length: > 0 } name && listed.Add(name))
+                    snapshots.Add(new(name, itemId, highQuality, PriceSource.Universalis,
+                        uploaded > fetchedAt ? fetchedAt : uploaded, 0, 0, [], completeBelow));
         }
         return snapshots;
     }
@@ -70,7 +82,7 @@ public static class UniversalisMemoryParser
     /// </summary>
     public static IReadOnlyList<HomeMarketSnapshot> ParseHomeSnapshots(
         JsonElement root, bool highQuality, IReadOnlySet<string> ownRetainerNames, DateTimeOffset fetchedAt,
-        IReadOnlySet<ulong>? ownRetainerIds = null)
+        IReadOnlySet<ulong>? ownRetainerIds = null, decimal absorptionDays = 0m, int requestedSales = int.MaxValue)
     {
         ArgumentNullException.ThrowIfNull(ownRetainerNames);
         bool IsOwn(JsonElement listing) =>
@@ -90,7 +102,7 @@ public static class UniversalisMemoryParser
                         continue;
                     competing.Add((price, quantity));
                 }
-            var sold = new List<(uint Price, uint Quantity, DateTimeOffset At)>();
+            var sold = new List<ProcurementSale>();
             if (item.TryGetProperty("recentHistory", out var history) && history.ValueKind == JsonValueKind.Array)
                 foreach (var sale in history.EnumerateArray())
                 {
@@ -100,13 +112,14 @@ public static class UniversalisMemoryParser
                     if (price == 0 || quantity == 0 || Bool(sale, "hq") != highQuality ||
                         timestamp is not (> 0 and < 253402300799))
                         continue;
-                    sold.Add((price, quantity, DateTimeOffset.FromUnixTimeSeconds(timestamp)));
+                    sold.Add(new(price, quantity, highQuality, DateTimeOffset.FromUnixTimeSeconds(timestamp)));
                 }
             var weekAgo = fetchedAt.AddDays(-7);
-            var week = sold.Where(x => x.At >= weekAgo && x.At <= fetchedAt).ToArray();
+            var week = sold.Where(x => x.SoldAt >= weekAgo && x.SoldAt <= fetchedAt).ToArray();
             var spanDays = week.Length == 0 ? 0m
-                : (decimal)Math.Max(1d / 24d, (fetchedAt - week.Min(x => x.At)).TotalDays);
-            var velocity = Decimal(item, highQuality ? "hqSaleVelocity" : "nqSaleVelocity");
+                : (decimal)Math.Max(1d / 24d, (fetchedAt - week.Min(x => x.SoldAt)).TotalDays);
+            var velocity = SalesVelocityPolicy.Measured(Decimal(item, highQuality ? "hqSaleVelocity" : "nqSaleVelocity"),
+                sold, highQuality, requestedSales, fetchedAt);
             var unitsPerDay = velocity is > 0 ? velocity.Value
                 : spanDays > 0 ? week.Sum(x => (decimal)x.Quantity) / spanDays : 0m;
             if (competing.Count == 0 && week.Length == 0)
@@ -118,7 +131,9 @@ public static class UniversalisMemoryParser
                 competing.Count == 0 ? 0 : competing.Min(x => x.Price), competing.Count,
                 competing.Aggregate(0UL, (sum, x) => sum + x.Quantity), unitsPerDay,
                 spanDays > 0 ? week.Length / spanDays : 0m,
-                Median(week.Select(x => x.Price)), Median(week.Select(x => x.Quantity))));
+                Median(week.Select(x => x.PricePerUnit)), Median(week.Select(x => x.Quantity)),
+                HomePriceReference.DepthAdjustedLowest(competing, unitsPerDay, absorptionDays), week.Length,
+                week.Aggregate(0UL, (sum, x) => sum + x.Quantity)));
         }
         return snapshots;
     }

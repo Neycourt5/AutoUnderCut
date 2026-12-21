@@ -60,12 +60,17 @@ public sealed partial class ProcurementController
     }
 
     /// <summary>Remember a live board reading of one item on the current world.</summary>
-    private void RememberLiveRead(uint itemId, IReadOnlyList<ProcurementMarketListing> rows, bool atHome, bool boardEmpty)
+    /// <param name="seenAt">When the board was read; now, unless it is being looked at again.</param>
+    private void RememberLiveRead(uint itemId, IReadOnlyList<ProcurementMarketListing> rows, bool atHome, bool boardEmpty,
+        DateTimeOffset? seenAt = null)
     {
-        if (priceMemory?.Invoke() is not { } memory || boardEmpty || string.IsNullOrWhiteSpace(WorldName))
+        // An empty home board cannot be told from a read that went wrong, and a resale
+        // price must never be built on that. On an away world it only decides where not to
+        // travel, and keeping yesterday's rows instead sent trips back to a cleared board.
+        if (priceMemory?.Invoke() is not { } memory || boardEmpty && atHome || string.IsNullOrWhiteSpace(WorldName))
             return;
         var rule = configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == itemId && x.Enabled);
-        var now = timeProvider.GetUtcNow();
+        var now = seenAt ?? timeProvider.GetUtcNow();
         var owned = retainerListings.OwnedRetainerIds;
         foreach (var quality in new[] { false, true })
         {
@@ -80,11 +85,14 @@ public sealed partial class ProcurementController
                             s.SoldAt >= now.AddDays(-7) && s.SoldAt <= now)
                 .ToArray() ?? [];
             var spanDays = sales.Length == 0 ? 0m : (decimal)Math.Max(1d / 24d, (now - sales.Min(s => s.SoldAt)).TotalDays);
+            var perDay = HomeSalesPerDay(itemId, quality);
             memory.RecordHome(new(itemId, quality, PriceSource.LiveBoard, now,
                 competing.Min(x => x.PricePerUnit), competing.Length,
                 competing.Aggregate(0UL, (sum, x) => sum + x.Quantity),
-                HomeSalesPerDay(itemId, quality), spanDays > 0 ? sales.Length / spanDays : 0m,
-                Median(sales.Select(s => s.PricePerUnit)), Median(sales.Select(s => s.Quantity))));
+                perDay, spanDays > 0 ? sales.Length / spanDays : 0m,
+                Median(sales.Select(s => s.PricePerUnit)), Median(sales.Select(s => s.Quantity)),
+                HomePriceReference.DepthAdjustedLowest(competing, perDay, Economics.AnchorAbsorptionDays),
+                sales.Length, sales.Aggregate(0UL, (sum, x) => sum + x.Quantity)));
         }
     }
 
@@ -103,6 +111,9 @@ public sealed partial class ProcurementController
         foreach (var snapshot in memory.AllFresh(now, ScoutKnowledgeLife, PriceSource.LiveBoard))
         {
             if (!items.Contains(snapshot.ItemId) ||
+                // Someone has reported this board since; what we saw is out of date.
+                memory.LastSeen(snapshot.ItemId, snapshot.IsHighQuality).GetValueOrDefault(snapshot.World) >
+                    snapshot.ObservedAt.AddMinutes(1) ||
                 snapshot.World.Equals(homeWorld, StringComparison.OrdinalIgnoreCase) ||
                 !NorthAmericaWorlds.Contains(snapshot.World, StringComparer.OrdinalIgnoreCase) ||
                 scoutObservedAt.ContainsKey((snapshot.World, snapshot.ItemId)) ||

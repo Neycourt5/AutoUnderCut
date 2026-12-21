@@ -152,6 +152,12 @@ public sealed class Configuration : IPluginConfiguration
     public int TargetedTripMinutes { get; set; } = 40;
     public int FullCircuitIntervalHours { get; set; } = 6;
     public DateTimeOffset? LastFullCircuitAt { get; set; }
+    // Undercutting stands still during a trip, so a scheduled one has to be expected to
+    // earn at least this much, on stock the buying rules would then really buy.
+    public uint TargetedTripMinimumProfit { get; set; } = 75_000;
+    // When a circuit is due, only the worlds without a recent price report are read.
+    // On, it goes back to reading all thirty-one.
+    public bool FullCircuitReadsEveryWorld { get; set; }
     // The same freshness limit applies to reusing a quote and approving a buy.
     public int HomePriceMaxAgeMinutes { get; set; } = 30;
     // The home price is the resale anchor, so it is kept fresh - and a retainer pass
@@ -848,6 +854,7 @@ public sealed class Configuration : IPluginConfiguration
         TargetedTripMinimumWorlds = Math.Clamp(TargetedTripMinimumWorlds, 1, TargetedTripMaximumWorlds);
         TargetedTripMinutes = Math.Clamp(TargetedTripMinutes, 10, 240);
         FullCircuitIntervalHours = Math.Clamp(FullCircuitIntervalHours, 1, 168);
+        TargetedTripMinimumProfit = Math.Min(TargetedTripMinimumProfit, 100_000_000u);
         HomePriceMaxAgeMinutes = Math.Clamp(HomePriceMaxAgeMinutes, 5, 30);
         LiveWorldStockHuntMaximumItems = Math.Clamp(LiveWorldStockHuntMaximumItems, 1, 40);
         ProcurementBufferGilPercent = Math.Clamp(ProcurementBufferGilPercent, 0m, 100m);

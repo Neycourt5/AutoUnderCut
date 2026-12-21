@@ -81,6 +81,58 @@ public sealed class MarketScanParserTests
     }
 
     [Fact]
+    public void AWorldThatUploadedWithoutAListingIsRememberedAsHoldingNothing()
+    {
+        using var document = JsonDocument.Parse(RegionView.Replace("\"64\":1793507000000",
+            "\"64\":1793507000000,\"57\":1793507800000,\"78\":1793506000000,\"999\":1793506000000"));
+        string? Name(uint id) => id switch { 57 => "Siren", 64 => "Leviathan", 78 => "Exodus", 404 => "Marilith", _ => null };
+        var snapshots = UniversalisMemoryParser.ParseWorldSnapshots(document.RootElement, true, "Siren", 100, Now, Name);
+
+        // The home world is never an away offer, and an id nobody knows is left alone.
+        Assert.Equal(["Exodus", "Leviathan", "Marilith"], snapshots.Select(x => x.World).Order());
+        var empty = snapshots.Single(x => x.World == "Exodus");
+        Assert.Empty(empty.Cheapest);
+        Assert.Equal(0u, empty.Lowest);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1793506000000), empty.ObservedAt);
+
+        // So the reading that once showed stock there no longer sends anyone.
+        var memory = new PriceMemory();
+        memory.RecordWorld(new WorldPriceSnapshot("Exodus", 49240, true, PriceSource.Universalis, Now.AddHours(-3), 1, 99,
+            [new RememberedListing(0, 0, 900, 99)]));
+        Assert.Contains(memory.FreshWorlds(49240, true, Now, TimeSpan.FromHours(24)), x => x.World == "Exodus");
+        foreach (var snapshot in snapshots) memory.RecordWorld(snapshot);
+        Assert.DoesNotContain(memory.FreshWorlds(49240, true, Now, TimeSpan.FromHours(24)), x => x.World == "Exodus");
+        Assert.Equal(empty.ObservedAt, memory.LastSeen(49240, true)["Exodus"]);
+    }
+
+    [Fact]
+    public void AFullPageOfHomeSalesIsMeasuredOverTheTimeItCovers()
+    {
+        // Fifty sales of 40 units, half an hour apart: about 1,960 units in the day they
+        // cover, reported as 2,000 spread over a week.
+        var sales = string.Join(",", Enumerable.Range(1, 50).Select(i =>
+            "{\"hq\":true,\"pricePerUnit\":2000,\"quantity\":40,\"timestamp\":" + (1793508000 - i * 1800) + "}"));
+        using var document = JsonDocument.Parse("""
+        {"itemID":49240,"worldName":"Siren","lastUploadTime":1793507900000,"hqSaleVelocity":285.7,
+         "listings":[{"pricePerUnit":1900,"quantity":600,"hq":true,"retainerName":"One"},
+                     {"pricePerUnit":2100,"quantity":900,"hq":true,"retainerName":"Two"}],
+         "recentHistory":[SALES]}
+        """.Replace("SALES", sales));
+        HomeMarketSnapshot Read(int requested) => Assert.Single(UniversalisMemoryParser.ParseHomeSnapshots(
+            document.RootElement, true, new HashSet<string>(), Now, absorptionDays: 0.5m, requestedSales: requested));
+
+        var cutOff = Read(50);
+        Assert.InRange(cutOff.UnitsPerDay, 1_850m, 1_960m);
+        Assert.Equal(50, cutOff.WeekSales);
+        Assert.Equal(2_000UL, cutOff.WeekUnits);
+        // Half a day of the real rate clears the 600 cheap units, so the price to beat is
+        // the next one. At the reported rate those 600 units looked like the market.
+        Assert.Equal(2_100u, cutOff.DepthFloor);
+        Assert.Equal(285.7m, Read(300).UnitsPerDay);
+        Assert.Equal(1_900u, Read(300).DepthFloor);
+    }
+
+    [Fact]
     public void MarketshareRowsAcceptStringNumbersAndBecomeDailyRates()
     {
         const string body = """

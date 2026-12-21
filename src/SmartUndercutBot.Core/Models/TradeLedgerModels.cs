@@ -76,7 +76,7 @@ public sealed record LedgerSale(
     public long Profit => (long)CostedRevenue - (long)Cost;
 }
 
-public enum TripKind { Targeted, FullCircuit, LiveHunt, Planned }
+public enum TripKind { Targeted, FullCircuit, LiveHunt, Planned, Survey }
 
 /// <summary>One shopping trip: what it was sent out for, what it did and what came of it.</summary>
 public sealed record TripRecord

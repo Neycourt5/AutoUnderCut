@@ -36,7 +36,7 @@ public sealed partial class ProcurementController
         var demand = priorityDemand.First(m => m.ItemId == template.ItemId);
         var live = market.ReadLiveListings(template.ItemId).Where(x =>
             x.IsHighQuality == template.IsHighQuality &&
-            !confirmedListingIds.Contains((WorldName, x.ListingId)) &&
+            !goneListingIds.Contains((WorldName, x.ListingId)) &&
             !excludedListingIds.Contains(x.ListingId) &&
             GetPurchaseCost(x) <= SpendableGil() &&
             config.Fees.NetProceeds(template.TargetSalePrice, x.Quantity) >=
@@ -73,7 +73,7 @@ public sealed partial class ProcurementController
         // this is exactly the market to open the next circuit on.
         var remaining = market.ReadLiveListings(template.ItemId).Where(x =>
             x.IsHighQuality == template.IsHighQuality &&
-            !confirmedListingIds.Contains((WorldName, x.ListingId)) &&
+            !goneListingIds.Contains((WorldName, x.ListingId)) &&
             !excludedListingIds.Contains(x.ListingId) &&
             x.PricePerUnit <= maximumPrice).ToArray();
         if (remaining.Length == 0)

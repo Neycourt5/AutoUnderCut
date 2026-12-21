@@ -28,22 +28,23 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 | # | Finding | Impact | Confidence | Status |
 |---|---|---|---|---|
 | 1 | Realized profit does not exist anywhere: no sale is matched to its cost, no trip is judged against its forecast | High | Certain | ledger done, dashboard next |
-| 2 | The trip gate counts stock the planner refuses (coverage, lots, slots, rules), so a trip can repeat for up to 24 h and buy nothing | High | Certain in code | open |
-| 3 | Stock over the 9-listing cap still counts as filling free slots, so nothing else is bought for them | High | Certain in code | open |
+| 2 | The trip gate counts stock the planner refuses (coverage, lots, slots, rules), so a trip can repeat for up to 24 h and buy nothing | High | Certain in code | done |
+| 3 | Stock over the 9-listing cap still counts as filling free slots, so nothing else is bought for them | High | Certain in code | done |
 | 4 | Seller fee assumed at 5% when 3% was charged: floors about 2% too high, returns understated | High | Exact match | done |
-| 5 | Home is read twice per trip, for every line, whatever the trip is for | High | Logs and code | open |
+| 5 | Home is read twice per trip, for every line, whatever the trip is for | High | Logs and code | done |
 | 6 | A disconnect while a purchase is pending resumes shopping by itself; a stop right after a submit loses the record | Safety | Certain in code | done |
 | 7 | Disabling or retiring a line erases the cost of stock still in the bags | Safety | Certain in code | done |
 | 8 | An unreadable settings file is overwritten with defaults, and the next start replaces the good backup | Safety | Certain in code | done |
 | 9 | Lines that sell badly never lower their assumed 30% share, so the weakest lines stay oversized | Medium | Certain in code | done |
 | 10 | Dye and materia lot size contradicts the 25,000 gil lot minimum | Medium | Certain in code | open |
-| 11 | Lots are counted where listings are meant (slot limit, tier and spare-stock limits) | Medium | Certain in code | open |
-| 12 | Refused world transfers, dead boards and failures away from home each idle for ten minutes | Medium | Logs and code | open |
-| 13 | Rows already bought, or gone from a board, keep attracting trips | Medium | Certain in code | open |
+| 11 | Lots are counted where listings are meant (slot limit, tier and spare-stock limits) | Medium | Certain in code | done |
+| 12 | Refused world transfers, dead boards and failures away from home each idle for ten minutes | Medium | Logs and code | done |
+| 13 | Rows already bought, or gone from a board, keep attracting trips | Medium | Certain in code | done |
 | 14 | A lost price write is not retried until the next pass (18 seen in the logs) | Medium | Logs | open |
 | 15 | Whole-bag scans every frame, disk flushes per repriced row, a config save per drag frame | Medium | Certain in code | open |
 | 16 | Discovered lines the player removes come back; sizes edited by hand are overwritten | Medium | Certain in code | open |
 | 17 | The dashboard presents estimated wealth change as income, and describes behavior that no longer exists | Medium | Certain in code | open |
+| 18 | Sales velocity is roughly halved for the fastest lines: 100 sales are requested, and Universalis spreads whatever it returns over a week. Popcorn read 946 units a day while selling 2,018 | High | Measured live | done |
 
 ## Work checklist
 
@@ -53,8 +54,14 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - A sale needs proof: the game's message, or a vanished listing whose exact proceeds appear in its retainer's gil. The second kind also books sales made while the game was closed.
   - Each proof also gives the seller fee, because price x quantity minus the fee is an exact integer. Purchases are planned at the highest fee proven among the retainers in use, and at 5% where nothing recent proves one.
   - The capture share is now learned from time on sale and what it sold (gamma-Poisson mean, the configured share counting as three sales). The previous estimate needed five sales first, so it could never correct a line that does not sell, and it only counted hours online. It, its watch spans and the never-called `SellThroughObserver` are gone.
-- [ ] C. Trips: one Core policy shared by the gate and the route, home leg limited to the trip's lines, quick recovery (2, 5, 12, 13).
-- [ ] D. Buying: slot accounting, cap-aware bag stock, lot sizes, thin boards, learned share (3, 9, 10, 11).
+- [x] C. Trips (2, 5, 12, 13, 18).
+  - `TripPlanner` (Core) runs the remembered offers through the planner that decides the purchases, under the same `PlanLimits` (gil, slots, stock held, margins). The scheduler, the route and the dashboard read the one `NextTrip` decision. A trip needs 75,000 gil of expected profit (`TargetedTripMinimumProfit`) and each stop the lot minimum.
+  - A trip of fewer than three worlds takes along spares: where it would go if the planned stock were gone.
+  - When a circuit is due, only the worlds nobody has priced for six hours are visited (a survey). `FullCircuitReadsEveryWorld` restores the old behavior. Public readings of the traded lines have a median age of 1.4 hours, so a full circuit mostly re-read known prices.
+  - The home board is read before leaving only for what the trip is for, and again before buying only for lines that would be bought and whose quote would run out first.
+  - A refused visit is noticed after a minute while buying too, and tried once more behind the others. Two unanswered items end a world. A closed board costs that world, not the trip. A failure away from home starts the way back after 30 seconds. A listing the server refuses to sell no longer ends the sweep.
+  - Trips that buy nothing space out the next ones: 3, 6, then 12 times the interval.
+- [ ] D. Buying: slot accounting, cap-aware bag stock and thin boards done; lot sizes open (3, 9, 10, 11).
 - [ ] E. Repricing: one bounded write retry (14).
 - [ ] F. Optional strategies, off by default, each with evidence.
 - [ ] G. Simulator: v77 Core against the new Core on identical synthetic markets, several seeds.

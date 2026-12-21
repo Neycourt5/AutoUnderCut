@@ -138,13 +138,14 @@ public sealed class MarketScanService : IDisposable
             var configured = config.ProcurementRules.Where(x => x.ItemId != 0 && !x.DiscoveredAutomatically)
                 .Select(x => x.ItemId).ToHashSet();
             var fees = config.Fees;
+            var absorptionDays = config.EconomicPolicy.AnchorAbsorptionDays;
             if (tracked)
                 nextTrackedScan = now + TrackedInterval;
             if (discovery)
                 nextDiscoveryScan = now + DiscoveryInterval;
             var target = memory();
             running = Task.Run(() => RunAsync(target, home!, items, names, ids, tracked, discovery,
-                new(configured, fees), stopping.Token));
+                new(configured, fees, absorptionDays), stopping.Token));
         }
     }
 
@@ -161,7 +162,7 @@ public sealed class MarketScanService : IDisposable
             .Take(120)
             .ToArray();
 
-    private sealed record DiscoveryContext(IReadOnlySet<uint> Configured, FeeModel Fees);
+    private sealed record DiscoveryContext(IReadOnlySet<uint> Configured, FeeModel Fees, decimal AbsorptionDays);
 
     private async Task RunAsync(PriceMemory target, string home, IReadOnlyList<(uint ItemId, bool HighQuality)> items,
         IReadOnlySet<string> names, IReadOnlySet<ulong> ids, bool tracked, bool discovery, DiscoveryContext context,
@@ -171,7 +172,7 @@ public sealed class MarketScanService : IDisposable
         try
         {
             if (tracked)
-                parts.Add(await ScanTrackedAsync(target, home, items, names, ids, token).ConfigureAwait(false));
+                parts.Add(await ScanTrackedAsync(target, home, items, names, ids, context.AbsorptionDays, token).ConfigureAwait(false));
             if (discovery)
                 parts.Add(await ScanDiscoveryAsync(target, home, context, token).ConfigureAwait(false));
         }
@@ -189,7 +190,7 @@ public sealed class MarketScanService : IDisposable
 
     private async Task<string> ScanTrackedAsync(PriceMemory target, string home,
         IReadOnlyList<(uint ItemId, bool HighQuality)> items, IReadOnlySet<string> names, IReadOnlySet<ulong> ids,
-        CancellationToken token)
+        decimal absorptionDays, CancellationToken token)
     {
         if (items.Count == 0)
             return "No traded lines to price.";
@@ -209,7 +210,7 @@ public sealed class MarketScanService : IDisposable
                         failed++;
                     else
                         foreach (var snapshot in UniversalisMemoryParser.ParseWorldSnapshots(
-                                     region.RootElement, quality, home, RegionListings, fetchedAt))
+                                     region.RootElement, quality, home, RegionListings, fetchedAt, worldName))
                         {
                             target.RecordWorld(snapshot);
                             worlds++;
@@ -221,7 +222,8 @@ public sealed class MarketScanService : IDisposable
                         failed++;
                     else
                         foreach (var snapshot in UniversalisMemoryParser.ParseHomeSnapshots(
-                                     market.RootElement, quality, names, timeProvider.GetUtcNow(), ids))
+                                     market.RootElement, quality, names, timeProvider.GetUtcNow(), ids, absorptionDays,
+                                     SalesVelocityPolicy.HistoryEntries))
                         {
                             target.RecordHome(snapshot);
                             homes++;

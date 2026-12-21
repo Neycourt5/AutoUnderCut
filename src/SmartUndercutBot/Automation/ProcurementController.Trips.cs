@@ -4,195 +4,384 @@ using SmartUndercutBot.Services;
 
 namespace SmartUndercutBot.Automation;
 
-/// <summary>A world the price memory says is worth the trip, and the lines that make it so.</summary>
-public sealed record TripTarget(string World, decimal ExpectedProfit, IReadOnlyList<uint> Items);
+public enum TripChoice
+{
+    /// <summary>Nothing known is worth leaving the retainers for.</summary>
+    StayHome,
+    /// <summary>Straight to the few worlds that hold stock worth buying.</summary>
+    Targeted,
+    /// <summary>The worlds whose prices nobody has reported lately, with any known target on the way.</summary>
+    Survey,
+    /// <summary>Every away world.</summary>
+    FullCircuit,
+}
+
+/// <summary>Where the next trip would go and why, or why there is none.</summary>
+public sealed record TripDecision(
+    TripChoice Choice, TripForecast Forecast, IReadOnlyList<string> UnknownWorlds, string Reason);
 
 /// <summary>
-/// Targeted trips. A full circuit of every away world took about 100 minutes, nearly
-/// all of it travel, with repricing paused the whole time. The price memory already
-/// knows where the cheap stock is: every traded line's cheapest listings across the
-/// region every half hour, and every board the bot has read. So a trip goes straight
-/// to the few worlds that memory shows holding stock cheap enough to clear the margin
-/// bars, and comes back to undercut. A full circuit still runs, at most every few
-/// hours, when memory knows too few such worlds to plan a trip on.
+/// Which trip to make, if any.
+///
+/// Repricing stands still while the character is away, and stock that is not the
+/// cheapest hardly sells, so a trip has to earn its time. The price memory already
+/// knows most of the region: every traded line's cheapest listings each half hour, and
+/// every board read on a trip. Those remembered offers go through the same planner that
+/// decides the purchases, so a trip only leaves for stock that would then be bought.
+///
+/// One decision serves the scheduler, the route and the dashboard. They used to work it
+/// out separately, and trips left for lots the planner then refused.
 /// </summary>
 public sealed partial class ProcurementController
 {
-    private bool targetedTrip;
-    // Set by an explicit "shop now". With nothing in memory worth a trip, an
-    // explicit request still travels, on a full circuit.
-    private bool manualTripRequested;
-    private IReadOnlyList<TripTarget>? targetCache;
-    private DateTimeOffset targetCacheAt;
+    /// <summary>
+    /// How old an offer may be to be bought from without being looked at again first.
+    /// Older ones still say where to look.
+    /// </summary>
+    private static readonly TimeSpan OfferLife = TimeSpan.FromHours(6);
+    private static readonly TimeSpan HomeQuoteMemory = TimeSpan.FromHours(6);
+    private static readonly TimeSpan AvoidUnreadableWorld = TimeSpan.FromHours(1);
 
-    /// <summary>Whether the current or last trip was a targeted one.</summary>
-    public bool IsTargetedTrip => targetedTrip;
+    // This trip visits only the worlds chosen for it, and leaves the full circuit's
+    // saved route and cursor alone.
+    private bool aimedTrip;
+    // An aimed trip to worlds nobody has priced lately, not only to known stock.
+    private bool surveyTrip;
+    // Set by an explicit "shop now", which travels even when a scheduled trip would not.
+    private bool manualTripRequested;
+    private TripDecision? nextTrip;
+    private DateTimeOffset nextTripAt;
+    // Every line this trip may buy. The scan list shrinks to a few of them for a refresh.
+    private List<ProcurementRule> tripRules = [];
+    // What the home board is read for before leaving.
+    private readonly HashSet<uint> homeLegItems = [];
+    // Worlds that could not be reached or read, and when to try them again.
+    private readonly Dictionary<string, DateTimeOffset> avoidedWorlds = new(StringComparer.OrdinalIgnoreCase);
+    private int tripsWithoutPurchase;
+
+    /// <summary>Whether the current or last trip went straight to known stock.</summary>
+    public bool IsTargetedTrip => aimedTrip && !surveyTrip;
 
     private bool FullCircuitDue => configuration.Current.LastFullCircuitAt is not { } last ||
-        timeProvider.GetUtcNow() - last >= TimeSpan.FromHours(Math.Max(1, configuration.Current.FullCircuitIntervalHours));
+        timeProvider.GetUtcNow() - last >= FullCircuitInterval;
 
-    public DateTimeOffset? NextFullCircuitAllowedAt => configuration.Current.LastFullCircuitAt is { } last
-        ? last.AddHours(Math.Max(1, configuration.Current.FullCircuitIntervalHours))
-        : null;
+    private TimeSpan FullCircuitInterval => TimeSpan.FromHours(Math.Max(1, configuration.Current.FullCircuitIntervalHours));
 
-    /// <summary>
-    /// Worlds whose remembered listings, at today's home price, carry at least one
-    /// lot's worth of profit at the margin each line has to clear. Best first.
-    /// Cached briefly: the dashboard and the scheduler ask on every frame.
-    /// </summary>
-    public IReadOnlyList<TripTarget> TripTargets(IReadOnlyList<ProcurementRule>? rules = null)
-    {
-        var now = timeProvider.GetUtcNow();
-        if (rules is null && targetCache is not null && now - targetCacheAt < TimeSpan.FromMinutes(1))
-            return targetCache;
-        // By default the lines a trip would actually price: once a home scan has
-        // loaded, the ones with home demand, exactly as the trip itself filters.
-        // Otherwise the gate could start a scan for a line the trip then drops.
-        var targets = FindTripTargets(rules ?? configuration.Current.ProcurementRules
-            .Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly).DistinctBy(x => x.ItemId)
-            .Where(x => priorityDemand.Count == 0 || IsScoutBlock(x) || HasHomeDemand(x, priorityDemand))
-            .ToArray(), now);
-        if (rules is null)
-        {
-            targetCache = targets;
-            targetCacheAt = now;
-        }
-        return targets;
-    }
-
-    private IReadOnlyList<TripTarget> FindTripTargets(IReadOnlyList<ProcurementRule> rules, DateTimeOffset now)
-    {
-        var config = configuration.Current;
-        // Asked before any trip has resolved the home world, so resolve it here:
-        // the home board's own rows must never look like an away bargain.
-        var home = TryGetHomeWorld(out var resolved) ? resolved : homeWorld;
-        var found = new Dictionary<string, (decimal Profit, HashSet<uint> Items)>(StringComparer.OrdinalIgnoreCase);
-        void Add(string world, decimal profit, uint item)
-        {
-            var entry = found.TryGetValue(world, out var have) ? have : (0m, new HashSet<uint>());
-            entry.Item2.Add(item);
-            found[world] = (entry.Item1 + profit, entry.Item2);
-        }
-
-        var lotProfit = (decimal)Math.Max(1u, config.ProcurementMinimumProfitPerSaleSlot);
-        if (priceMemory?.Invoke() is { } memory)
-        {
-            var fees = config.Fees;
-            var economics = Economics;
-            var maximumAge = ScoutKnowledgeLife > CachedRouteEvidenceAge ? ScoutKnowledgeLife : CachedRouteEvidenceAge;
-            foreach (var rule in rules)
-            {
-                foreach (var quality in new[] { false, true })
-                {
-                    if (!ResaleStockPolicy.BuyableQuality(rule, quality, config.BuyHighQualityOnly))
-                        continue;
-                    var reference = RouteReferencePrice(memory, rule, quality, now);
-                    if (reference == 0)
-                        continue;
-                    var stack = (uint)Math.Max(1, rule.TargetStackSize);
-                    var velocity = HomeSalesPerDay(rule.ItemId, quality) is > 0 and var live
-                        ? live
-                        : memory.LatestHome(rule.ItemId, quality, now, TimeSpan.FromHours(6))?.UnitsPerDay ?? 0m;
-                    var required = PortfolioPolicy.RequiredRoiPercent(economics,
-                        rule.PreferredStock || rule.Consumable, velocity, (ulong)reference * stack);
-                    var net = (decimal)fees.NetUnitProceeds(reference);
-                    foreach (var snapshot in memory.FreshWorlds(rule.ItemId, quality, now, maximumAge))
-                    {
-                        if (snapshot.Source != PriceSource.LiveBoard && now - snapshot.ObservedAt > CachedRouteEvidenceAge ||
-                            snapshot.World.Equals(home, StringComparison.OrdinalIgnoreCase) ||
-                            !NorthAmericaWorlds.Contains(snapshot.World, StringComparer.OrdinalIgnoreCase) ||
-                            !ProcurementTravelPolicy.CanShopOnWorld(snapshot.World))
-                            continue;
-                        // A few lots at most per line: depth beyond what one trip can
-                        // absorb does not make a world more worth the visit.
-                        var units = 0UL;
-                        var profit = 0m;
-                        foreach (var row in snapshot.Cheapest)
-                        {
-                            var landed = (decimal)fees.LandedUnitCost(row.PricePerUnit);
-                            if (landed <= 0 || units >= stack * 4UL ||
-                                (net - landed) / landed * 100m < required)
-                                break;
-                            var take = Math.Min(row.Quantity, stack * 4UL - units);
-                            units += take;
-                            profit += (net - landed) * take;
-                        }
-                        if (profit > 0)
-                            Add(NorthAmericaWorlds.First(w => w.Equals(snapshot.World, StringComparison.OrdinalIgnoreCase)),
-                                profit, rule.ItemId);
-                    }
-                }
-            }
-        }
-        // A market still selling cheaply when buying last stopped is evidence too.
-        foreach (var bargain in BargainMemoryPolicy.Fresh(config.RememberedBargains, now, ScoutKnowledgeLife))
-            if (!bargain.WorldName.Equals(home, StringComparison.OrdinalIgnoreCase) &&
-                ProcurementTravelPolicy.CanShopOnWorld(bargain.WorldName) &&
-                rules.Any(x => x.ItemId == bargain.ItemId))
-                Add(bargain.WorldName, lotProfit, bargain.ItemId);
-
-        return found
-            .Where(x => x.Value.Profit >= lotProfit)
-            .OrderByDescending(x => x.Value.Profit)
-            .ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
-            .Take(Math.Clamp(config.TargetedTripMaximumWorlds, 1, 20))
-            .Select(x => new TripTarget(x.Key, x.Value.Profit, x.Value.Items.ToArray()))
-            .ToArray();
-    }
+    public DateTimeOffset? NextFullCircuitAllowedAt => configuration.Current.LastFullCircuitAt + FullCircuitInterval;
 
     /// <summary>
-    /// Why a scheduled trip is not worth starting: memory knows no world worth
-    /// visiting and the last full circuit was too recent to run another. Null when
-    /// a trip should go ahead. An explicit "shop now" is never held by this.
+    /// What the next scheduled trip would be. Worked out at most once a minute: the
+    /// scheduler and the dashboard ask on every frame.
     /// </summary>
-    private string? TargetedTripWaitReason
+    public TripDecision NextTrip
     {
         get
         {
-            var config = configuration.Current;
-            if (!config.TargetedTripsEnabled || !config.PriorityShoppingEnabled || FullCircuitDue ||
-                TripTargets().Count > 0)
-                return null;
-            return "no remembered world holds stock cheap enough to clear the margin bars; the next full " +
-                   $"circuit may run at {NextFullCircuitAllowedAt?.LocalDateTime:t}";
+            var now = timeProvider.GetUtcNow();
+            if (nextTrip is null || !IsActive && now - nextTripAt >= TimeSpan.FromMinutes(1))
+            {
+                nextTrip = DecideTrip(configuration.Current.ProcurementRules
+                    .Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly).DistinctBy(x => x.ItemId).ToArray(), manual: false);
+                nextTripAt = now;
+            }
+            return nextTrip;
         }
     }
 
+    /// <summary>The worlds worth visiting now, best first.</summary>
+    public IReadOnlyList<TripStop> TripTargets() => NextTrip.Forecast.Stops;
+
     /// <summary>
-    /// Lay out a targeted trip: home, then the target worlds in circuit order (own
-    /// data center first, each data center finished before the next), each priced
-    /// for the food block, the lines that made it a target, and its cached hints.
-    /// The full circuit's saved route and cursor are left exactly as they were.
+    /// Why a scheduled trip is not worth starting, or null when one should go ahead. An
+    /// explicit "shop now" is never held by this.
     /// </summary>
-    private void PrepareTargetedRoute(IReadOnlyList<TripTarget> targets,
-        IReadOnlyList<(MarketPriceHint Hint, decimal Score)> hints, IReadOnlyList<BargainMemory> remembered,
-        IReadOnlyList<uint> preferredItems, IReadOnlyList<uint> secondaryItems)
+    private string? TargetedTripWaitReason => configuration.Current is { TargetedTripsEnabled: true, PriorityShoppingEnabled: true } &&
+        NextTrip is { Choice: TripChoice.StayHome } home ? home.Reason : null;
+
+    private TripDecision DecideTrip(IReadOnlyList<ProcurementRule> rules, bool manual)
     {
         var config = configuration.Current;
-        var scores = targets.ToDictionary(x => x.World, x => x.ExpectedProfit, StringComparer.OrdinalIgnoreCase);
-        var revisit = BargainMemoryPolicy.RevisitOrder(remembered).Where(scores.ContainsKey).ToArray();
-        var ordered = ShoppingScoutPolicy.BuildRoute(NorthAmericaWorlds, homeWorld, scores, revisit)
-            .Where(scores.ContainsKey).ToArray();
-        targetedTrip = true;
-        stockHuntWorlds = [homeWorld, .. ordered];
-        scoutItems.Clear();
+        var now = timeProvider.GetUtcNow();
+        var enough = Math.Clamp(config.TargetedTripMinimumWorlds, 1, Math.Max(1, config.TargetedTripMaximumWorlds));
+        var forecast = ForecastTrip(rules, now, new(
+            Math.Clamp(config.TargetedTripMaximumWorlds, 1, 20),
+            Math.Max(1u, config.ProcurementMinimumProfitPerSaleSlot),
+            config.TargetedTripMinimumProfit, enough));
+        var known = forecast.Worlds.Count();
+        TripDecision Aim() => new(TripChoice.Targeted, forecast, [],
+            $"{forecast.Stops.Count} world(s) hold stock worth about {forecast.ExpectedProfit:N0} gil of profit");
+
+        var due = FullCircuitDue;
+        // Finding out more only helps while there is room and gil to buy more with.
+        if (forecast.IsWorthwhile && (known >= enough || forecast.IsFull || !due))
+            return Aim();
+        if (due || manual && forecast.Stops.Count == 0)
+        {
+            var worlds = NorthAmericaWorlds.Where(w => CanVisit(w, now)).ToArray();
+            var unknown = config.FullCircuitReadsEveryWorld ? worlds : UnknownWorlds(rules, worlds, now);
+            // Asked to go anyway with nothing unknown: read them all.
+            if (unknown.Count == 0 && manual && forecast.Stops.Count == 0)
+                unknown = worlds;
+            if (unknown.Count > 0)
+            {
+                var visits = unknown.Union(forecast.Worlds.Select(x => x.World), StringComparer.OrdinalIgnoreCase).Count();
+                return visits >= worlds.Length
+                    ? new(TripChoice.FullCircuit, forecast, unknown,
+                        $"memory knows {known} world(s) with stock worth buying, fewer than the {enough} " +
+                        "a targeted trip is aimed at, so every world is read this time")
+                    : new(TripChoice.Survey, forecast, unknown,
+                        $"{unknown.Count} world(s) have had no price report for {FullCircuitInterval.TotalHours:N0} hours, " +
+                        "and only a visit can tell what they hold");
+            }
+        }
+        if (forecast.IsWorthwhile || manual && forecast.Stops.Count > 0)
+            return Aim();
+
+        var next = due
+            ? $"Every world's prices are under {FullCircuitInterval.TotalHours:N0} hours old, so there is nothing to go and find out"
+            : $"Worlds without recent prices are read again from {NextFullCircuitAllowedAt?.LocalDateTime:t}";
+        return new(TripChoice.StayHome, forecast, [], (forecast.Stops.Count > 0
+            ? $"the best trip known is worth about {forecast.ExpectedProfit:N0} gil, under the " +
+              $"{config.TargetedTripMinimumProfit:N0} gil a trip has to earn"
+            : forecast.BestKnownProfit > 0
+                ? $"no single world holds more than about {forecast.BestKnownProfit:N0} gil of profit"
+                : "no remembered price on any world passes the buying rules") + $". {next}");
+    }
+
+    /// <summary>What the remembered offers would earn if they were bought by today's rules.</summary>
+    private TripForecast ForecastTrip(IReadOnlyList<ProcurementRule> rules, DateTimeOffset now, TripLimits limits)
+    {
+        var config = configuration.Current;
+        var memory = priceMemory?.Invoke();
+        // A market still selling cheaply when buying last stopped is evidence too, for as
+        // long as nobody has looked at that board since.
+        var bargains = BargainMemoryPolicy.Fresh(config.RememberedBargains, now, ScoutKnowledgeLife);
+        var lines = new List<RememberedMarket>();
+        var offers = new List<RememberedOffers>();
+        foreach (var rule in rules)
+        {
+            foreach (var quality in new[] { false, true })
+            {
+                if (!ResaleStockPolicy.BuyableQuality(rule, quality, config.BuyHighQualityOnly) ||
+                    HomeLine(memory, rule, quality, now, freshQuoteOnly: true) is not { } line)
+                    continue;
+                lines.Add(line);
+                offers.AddRange((memory?.FreshWorlds(rule.ItemId, quality, now, ScoutKnowledgeLife) ?? [])
+                    .Where(x => CanVisit(x.World, now))
+                    .Select(x => new RememberedOffers(rule.ItemId, quality, CanonicalWorld(x.World), x.ObservedAt, x.Cheapest)));
+                var seen = memory?.LastSeen(rule.ItemId, quality);
+                offers.AddRange(bargains
+                    .Where(x => x.ItemId == rule.ItemId && x.IsHighQuality == quality && CanVisit(x.WorldName, now) &&
+                        !(seen?.TryGetValue(x.WorldName, out var at) == true && at >= x.ObservedAt.AddMinutes(-1)))
+                    .Select(x => new RememberedOffers(rule.ItemId, quality, CanonicalWorld(x.WorldName), x.ObservedAt,
+                        [new(0, 0, x.UnitPrice, (uint)Math.Min(x.UnitsBought, (uint)Math.Max(1, rule.TargetStackSize)))])));
+            }
+        }
+        return offers.Count == 0 ? TripForecast.Nothing
+            : TripPlanner.Forecast(planner, PlanLimits(rules, newTrip: true), lines, offers, limits, now);
+    }
+
+    /// <summary>
+    /// The limits every plan is held to: the gil, the open slots, what is already owned
+    /// and each margin rule. The forecast and the purchase share them, so a trip cannot
+    /// be sent out under looser rules than the ones it then buys by.
+    /// </summary>
+    private ProcurementPlanRequest PlanLimits(IReadOnlyList<ProcurementRule> rules, bool newTrip = false)
+    {
+        var config = configuration.Current;
+        return new([], ShoppingRules(rules), SpendableGil(newTrip), AvailablePurchaseSlots(),
+            Math.Max(0, (int)market.FreeInventorySlots - config.ProcurementInventoryReserve),
+            config.ProcurementMinimumRoiPercent, config.ProcurementMinimumProfitPerUnit,
+            HomeWorld: TryGetHomeWorld(out var home) ? home : homeWorld,
+            OwnedRetainerIds: retainerListings.OwnedRetainerIds,
+            OwnedStock: CollectOwnedStock(), MaximumWeeklySalesSharePercent: config.ProcurementWeeklySalesSharePercent,
+            HighQualityOnly: config.BuyHighQualityOnly,
+            Portfolio: config.PortfolioGates, PortfolioCapacitySlots: PortfolioCapacitySlots(),
+            MarketTaxPercent: config.Fees.MarketTaxPercent,
+            Economics: Economics,
+            NonPreferredGilBudget: NonPreferredSpendableGil(newTrip),
+            NonPreferredSaleSlots: OrdinaryPurchaseSlots());
+    }
+
+    /// <summary>
+    /// What a line resells for, worked out the way the purchase plan will: the lower of
+    /// what buyers paid this week and one gil under the stock our units would queue
+    /// behind. Null when nothing sold in a week or no home price is known, because the
+    /// plan would refuse the line as well.
+    /// </summary>
+    /// <param name="freshQuoteOnly">False takes the last live quote however old it is.</param>
+    private RememberedMarket? HomeLine(PriceMemory? memory, ProcurementRule rule, bool quality, DateTimeOffset now,
+        bool freshQuoteOnly)
+    {
+        var remembered = memory?.LatestHome(rule.ItemId, quality, now, HomeQuoteMemory);
+        // The sales list loaded for the last trip goes stale between trips; memory does not.
+        var sales = now - priorityDemandAt > TimeSpan.FromHours(1) && remembered is not null ? []
+            : priorityDemand.FirstOrDefault(x => x.ItemId == rule.ItemId)?.RecentSales
+                .Where(x => x.IsHighQuality == quality && x.PricePerUnit > 0 && x.Quantity > 0 &&
+                            x.SoldAt >= now.AddDays(-7) && x.SoldAt <= now).ToArray() ?? [];
+        var perDay = sales.Length > 0 || remembered is null ? HomeSalesPerDay(rule.ItemId, quality) : remembered.UnitsPerDay;
+        var paid = sales.Length > 0 ? Median(sales.Select(x => x.PricePerUnit)) : remembered?.MedianSalePrice ?? 0;
+        if (paid == 0)
+            return null;
+        uint Floor(IEnumerable<ProcurementMarketListing> rows) => HomePriceReference.DepthAdjustedLowest(rows.Where(x =>
+            x.IsHighQuality == quality && x.PricePerUnit > 0 && x.Quantity > 0 &&
+            !retainerListings.OwnedRetainerIds.Contains(x.RetainerId)).ToArray(), perDay, Economics.AnchorAbsorptionDays);
+        var asked = homePrices.TryGetValue(rule.ItemId, out var board) && (!freshQuoteOnly || HomePriceIsFresh(rule.ItemId))
+            ? Floor(board)
+            : remembered is not null ? remembered.DepthFloor > 0 ? remembered.DepthFloor : remembered.LowestCompetitor
+            // Without a memory of its own, what was downloaded for this trip will do.
+            : now - priorityDemandAt <= TimeSpan.FromHours(1)
+                ? Floor(priorityDemand.FirstOrDefault(x => x.ItemId == rule.ItemId)?.Listings
+                    .Where(x => x.WorldName.Equals(homeWorld, StringComparison.OrdinalIgnoreCase)) ?? [])
+            : 0;
+        if (asked <= 1)
+            return null;
+        var week = sales.Length > 0 ? sales.Length
+            : remembered is null ? 0 : remembered.WeekSales > 0 ? remembered.WeekSales : (int)(remembered.SalesPerDay * 7m);
+        return new(rule.ItemId, rule.ItemName, quality, Math.Min(paid, asked - 1), perDay, week >= 3, [],
+            sales.Length > 0 ? sales.Aggregate(0UL, (sum, x) => sum + x.Quantity) : remembered?.WeekUnits ?? 0);
+    }
+
+    private bool CanVisit(string world, DateTimeOffset now)
+    {
+        // Asked before any trip has resolved the home world, so resolve it here: the home
+        // board's own rows must never look like an away bargain.
+        var home = TryGetHomeWorld(out var resolved) ? resolved : homeWorld;
+        return !world.Equals(home, StringComparison.OrdinalIgnoreCase) &&
+            NorthAmericaWorlds.Contains(world, StringComparer.OrdinalIgnoreCase) &&
+            ProcurementTravelPolicy.CanShopOnWorld(world) &&
+            !(avoidedWorlds.TryGetValue(world, out var until) && until > now);
+    }
+
+    private static string CanonicalWorld(string world) =>
+        NorthAmericaWorlds.First(x => x.Equals(world, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Worlds where most of the traded lines have not been priced for a circuit's length,
+    /// by anyone. Most of the region is reported by other players within the hour, so
+    /// reading every board again found out little and took an hour and a half.
+    /// </summary>
+    private IReadOnlyList<string> UnknownWorlds(
+        IReadOnlyList<ProcurementRule> rules, IReadOnlyList<string> worlds, DateTimeOffset now)
+    {
+        if (priceMemory?.Invoke() is not { } memory)
+            return worlds;
+        var known = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var lines = 0;
+        foreach (var rule in rules)
+            foreach (var quality in new[] { false, true })
+            {
+                if (!ResaleStockPolicy.BuyableQuality(rule, quality, configuration.Current.BuyHighQualityOnly))
+                    continue;
+                lines++;
+                foreach (var (world, at) in memory.LastSeen(rule.ItemId, quality))
+                    if (now - at <= FullCircuitInterval)
+                        known[world] = known.GetValueOrDefault(world) + 1;
+            }
+        return worlds.Where(x => known.GetValueOrDefault(x) * 2 < lines).ToArray();
+    }
+
+    /// <summary>
+    /// Lay out a targeted trip or a survey: home first, then the chosen worlds, own data
+    /// center first and each one finished before the next.
+    ///
+    /// A target is priced for the lines that made it one, the lines checked everywhere
+    /// and its cached hints, and nothing else. A surveyed world gets the full list. The
+    /// full circuit's saved route and cursor are left exactly as they were.
+    /// </summary>
+    private void PrepareAimedRoute(TripDecision decision)
+    {
+        var config = configuration.Current;
+        var stops = decision.Forecast.Worlds.ToDictionary(x => x.World, StringComparer.OrdinalIgnoreCase);
+        var scores = stops.Keys.Union(decision.UnknownWorlds, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(x => x, x => stops.GetValueOrDefault(x)?.ExpectedProfit ?? 0m, StringComparer.OrdinalIgnoreCase);
+        var ordered = ShoppingScoutPolicy.BuildRoute(NorthAmericaWorlds, homeWorld, scores).Where(scores.ContainsKey).ToArray();
+        aimedTrip = true;
+        surveyTrip = decision.Choice == TripChoice.Survey;
+        var hints = RouteHints();
+        var remembered = BargainMemoryPolicy.Fresh(config.RememberedBargains, timeProvider.GetUtcNow(), ScoutKnowledgeLife);
+        var everywhere = tripRules.Where(IsScoutBlock).Select(x => x.ItemId).ToArray();
+        var others = surveyTrip ? tripRules.Where(x => !IsScoutBlock(x)).Select(x => x.ItemId).ToArray() : [];
         var limit = Math.Max(1, config.PriorityItemsPerWorld);
+        scoutItems.Clear();
         for (var i = 0; i < ordered.Length; i++)
         {
             var world = ordered[i];
-            var evidence = targets.First(x => x.World.Equals(world, StringComparison.OrdinalIgnoreCase)).Items
+            var evidence = (stops.GetValueOrDefault(world)?.Items ?? [])
                 .Concat(BargainMemoryPolicy.RevisitItems(remembered, world));
             var hinted = hints.Where(x => x.Hint.WorldName.Equals(world, StringComparison.OrdinalIgnoreCase) && x.Score > 0)
                 .OrderByDescending(x => x.Score).Select(x => x.Hint.ItemId).Distinct().Take(Math.Max(1, limit / 4));
             scoutItems[world] = ShoppingScoutPolicy
-                .SelectWorldItems(preferredItems, secondaryItems, evidence, hinted, i, limit).ToHashSet();
+                .SelectWorldItems(everywhere, others, evidence, hinted, i, limit).ToHashSet();
         }
-        log.Add(AutomationLogLevel.Information,
-            $"TARGETED TRIP: memory shows stock cheap enough to buy on {ordered.Length} world(s): " +
-            string.Join(", ", ordered.Select(w => $"{w} (~{scores[w]:N0} gil)")) +
-            $". Back to the retainers within about {config.TargetedTripMinutes} minutes" +
-            (NextFullCircuitAllowedAt is { } next && next > timeProvider.GetUtcNow()
-                ? $"; the next full circuit may run at {next.LocalDateTime:t}."
-                : "."));
+        // A world whose every line is already known needs no visit to be compared.
+        stockHuntWorlds = [homeWorld, .. ordered.Where(w => scoutItems[w].Any(item => !ScoutKnowledgeIsFresh(w, item)))];
+        homeLegItems.Clear();
+        homeLegItems.UnionWith(surveyTrip ? everywhere : scoutItems.Values.SelectMany(x => x));
     }
+
+    private void LogAimedTrip(TripDecision decision)
+    {
+        var away = stockHuntWorlds.Skip(1).ToArray();
+        if (decision.Choice == TripChoice.Survey)
+        {
+            log.Add(AutomationLogLevel.Information,
+                $"SURVEY: {decision.Reason}. Reading {away.Length} world(s): {string.Join(", ", away)}. " +
+                "The other worlds' prices are known, so they are not visited.");
+            return;
+        }
+        var time = TripPlanner.EstimateDuration(away, homeWorld, NorthAmericaWorlds, homeLegItems.Count,
+            scoutItems.Values.Select(x => x.Count).DefaultIfEmpty().Max(), decision.Forecast.Stops.Count);
+        log.Add(AutomationLogLevel.Information,
+            $"TARGETED TRIP: {decision.Reason}: " + string.Join(", ", decision.Forecast.Stops.Select(x =>
+                $"{x.World} (~{x.ExpectedProfit:N0} gil, {x.Lots} lot(s))")) +
+            (decision.Forecast.Spares.Count > 0
+                ? $"; {string.Join(" and ", decision.Forecast.Spares.Select(x => x.World))} as a spare in case something is gone"
+                : string.Empty) +
+            $". It should take about {Math.Max(1, time.TotalMinutes):N0} minutes.");
+    }
+
+    /// <summary>
+    /// The home prices just read may have moved since the trip was chosen. Look once more
+    /// before leaving: drop the worlds that no longer pay, and stay when none do.
+    /// </summary>
+    private bool StillWorthLeaving()
+    {
+        if (!aimedTrip || surveyTrip)
+            return true;
+        var decision = DecideTrip(tripRules, manualTripRequested);
+        if (decision.Forecast.Stops.Count == 0 || !manualTripRequested && !decision.Forecast.IsWorthwhile)
+        {
+            FinishShopping("STAYING HOME: at the home prices just read the trip would no longer pay. " +
+                           "Undercutting carries on.");
+            return false;
+        }
+        if (!decision.Forecast.Worlds.Select(x => x.World).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(scoutItems.Keys))
+        {
+            PrepareAimedRoute(decision with { Choice = TripChoice.Targeted, UnknownWorlds = [] });
+            log.Add(AutomationLogLevel.Information,
+                "ROUTE CHANGED by the home prices just read: " + string.Join(", ", stockHuntWorlds.Skip(1)) + ".");
+        }
+        return true;
+    }
+
+    /// <summary>What a unit of this line goes for at home, from the best source at hand; zero when unknown.</summary>
+    private uint KnownUnitPrice(uint itemId, bool highQuality)
+    {
+        if (homePrices.TryGetValue(itemId, out var listings) && listings.Length > 0 &&
+            HomePriceReference.Summarize(itemId, string.Empty, highQuality, listings).Reference is > 0 and var live)
+            return live;
+        if (priceMemory?.Invoke().LatestHome(itemId, highQuality, timeProvider.GetUtcNow(), TimeSpan.FromDays(1)) is { } home)
+            return home.MedianSalePrice > 0 ? Math.Min(home.MedianSalePrice, Math.Max(1, home.LowestCompetitor)) : home.LowestCompetitor;
+        return configuration.Current.GetEffectiveRule(itemId).CostBasis;
+    }
+
+    /// <summary>
+    /// How long to leave it after a trip that bought nothing. The forecast should not send
+    /// another one for the same stock, but if it keeps being wrong, being wrong less often
+    /// costs less. Full circuits alone keep their fixed rhythm: each covers other worlds.
+    /// </summary>
+    private TimeSpan ShoppingInterval => TimeSpan.FromMinutes(Math.Max(1, configuration.Current.ProcurementIntervalMinutes) *
+        (!configuration.Current.TargetedTripsEnabled ? 1
+            : tripsWithoutPurchase switch { 0 => 1, 1 => 3, 2 => 6, _ => 12 }));
 }

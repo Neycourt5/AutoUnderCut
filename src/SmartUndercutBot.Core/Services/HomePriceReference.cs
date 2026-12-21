@@ -64,8 +64,16 @@ public static class HomePriceReference
     {
         ArgumentNullException.ThrowIfNull(listings);
         // Never discard substantial cheap inventory merely because it is a price outlier.
-        var priced = (absorptionDays > 0 ? listings.Where(x => x.PricePerUnit > 0 && x.Quantity > 0)
-            : WithoutOutliers(listings)).OrderBy(x => x.PricePerUnit).ToArray();
+        return DepthAdjustedLowest((absorptionDays > 0 ? listings : WithoutOutliers(listings))
+            .Select(x => (x.PricePerUnit, x.Quantity)), salesPerDay, absorptionDays);
+    }
+
+    /// <summary>The same walk over bare price and quantity pairs.</summary>
+    public static uint DepthAdjustedLowest(
+        IEnumerable<(uint PricePerUnit, uint Quantity)> listings, decimal salesPerDay, decimal absorptionDays)
+    {
+        ArgumentNullException.ThrowIfNull(listings);
+        var priced = listings.Where(x => x.PricePerUnit > 0 && x.Quantity > 0).OrderBy(x => x.PricePerUnit).ToArray();
         if (priced.Length == 0)
             return 0;
         var absorbable = salesPerDay <= 0 || absorptionDays <= 0
@@ -83,8 +91,17 @@ public static class HomePriceReference
             if (cumulative > absorbable)
                 return listing.PricePerUnit;
         }
-        // Everything on the board is absorbable. The dearest listing is the best
-        // available evidence of where the market sits once the cheap stock clears.
+        // Everything on the board is absorbable, so it cannot say where the price goes
+        // once it clears. The dearest row is often one hopeful seller; the price the
+        // middle unit is offered at is what most of this stock is really asking.
+        var half = cumulative / 2m;
+        cumulative = 0;
+        foreach (var listing in priced)
+        {
+            cumulative += listing.Quantity;
+            if (cumulative >= half)
+                return listing.PricePerUnit;
+        }
         return priced[^1].PricePerUnit;
     }
 

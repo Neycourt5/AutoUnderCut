@@ -209,6 +209,22 @@ public sealed record ProcurementMarketItem(
     decimal? NqSalesPerDay = null,
     decimal? HqSalesPerDay = null);
 
+/// <summary>
+/// One line as remembered: what it resells for at home, how fast it sells there, and
+/// the rows seen on other worlds. The resale price is given rather than derived,
+/// because memory keeps a summary of the home market and not its whole board.
+/// </summary>
+/// <param name="WeekUnits">Units sold at home in the last seven days; zero when only the daily rate is known.</param>
+public sealed record RememberedMarket(
+    uint ItemId,
+    string ItemName,
+    bool IsHighQuality,
+    uint ResalePrice,
+    decimal UnitsPerDay,
+    bool ReliableHistory,
+    IReadOnlyList<ProcurementMarketListing> Listings,
+    ulong WeekUnits = 0);
+
 public sealed record ProcurementPlanRequest(
     IReadOnlyList<ProcurementMarketItem> Markets,
     IReadOnlyList<ProcurementRule> Rules,
@@ -287,7 +303,10 @@ public sealed record ProcurementOrder(
     // The share of the market's sales our listings are expected to win. Sizing and
     // time-to-sell use it; whether a market is liquid is a property of the whole
     // market and does not.
-    decimal CaptureShare = 1m)
+    decimal CaptureShare = 1m,
+    // Retainer listings this lot fills once it is home, which is not the number of
+    // lots: SaleSlots stays the unit the per-lot value rules are measured in.
+    int Listings = 1)
 {
     private int Slots => Math.Max(1, SaleSlots);
 

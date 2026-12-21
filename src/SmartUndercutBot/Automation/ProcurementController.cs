@@ -117,13 +117,22 @@ public sealed partial class ProcurementController : IDisposable
     private int consecutiveFailedWorlds;
     private int consecutiveUnreachableWorlds;
     private DateTimeOffset travelAbandonedAt = DateTimeOffset.MaxValue;
+    private int homeTravelAttempts;
+    // Failures in a row while the character was away from home, for spacing the retries.
+    private int stopsAwayFromHome;
+    // Item searches in a row this world's board has left unanswered.
+    private int unansweredSearches;
+    private const int DeadBoardLimit = 2;
+    // Listings of the market being swept that the server refused to sell us.
+    private int refusedListings;
     // Worlds this circuit could not travel to. Each is queued once behind the rest
     // of the circuit, so a world that was busy earlier is still priced later on.
     private readonly HashSet<string> deferredWorlds = new(StringComparer.OrdinalIgnoreCase);
     private int worldSuccessfulScans;
     private readonly Dictionary<uint, int> purchasedSlotsByItem = [];
     private readonly HashSet<(string World, uint Item, bool Hq)> finishedBargainSweeps = [];
-    private readonly HashSet<(string World, ulong Listing)> confirmedListingIds = [];
+    // Listings taken off a board on this trip: bought by us, or refused by the server.
+    private readonly HashSet<(string World, ulong Listing)> goneListingIds = [];
     // Listing IDs already bought, or proven unusable, on the world being shopped.
     // Passed to selection so a consumed row that the client still shows cannot keep
     // winning and starving the next eligible stack.
@@ -225,6 +234,19 @@ public sealed partial class ProcurementController : IDisposable
         resumeStoppedRouteAt == DateTimeOffset.MaxValue;
     public bool IsWaitingToReturnHome => retryReturnHome && !RequiresManualRestart;
     public int ResaleBagSlots => CollectBagStock().Sum(x => x.SaleSlots);
+    /// <summary>
+    /// Bag stock that could fill an open sale slot now. An item already on its most
+    /// listings cannot, however much of it waits in the bags.
+    /// </summary>
+    public int ListableBagSlots => ListableSlots(CollectBagStock());
+
+    private int ListableSlots(IEnumerable<StockExposure> bags)
+    {
+        var listed = repricing.ListedStock.GroupBy(x => x.ItemId).ToDictionary(x => x.Key, x => x.Sum(y => y.SaleSlots));
+        return bags.GroupBy(x => x.ItemId).Sum(x => Math.Min(x.Sum(y => y.SaleSlots),
+            Math.Max(0, configuration.Current.ProcurementEmergencyMaximumSlotsPerItem - listed.GetValueOrDefault(x.Key))));
+    }
+
     public int MarketableBagSlots => retainerListings.ReadBagListingCandidates().Count;
     public int ComfortableStockTarget => ResaleStockPolicy.ComfortableBagTarget(
         (repricing.LastKnownFreeSaleSlots ?? 0) + repricing.ListedStock.Sum(x => x.SaleSlots));
@@ -314,6 +336,7 @@ public sealed partial class ProcurementController : IDisposable
         resumeStoppedRouteAt = DateTimeOffset.MaxValue;
         retryReturnHome = false;
         ownsRetainerPause = false;
+        tripsWithoutPurchase = 0;
         nextAutomaticScan = timeProvider.GetUtcNow();
         lastScannedFreeSaleSlots = -1;
         lastScannedBudget = 0;
@@ -352,6 +375,7 @@ public sealed partial class ProcurementController : IDisposable
         if (IsActive || IsStartBlocked?.Invoke() == true)
             return;
         manualTripRequested = true;
+        tripsWithoutPurchase = 0;
         if (configuration.Current.PriorityShoppingEnabled)
         {
             StartScan(ProcurementRunMode.AutomaticPurchase);
@@ -386,16 +410,27 @@ public sealed partial class ProcurementController : IDisposable
     // still busy, a scan that failed - must not disable unattended procurement for
     // the rest of the session. Those schedule a retry; a user stop and an
     // unverified purchase stay latched until the user looks at them.
-    private void HaltForRetry(string reason) => StopRoute(
-        reason,
-        timeProvider.GetUtcNow().AddMinutes(Math.Max(1, configuration.Current.ProcurementIntervalMinutes)));
+    private void HaltForRetry(string reason) => StopRoute(reason, timeProvider.GetUtcNow() + RetryDelay());
+
+    // Away from the bell every minute stopped is a minute nothing is repriced, and all
+    // that is left to do is go home. Try that again soon, then less and less often.
+    private TimeSpan RetryDelay()
+    {
+        var interval = TimeSpan.FromMinutes(Math.Max(1, configuration.Current.ProcurementIntervalMinutes));
+        if (!IsStrandedByStopping)
+            return interval;
+        var wait = TimeSpan.FromSeconds(30) * Math.Pow(2, Math.Min(10, stopsAwayFromHome++));
+        return wait < interval ? wait : interval;
+    }
+
+    private bool IsStrandedByStopping => activeRunMode != ProcurementRunMode.None &&
+        !string.IsNullOrWhiteSpace(homeWorld) && !retainerListings.IsRetainerListOpen;
 
     private void StopRoute(string reason, DateTimeOffset resumeAt)
     {
         if (resumeAt == DateTimeOffset.MaxValue)
             ownsRetainerPause = false;
-        retryReturnHome = resumeAt != DateTimeOffset.MaxValue && activeRunMode != ProcurementRunMode.None &&
-            !string.IsNullOrWhiteSpace(homeWorld) && !retainerListings.IsRetainerListOpen;
+        retryReturnHome = resumeAt != DateTimeOffset.MaxValue && IsStrandedByStopping;
         cancellation?.Cancel();
         scanTask = null;
         vnavmesh.Stop();
@@ -508,16 +543,15 @@ public sealed partial class ProcurementController : IDisposable
                 Halt($"PURCHASE OUTCOME UNKNOWN: {ex.Message}. Check inventory before restarting.");
                 return;
             }
-            retryReturnHome = activeRunMode != ProcurementRunMode.None &&
-                !string.IsNullOrWhiteSpace(homeWorld) && !retainerListings.IsRetainerListOpen;
+            retryReturnHome = IsStrandedByStopping;
+            var retry = RetryDelay();
             cancellation?.Cancel();
             scanTask = null;
             if (activeRunMode != ProcurementRunMode.None)
                 lifestream.Abort();
             activeRunMode = ProcurementRunMode.None;
             stockHuntScanning = false;
-            resumeStoppedRouteAt = timeProvider.GetUtcNow()
-                .AddMinutes(Math.Max(1, configuration.Current.ProcurementIntervalMinutes));
+            resumeStoppedRouteAt = timeProvider.GetUtcNow() + retry;
             State = ProcurementState.Faulted;
             detail = ex.Message;
             vnavmesh.Stop();
@@ -577,18 +611,15 @@ public sealed partial class ProcurementController : IDisposable
                     NoteWorldReached(WorldName);
                     Delay(ProcurementState.WaitingAfterWorldArrival, "Destination world loaded; allowing the character to settle.", 8_000);
                 }
-                else if (stockHuntScanning && playerState.IsLoaded && !lifestream.IsBusy &&
-                         timeProvider.GetUtcNow() >= travelAbandonedAt)
+                else if (playerState.IsLoaded && !lifestream.IsBusy && timeProvider.GetUtcNow() >= travelAbandonedAt)
                     // Lifestream has stopped and we are still standing on the world
                     // we left. A refused visit - a congested or full destination -
                     // looks exactly like this, and waiting out the ten-minute travel
                     // deadline for each one is what ate the circuit.
                     SkipUnreachableWorld($"{WorldName} could not be visited; world travel ended without leaving " +
-                        $"{playerState.CurrentWorld.Value.Name}. The world is most likely congested; skipping it.");
-                else if (stockHuntScanning && timeProvider.GetUtcNow() >= deadline)
+                        $"{CurrentWorldName}. The world is most likely congested; skipping it.");
+                else if (timeProvider.GetUtcNow() >= deadline)
                     SkipUnreachableWorld($"LIVE TOUR timed out travelling to {WorldName}; skipping that world.");
-                else
-                    CheckTimeout($"Timed out travelling to {WorldName}.");
                 break;
             case ProcurementState.WaitingAfterWorldArrival:
                 if (DelayElapsed() && !lifestream.IsBusy) BeginLocalTravel(false);
@@ -644,8 +675,12 @@ public sealed partial class ProcurementController : IDisposable
             case ProcurementState.WaitingForHomeWorld:
                 if (IsOnWorld(homeWorld) && !lifestream.IsBusy)
                     Delay(ProcurementState.WaitingAfterHomeArrival, "Home world loaded; allowing the character to settle.", 8_000);
-                else
+                else if (timeProvider.GetUtcNow() >= deadline)
                     CheckTimeout($"Timed out returning to {homeWorld}.");
+                else if (playerState.IsLoaded && !lifestream.IsBusy && timeProvider.GetUtcNow() >= travelAbandonedAt)
+                    // The transfer home was refused or never began. Nothing else can
+                    // happen until we are back, so ask again rather than wait it out.
+                    AskAgainToGoHome();
                 break;
             case ProcurementState.WaitingAfterHomeArrival:
                 if (DelayElapsed() && !lifestream.IsBusy) BeginLocalTravel(true);
@@ -858,13 +893,29 @@ public sealed partial class ProcurementController : IDisposable
 
     private void BeginExecution(ProcurementRunMode mode, bool preserveTrip = false)
     {
+        // Mid-trip the character is standing on another world, so a plan that cannot be
+        // carried out any more means going home, not stopping where it stands.
+        void GiveUp(string reason)
+        {
+            if (preserveTrip) FinishShopping(reason);
+            else HaltForRetry(reason);
+        }
+
         if (WaitsForPendingPurchase())
+        {
+            if (preserveTrip) FinishShopping(detail);
             return;
+        }
         // The live tour reaches this after its scan, so returning silently would
         // leave the route dangling mid-state. Stop explicitly and retry later.
         if (IsStartBlocked?.Invoke() == true)
         {
-            HaltForRetry("Another automation pass started first; the procurement route was not begun.");
+            GiveUp("Another automation pass started first; the procurement route was not begun.");
+            return;
+        }
+        if (preserveTrip && !configuration.Current.AllowAutomaticPurchases)
+        {
+            FinishShopping("Automatic purchases were disarmed during the trip; returning home without buying.");
             return;
         }
         if (mode == ProcurementRunMode.AutomaticPurchase && !configuration.Current.AllowAutomaticPurchases)
@@ -876,20 +927,23 @@ public sealed partial class ProcurementController : IDisposable
         if (mode == ProcurementRunMode.AutomaticPurchase &&
             (AvailablePurchaseSlots() == 0 || market.FreeInventorySlots <= configuration.Current.ProcurementInventoryReserve))
         {
-            HaltForRetry("The plan no longer has free retainer or inventory capacity. List pending stock before buying more.");
+            GiveUp("The plan no longer has free retainer or inventory capacity. List pending stock before buying more.");
             return;
         }
         if (Plan.Orders.Count == 0 || ShoppingBudget < Plan.TotalCost)
         {
-            HaltForRetry("The procurement plan is empty or no longer fits the available gil balance.");
+            GiveUp("The procurement plan is empty or no longer fits the available gil balance.");
             return;
         }
-        if (!TryGetHomeWorld(out homeWorld))
+        if (!TryGetHomeWorld(out var home))
         {
-            HaltForRetry("Could not determine the character's home world.");
+            GiveUp("Could not determine the character's home world.");
             return;
         }
-        if (!lifestream.IsAvailable || lifestream.IsBusy)
+        homeWorld = home;
+        // A trip under way waits for Lifestream before its next hop anyway. Dropping the
+        // compared plan because it was still settling threw the whole trip away.
+        if (!preserveTrip && (!lifestream.IsAvailable || lifestream.IsBusy))
         {
             HaltForRetry("Lifestream must be enabled and idle before starting a route.");
             return;
@@ -903,13 +957,18 @@ public sealed partial class ProcurementController : IDisposable
         activeRunMode = mode;
         runAfterScan = ProcurementRunMode.None;
         market.CloseRetainerList();
-        var orderedWorlds = Plan.Orders.Where(x => ProcurementTravelPolicy.CanShopOnWorld(x.WorldName))
+        var chosen = Plan.Orders.Where(x => ProcurementTravelPolicy.CanShopOnWorld(x.WorldName))
             .GroupBy(x => x.WorldName, StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(x => x.Sum(y => (long)y.ExpectedProfit));
-        worldGroups = (mode == ProcurementRunMode.GuidedReview
-                ? orderedWorlds.Take(configuration.Current.GuidedTourMaximumWorlds)
-                : orderedWorlds)
-            .ToList();
+            .OrderByDescending(x => x.Sum(y => (long)y.ExpectedProfit))
+            .Take(mode == ProcurementRunMode.GuidedReview ? configuration.Current.GuidedTourMaximumWorlds : int.MaxValue)
+            .ToDictionary(x => x.Key, StringComparer.OrdinalIgnoreCase);
+        worldGroups = TripPlanner.BuyingOrder(
+                chosen.ToDictionary(x => x.Key, x => x.Value.Sum(y => (decimal)y.ExpectedProfit), StringComparer.OrdinalIgnoreCase),
+                CurrentWorldName, homeWorld, NorthAmericaWorlds)
+            .Select(x => chosen[x]).ToList();
+        // A world that was busy while scouting may well have room again by now.
+        deferredWorlds.Clear();
+        consecutiveUnreachableWorlds = 0;
         worldIndex = 0;
         orderIndex = 0;
         if (!preserveTrip)
@@ -922,7 +981,7 @@ public sealed partial class ProcurementController : IDisposable
             BeginTripRecord(TripKind.Planned, worldGroups.Select(x => x.Key), Plan.ExpectedProfit);
         }
         finishedBargainSweeps.Clear();
-        confirmedListingIds.Clear();
+        goneListingIds.Clear();
         excludedListingIds.Clear();
         EndListingSession();
         routeOutcome = string.Empty;
@@ -946,6 +1005,15 @@ public sealed partial class ProcurementController : IDisposable
             "Review the live board, then choose Done here / Next world.");
     }
 
+    private string CurrentWorldName
+    {
+        get
+        {
+            try { return playerState.IsLoaded ? playerState.CurrentWorld.Value.Name.ToString() : string.Empty; }
+            catch (InvalidOperationException) { return string.Empty; }
+        }
+    }
+
     private string WorldName => stockHuntScanning
         ? stockHuntWorldIndex < stockHuntWorlds.Count ? stockHuntWorlds[stockHuntWorldIndex] : string.Empty
         : worldIndex < worldGroups.Count ? worldGroups[worldIndex].Key : string.Empty;
@@ -958,11 +1026,23 @@ public sealed partial class ProcurementController : IDisposable
             CompleteStockHuntScan();
             return;
         }
+        // A compared order is only bought against a home price read in the last half
+        // hour. Once every quote for a world has run out, going there is time wasted.
+        while (priorityShopping && !stockHuntScanning && worldIndex < worldGroups.Count &&
+               worldGroups[worldIndex].All(x => !HomePriceIsFresh(x.ItemId)))
+        {
+            log.Add(AutomationLogLevel.Warning,
+                $"SKIPPED WORLD {WorldName}: the home prices its {worldGroups[worldIndex].Count()} order(s) were compared against have expired.");
+            skippedPurchases += worldGroups[worldIndex].Count();
+            worldIndex++;
+            orderIndex = 0;
+        }
         if (!stockHuntScanning && worldIndex >= worldGroups.Count)
         {
             ReturnHome();
             return;
         }
+        unansweredSearches = 0;
         if (IsOnWorld(WorldName))
         {
             NoteWorldReached(WorldName);
@@ -996,31 +1076,45 @@ public sealed partial class ProcurementController : IDisposable
             FinishShopping($"Shopping on {destination} is excluded; returning home.");
             return;
         }
+        if (!SendWorldTravel(destination, out var viaLimsa, out var crossesDataCenters))
+        {
+            if (returningHome) FailDestination("The /li world-travel command was not accepted.");
+            else SkipUnreachableWorld($"Lifestream could not visit {WorldName}; skipping that world.");
+            return;
+        }
+        homeTravelAttempts = 1;
+        // A hop takes about 45 seconds inside a data center and two and a quarter
+        // minutes between them. Well past that it is not coming, and only going home
+        // is worth waiting longer for.
+        Wait(returningHome ? ProcurementState.WaitingForHomeWorld : ProcurementState.WaitingForWorld,
+            $"Travelling to {destination} with Lifestream{(viaLimsa ? " via Limsa" : string.Empty)}.",
+            returningHome ? 600 : crossesDataCenters ? 480 : 240);
+    }
+
+    private bool SendWorldTravel(string destination, out bool viaLimsa, out bool crossesDataCenters)
+    {
         // The public Lifestream IPC can acknowledge a world change without
         // beginning travel on some versions. The literal chat command is the
         // same path the user has confirmed works reliably.
-        var currentWorld = playerState.CurrentWorld.Value.Name.ToString();
+        var currentWorld = CurrentWorldName;
         var sourceIndex = Array.FindIndex(NorthAmericaWorlds, x => x.Equals(currentWorld, StringComparison.OrdinalIgnoreCase));
         var targetIndex = Array.FindIndex(NorthAmericaWorlds, x => x.Equals(destination, StringComparison.OrdinalIgnoreCase));
-        var viaLimsa = sourceIndex >= 0 && targetIndex >= 0 &&
-            lifestream.TryChangeWorldViaLimsa(destination, sourceIndex / 8 != targetIndex / 8);
-        var accepted = viaLimsa || commandManager.ProcessCommand($"/li {destination}");
-        if (!accepted)
-        {
-            if (stockHuntScanning)
-            {
-                SkipUnreachableWorld($"Lifestream could not visit {WorldName}; skipping that world.");
-                return;
-            }
-            FailDestination("The /li world-travel command was not accepted.");
-            return;
-        }
+        crossesDataCenters = sourceIndex < 0 || targetIndex < 0 || sourceIndex / 8 != targetIndex / 8;
+        viaLimsa = sourceIndex >= 0 && targetIndex >= 0 && lifestream.TryChangeWorldViaLimsa(destination, crossesDataCenters);
         // Travel is under way. Give it a minute to actually begin before an idle
         // Lifestream counts as a refusal; a cross-data-center hop runs as one busy
         // task through character selection, so it never trips this.
         travelAbandonedAt = timeProvider.GetUtcNow().AddSeconds(60);
-        Wait(returningHome ? ProcurementState.WaitingForHomeWorld : ProcurementState.WaitingForWorld,
-            $"Travelling to {destination} with Lifestream{(viaLimsa ? " via Limsa" : string.Empty)}.", 600);
+        return viaLimsa || commandManager.ProcessCommand($"/li {destination}");
+    }
+
+    private void AskAgainToGoHome()
+    {
+        homeTravelAttempts++;
+        log.Add(AutomationLogLevel.Warning,
+            $"The transfer to {homeWorld} did not begin; asking again (attempt {homeTravelAttempts}).");
+        if (!SendWorldTravel(homeWorld, out _, out _))
+            detail = $"Lifestream did not accept the way back to {homeWorld}; asking again in a minute.";
     }
 
     private void BeginLocalTravel(bool returningHome)
@@ -1049,8 +1143,11 @@ public sealed partial class ProcurementController : IDisposable
     {
         if (!stockHuntScanning)
             return;
-        while (priorityShopping && stockHuntWorldIndex > 0 && stockHuntRuleIndex < stockHuntRules.Count &&
-            !ShouldScoutItem(stockHuntRules[stockHuntRuleIndex].ItemId)) stockHuntRuleIndex++;
+        while (priorityShopping && stockHuntRuleIndex < stockHuntRules.Count &&
+            (stockHuntWorldIndex > 0
+                ? !ShouldScoutItem(stockHuntRules[stockHuntRuleIndex].ItemId)
+                : !priorityRefreshingHome && homeLegItems.Count > 0 &&
+                  !homeLegItems.Contains(stockHuntRules[stockHuntRuleIndex].ItemId))) stockHuntRuleIndex++;
         if (stockHuntRuleIndex >= stockHuntRules.Count)
         {
             FinishStockHuntWorld();
@@ -1124,6 +1221,16 @@ public sealed partial class ProcurementController : IDisposable
                 market.ResetListingRequest();
                 log.Add(AutomationLogLevel.Warning,
                     $"LIVE TOUR SKIPPED {currentStockHuntRule.ItemName} on {WorldName}: market request timed out.");
+                if (++unansweredSearches >= DeadBoardLimit && worldSuccessfulScans == 0)
+                {
+                    // Three tries each for two items, and not one answer. The rest of the
+                    // list would spend a minute apiece finding out the same thing.
+                    log.Add(AutomationLogLevel.Warning,
+                        $"{WorldName}'s Market Board has answered nothing for {unansweredSearches} items; leaving the rest of this world.");
+                    stockHuntRuleIndex = stockHuntRules.Count;
+                    FinishStockHuntWorld();
+                    return;
+                }
                 AdvanceStockHuntRule();
                 return;
             }
@@ -1142,6 +1249,7 @@ public sealed partial class ProcurementController : IDisposable
             .ToArray();
         successfulLiveScans++;
         worldSuccessfulScans++;
+        unansweredSearches = 0;
         if (priorityShopping)
         {
             ObservePriorityItem(live, boardEmpty: board.Count == 0);
@@ -1190,6 +1298,7 @@ public sealed partial class ProcurementController : IDisposable
             FinishShopping("No confirmed home prices arrived. Retainer checks continue; shopping will retry.");
             return;
         }
+        if (worldSuccessfulScans == 0) AvoidForNow(completedWorld);
         consecutiveFailedWorlds = worldSuccessfulScans == 0 ? consecutiveFailedWorlds + 1 : 0;
         consecutiveUnreachableWorlds = 0;
         worldSuccessfulScans = 0;
@@ -1201,8 +1310,9 @@ public sealed partial class ProcurementController : IDisposable
         {
             if (stockHuntWorldIndex == 1)
             {
+                if (!StillWorthLeaving()) return;
                 priorityDepartedAt = timeProvider.GetUtcNow();
-                var resumeItem = targetedTrip ? -1
+                var resumeItem = aimedTrip ? -1
                     : stockHuntRules.FindIndex(x => x.ItemId == configuration.Current.PriorityNextItem);
                 if (resumeItem >= 0) stockHuntRuleIndex = resumeItem;
             }
@@ -1240,6 +1350,7 @@ public sealed partial class ProcurementController : IDisposable
         vnavmesh.Stop();
         market.CloseMarketBoard();
         stockHuntListings.RemoveAll(x => string.Equals(x.WorldName, WorldName, StringComparison.OrdinalIgnoreCase));
+        AvoidForNow(WorldName);
         consecutiveFailedWorlds++;
         consecutiveUnreachableWorlds = 0;
         worldSuccessfulScans = 0;
@@ -1262,6 +1373,11 @@ public sealed partial class ProcurementController : IDisposable
     /// </summary>
     private void SkipUnreachableWorld(string reason)
     {
+        if (!stockHuntScanning)
+        {
+            SkipBuyingWorld(reason, mayTryAgain: true);
+            return;
+        }
         if (priorityShopping && priorityRefreshingHome)
         {
             FinishShopping("Could not reach home to refresh resale prices; no purchases authorized. " + reason);
@@ -1279,11 +1395,11 @@ public sealed partial class ProcurementController : IDisposable
         stockHuntRuleIndex = 0;
         currentStockHuntRule = null;
         SavePriorityCursor();
-        if (priorityShopping && stockHuntWorldIndex < stockHuntWorlds.Count && deferredWorlds.Add(world))
+        if (priorityShopping && deferredWorlds.Add(world))
         {
             stockHuntWorlds.Add(world);
             var route = configuration.Current.PriorityScoutRoute;
-            if (!targetedTrip && route.RemoveAll(x => x.Equals(world, StringComparison.OrdinalIgnoreCase)) > 0)
+            if (!aimedTrip && route.RemoveAll(x => x.Equals(world, StringComparison.OrdinalIgnoreCase)) > 0)
             {
                 route.Add(world);
                 configuration.Save();
@@ -1291,6 +1407,7 @@ public sealed partial class ProcurementController : IDisposable
             log.Add(AutomationLogLevel.Information,
                 $"{world} moves to the end of the circuit for a second attempt once the other worlds are done.");
         }
+        else AvoidForNow(world);
         if (consecutiveUnreachableWorlds >= UnreachableWorldLimit)
         {
             var stop = $"{consecutiveUnreachableWorlds} worlds in a row could not be travelled to. That is world " +
@@ -1309,11 +1426,52 @@ public sealed partial class ProcurementController : IDisposable
         TravelToCurrentWorld();
     }
 
+    // Leave a world that could not be reached or read out of the next forecasts for a
+    // while. Its remembered prices would only send the character back to the same wall.
+    private void AvoidForNow(string world)
+    {
+        if (!string.IsNullOrEmpty(world) && !world.Equals(homeWorld, StringComparison.OrdinalIgnoreCase))
+            avoidedWorlds[world] = timeProvider.GetUtcNow() + AvoidUnreadableWorld;
+    }
+
+    /// <summary>
+    /// Give up on one world of the buying leg and carry on with the others. A visit that
+    /// was refused is tried once more behind the rest: busy worlds free up.
+    /// </summary>
+    private void SkipBuyingWorld(string reason, bool mayTryAgain = false)
+    {
+        var world = WorldName;
+        lifestream.Abort();
+        vnavmesh.Stop();
+        market.CloseMarketBoard();
+        currentOrder = null;
+        currentLiveListing = null;
+        if (worldIndex < worldGroups.Count)
+        {
+            var orders = worldGroups[worldIndex];
+            if (mayTryAgain && deferredWorlds.Add(world))
+            {
+                worldGroups.RemoveAt(worldIndex);
+                worldGroups.Add(orders);
+                log.Add(AutomationLogLevel.Warning, $"{reason} It is tried once more after the other worlds.");
+            }
+            else
+            {
+                AvoidForNow(world);
+                skippedPurchases += Math.Max(0, orders.Count() - orderIndex);
+                worldIndex++;
+                log.Add(AutomationLogLevel.Warning, $"SKIPPED WORLD {world}: {reason}");
+            }
+        }
+        orderIndex = 0;
+        TravelToCurrentWorld();
+    }
+
     private void CompleteStockHuntScan()
     {
-        if (priorityShopping && targetedTrip)
+        if (priorityShopping && aimedTrip)
         {
-            FinishPriorityScouting("Targeted trip compared.");
+            FinishPriorityScouting(surveyTrip ? "Survey compared." : "Targeted trip compared.");
             return;
         }
         if (priorityShopping)
@@ -1420,7 +1578,7 @@ public sealed partial class ProcurementController : IDisposable
         if (!reuse)
         {
             excludedListingIds.Clear();
-            foreach (var (world, listingId) in confirmedListingIds)
+            foreach (var (world, listingId) in goneListingIds)
                 if (string.Equals(world, WorldName, StringComparison.OrdinalIgnoreCase))
                     excludedListingIds.Add(listingId);
         }
@@ -1460,7 +1618,7 @@ public sealed partial class ProcurementController : IDisposable
         }
         if (!IsOnWorld(WorldName) || !market.IsMarketBoardOpen || lifestream.IsBusy)
         {
-            FinishShopping("The destination world or Market Board changed before purchase validation.");
+            SkipBuyingWorld("the world or its Market Board changed before the purchase could be checked.");
             return;
         }
         if (currentOrder is null)
@@ -1470,7 +1628,7 @@ public sealed partial class ProcurementController : IDisposable
             BeginCurrentOrder();
             return;
         }
-        if (currentOrder.IsFillOrder && ResaleBagSlots >= Math.Min(repricing.LastKnownFreeSaleSlots ?? 0,
+        if (currentOrder.IsFillOrder && ListableBagSlots >= Math.Min(repricing.LastKnownFreeSaleSlots ?? 0,
             configuration.Current.ProcurementTargetSaleSlots))
         {
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: empty retainer slots are already covered; the lower fill margin no longer applies.");
@@ -1520,6 +1678,11 @@ public sealed partial class ProcurementController : IDisposable
                     scoutObservedAt.Remove((WorldName, currentOrder.ItemId));
                     scoutListings.RemoveAll(x => x.WorldName == WorldName && x.ItemId == currentOrder.ItemId);
                 }
+                if (++unansweredSearches >= DeadBoardLimit)
+                {
+                    SkipBuyingWorld($"its Market Board has not answered for {unansweredSearches} searches in a row.");
+                    return;
+                }
                 SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the live market request timed out.");
                 return;
             }
@@ -1530,20 +1693,24 @@ public sealed partial class ProcurementController : IDisposable
             }
             return;
         }
+        unansweredSearches = 0;
         if (priorityShopping && !stockHuntScanning)
         {
             // Refresh remembered offers on a buying revisit too. A sold or repriced
-            // winner must not keep winning the next trip from yesterday's cache.
+            // winner must not keep winning the next trip from yesterday's cache, and nor
+            // must a stack we just bought that the client still shows.
             scoutListings.RemoveAll(x => x.WorldName == WorldName && x.ItemId == currentOrder.ItemId);
-            scoutListings.AddRange(market.ReadLiveListings(currentOrder.ItemId).Select(x => new ProcurementMarketListing(
-                x.ItemId, x.ListingId, x.RetainerId, WorldName, 0, x.PricePerUnit, x.Quantity, x.IsHighQuality)));
+            var revisited = market.ReadLiveListings(currentOrder.ItemId)
+                .Where(x => !goneListingIds.Contains((WorldName, x.ListingId)) && !excludedListingIds.Contains(x.ListingId))
+                .Select(x => new ProcurementMarketListing(
+                    x.ItemId, x.ListingId, x.RetainerId, WorldName, 0, x.PricePerUnit, x.Quantity, x.IsHighQuality)).ToArray();
+            scoutListings.AddRange(revisited);
             // Stamp when the response was actually observed on the network. Reading
             // the same cached rows again during a batch must not make them look
             // freshly scouted and suppress a real revisit later.
-            scoutObservedAt[(WorldName, currentOrder.ItemId)] =
-                market.ListingsObservedAt(currentOrder.ItemId) ?? timeProvider.GetUtcNow();
-            var revisited = scoutListings.Where(x => x.WorldName == WorldName && x.ItemId == currentOrder.ItemId).ToArray();
-            RememberLiveRead(currentOrder.ItemId, revisited, atHome: false, boardEmpty: revisited.Length == 0);
+            var seenAt = market.ListingsObservedAt(currentOrder.ItemId) ?? timeProvider.GetUtcNow();
+            scoutObservedAt[(WorldName, currentOrder.ItemId)] = seenAt;
+            RememberLiveRead(currentOrder.ItemId, revisited, atHome: false, boardEmpty: revisited.Length == 0, seenAt);
         }
         if (CanSweepBargains(currentOrder) && !RefreshBargainOrder(rule))
             return;
@@ -1586,7 +1753,7 @@ public sealed partial class ProcurementController : IDisposable
         if (live.ItemId != currentOrder.ItemId || live.IsHighQuality != currentOrder.IsHighQuality ||
             live.Quantity == 0 || live.Quantity > currentOrder.Quantity || live.PricePerUnit == 0 ||
             live.PricePerUnit > currentOrder.MaximumAcceptableUnitPrice || retainerListings.OwnedRetainerIds.Contains(live.RetainerId) ||
-            confirmedListingIds.Contains((WorldName, live.ListingId)))
+            goneListingIds.Contains((WorldName, live.ListingId)))
         {
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the selected live listing failed validation.");
             return;
@@ -1680,7 +1847,7 @@ public sealed partial class ProcurementController : IDisposable
             if (market.PurchaseError is > 0 and var error)
             {
                 pendingPurchase = null;
-                SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: server rejected the purchase (error {error}).");
+                TakeAnotherListing(submitted, error);
                 return;
             }
             if (purchaseConfirmations == 0 && market.TryConfirmPurchase(currentOrder.ItemName))
@@ -1707,13 +1874,14 @@ public sealed partial class ProcurementController : IDisposable
         // Bulk part-stack buys can legitimately take longer than 20 minutes. The
         // watchdog measures stalled progress; home-quote freshness still applies.
         if (priorityShopping) comparisonBuyingStarted = timeProvider.GetUtcNow();
-        confirmedListingIds.Add((WorldName, actual.ListingId));
+        goneListingIds.Add((WorldName, actual.ListingId));
         // Exclude the consumed row before anything selects again, so a client that
         // keeps showing it cannot resell it to us.
         excludedListingIds.Add(actual.ListingId);
         if (priorityShopping && stockHuntScanning && stockHuntWorldIndex == 0 && homePrices.TryGetValue(actual.ItemId, out var home))
             homePrices[actual.ItemId] = home.Where(x => x.ListingId != actual.ListingId).ToArray();
         scoutListings.RemoveAll(x => x.WorldName == actual.WorldName && x.ListingId == actual.ListingId);
+        priceMemory?.Invoke().ForgetListing(WorldName, actual.ItemId, actual.IsHighQuality, actual.ListingId);
         purchasedSlotsByItem[actual.ItemId] = purchasedSlotsByItem.GetValueOrDefault(actual.ItemId) + 1;
         RememberProductiveMarket(actual);
 
@@ -1914,6 +2082,30 @@ public sealed partial class ProcurementController : IDisposable
         return sweep ? "The sweep finished." : "The next order is a different item.";
     }
 
+    /// <summary>
+    /// The server refused this listing, nearly always because someone else took it first.
+    /// That says nothing about the rest of the board. A sweep used to end here with
+    /// dozens of cheap stacks left; now the lost listing is ruled out and the search is
+    /// run again for the others, a few times at most.
+    /// </summary>
+    private void TakeAnotherListing(PendingPurchase refused, uint error)
+    {
+        var order = currentOrder!;
+        goneListingIds.Add((WorldName, refused.ListingId));
+        excludedListingIds.Add(refused.ListingId);
+        scoutListings.RemoveAll(x => x.WorldName == WorldName && x.ListingId == refused.ListingId);
+        priceMemory?.Invoke().ForgetListing(WorldName, refused.ItemId, refused.IsHighQuality, refused.ListingId);
+        if (!CanSweepBargains(order) || ++refusedListings > 3)
+        {
+            SkipCurrentOrder($"SKIPPED BUY {order.ItemName}: server rejected the purchase (error {error}).");
+            return;
+        }
+        log.Add(AutomationLogLevel.Warning,
+            $"LISTING LOST {order.ItemName} x{refused.Quantity} on {WorldName}: the server refused it (error {error}). " +
+            "Looking for the next one.");
+        AdvanceOrder(repeatBargain: true);
+    }
+
     private void SkipCurrentOrder(string message)
     {
         skippedPurchases++;
@@ -1978,7 +2170,11 @@ public sealed partial class ProcurementController : IDisposable
             market.ResetListingRequest();
             EndListingSession();
         }
-        if (!repeatBargain) orderIndex++;
+        if (!repeatBargain)
+        {
+            orderIndex++;
+            refusedListings = 0;
+        }
         currentOrder = null;
         currentLiveListing = null;
         reusingListingSession = reuseSession;
@@ -2269,16 +2465,21 @@ public sealed partial class ProcurementController : IDisposable
         // A completed retainer pass gives us an authoritative free-slot count. Scan
         // immediately when that capacity changes (a listing sold), otherwise use the
         // configured periodic interval while the character remains idle at the bell.
-        var freeSaleSlots = repricing.LastKnownFreeSaleSlots;
-        var newlyAvailableCapacity = freeSaleSlots is not null &&
-                                     PlannedSaleSlots(freeSaleSlots.Value) != lastScannedFreeSaleSlots;
+        var slots = PlannedSaleSlots(repricing.LastKnownFreeSaleSlots.Value);
+        var newlyAvailableCapacity = slots > lastScannedFreeSaleSlots;
+        // Room that has since been filled does not count as already looked at, or the
+        // next sale would have to climb back over it before it is noticed.
+        lastScannedFreeSaleSlots = Math.Min(lastScannedFreeSaleSlots, slots);
         var incomeArrived = ShoppingBudget > lastScannedBudget;
-        if (!newlyAvailableCapacity && !incomeArrived && timeProvider.GetUtcNow() < nextAutomaticScan)
+        // Neither shortcut applies after a trip that bought nothing: more room or more
+        // gil does not put anything new on the boards.
+        if ((tripsWithoutPurchase > 0 || !newlyAvailableCapacity && !incomeArrived) &&
+            timeProvider.GetUtcNow() < nextAutomaticScan)
             return;
         // Holding for shelf space or gil means no trip can result from this scan, so
         // do not spend a regional Universalis pass to reach that conclusion. The
         // capacity and income triggers above still wake it the moment a hold lifts.
-        nextAutomaticScan = timeProvider.GetUtcNow().AddMinutes(configuration.Current.ProcurementIntervalMinutes);
+        nextAutomaticScan = timeProvider.GetUtcNow() + ShoppingInterval;
         manualTripRequested = false;
         StartScan(ProcurementRunMode.AutomaticPurchase);
     }
@@ -2343,10 +2544,11 @@ public sealed partial class ProcurementController : IDisposable
         taskbarAttention.StopFlashing();
         State = ProcurementState.Completed;
         detail = message;
-        nextAutomaticScan = timeProvider.GetUtcNow().AddMinutes(configuration.Current.ProcurementIntervalMinutes);
+        stopsAwayFromHome = 0;
         lastDealHuntAt = timeProvider.GetUtcNow();
         log.Add(AutomationLogLevel.Information, message);
         EndTripRecord(message);
+        nextAutomaticScan = timeProvider.GetUtcNow() + ShoppingInterval;
     }
 
     private void Wait(ProcurementState state, string message, int seconds)
@@ -2404,7 +2606,7 @@ public sealed partial class ProcurementController : IDisposable
         // exposure: gil can keep going into them while the cap still restrains
         // everything else.
         var bags = CollectBagStock().Where(x => !IsPreferredStock(x.ItemId)).ToArray();
-        if (Math.Min(repricing.LastKnownFreeSaleSlots ?? 0, config.ProcurementTargetSaleSlots) > bags.Sum(x => x.SaleSlots))
+        if (Math.Min(repricing.LastKnownFreeSaleSlots ?? 0, config.ProcurementTargetSaleSlots) > ListableSlots(bags))
             return available;
 
         var wallet = ResaleStockPolicy.SpendableGil(market.Gil, config.ProcurementTravelReserve, true, 0);
@@ -2621,9 +2823,11 @@ public sealed partial class ProcurementController : IDisposable
             var held = (uint)Math.Clamp(holdings.GetValueOrDefault(key) - reserve, 0L, uint.MaxValue);
             // The ledger describes the same inventory, not another pile of stock.
             var quantity = Math.Max(held, entry?.PendingQuantity ?? 0);
-            // Counted in retainer listings, which is what this stock can refill.
+            // Counted in retainer listings, which is what this stock can refill, at the
+            // size it will really be listed in: twenty units a listing for materia that
+            // must reach the least listing value, not the four its buyers take.
             var size = rule is not null
-                ? ResaleStockPolicy.ListingSize(rule, rule.ItemName)
+                ? ResaleStockPolicy.ListingQuantity(rule, rule.ItemName, KnownUnitPrice(key.ItemId, key.IsHighQuality))
                 : Math.Max(1, entry?.TargetStackSize ?? 99);
             var slots = (int)(((long)quantity + size - 1) / size);
             // Cap by what this item may actually occupy on the retainers. A pile of
@@ -2669,11 +2873,14 @@ public sealed partial class ProcurementController : IDisposable
     private int OrdinaryPurchaseSlots(int? freeSaleSlots = null)
     {
         var free = Math.Min(freeSaleSlots ?? FreeSaleSlots, configuration.Current.ProcurementTargetSaleSlots);
-        var held = ResaleBagSlots;
+        var bags = CollectBagStock();
         // Fill real vacancies first. Buffer shopping gets a separate, smaller
-        // budget once bags can cover those vacancies.
-        if (free > held)
-            return free - held;
+        // budget once bags can cover those vacancies. A deep pile of one item that is
+        // already on its most listings covers none of them.
+        var ready = ListableSlots(bags);
+        if (free > ready)
+            return free - ready;
+        var held = bags.Sum(x => x.SaleSlots);
         if (configuration.Current.ContinueShoppingWhenStocked)
             return Math.Min(Math.Max(0, free + ComfortableStockTarget - held),
                 Math.Max(0, (int)market.FreeInventorySlots - configuration.Current.ProcurementInventoryReserve));
@@ -2749,16 +2956,7 @@ public sealed partial class ProcurementController : IDisposable
             ProcurementState.WaitingAfterWorldArrival or ProcurementState.WaitingForMarketBoardTravel or
             ProcurementState.FindingMarketBoard or ProcurementState.MovingToMarketBoard or ProcurementState.WaitingForMarketBoard)
         {
-            log.Add(AutomationLogLevel.Warning, $"SKIPPED WORLD {WorldName}: {reason}");
-            lifestream.Abort();
-            vnavmesh.Stop();
-            if (worldIndex < worldGroups.Count)
-                skippedPurchases += Math.Max(0, worldGroups[worldIndex].Count() - orderIndex);
-            currentOrder = null;
-            currentLiveListing = null;
-            worldIndex++;
-            orderIndex = 0;
-            TravelToCurrentWorld();
+            SkipBuyingWorld(reason);
             return;
         }
         HaltForRetry(reason);
@@ -2773,7 +2971,9 @@ public sealed partial class ProcurementController : IDisposable
         if (timeProvider.GetUtcNow() < resumeStoppedRouteAt || lifestream.IsBusy ||
             !playerState.IsLoaded)
             return;
-        if (retryReturnHome && configuration.Current.AutomaticProcurementEnabled)
+        // Finishing the way home completes a trip the user started, whether the
+        // scheduler or "shop now" sent it. A stop pressed by the user never gets here.
+        if (retryReturnHome && (configuration.Current.AutomaticProcurementEnabled || manualTripRequested))
         {
             if (IsStartBlocked?.Invoke() == true)
                 return;

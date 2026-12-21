@@ -26,6 +26,9 @@ public sealed class PriceMemory
     private readonly object sync = new();
     private readonly Dictionary<(string World, uint ItemId, bool Hq, PriceSource Source), WorldPriceSnapshot> worlds =
         new(WorldKeyComparer.Instance);
+    // The same snapshots by line. Routing asks for one line at a time, often, and
+    // walking every world of every line for each question cost milliseconds a frame.
+    private readonly Dictionary<(uint ItemId, bool Hq), Dictionary<(string World, uint ItemId, bool Hq, PriceSource Source), WorldPriceSnapshot>> byLine = [];
     private readonly Dictionary<(uint ItemId, bool Hq, PriceSource Source), HomeMarketSnapshot> home = [];
     private readonly List<RetainerSale> sales = [];
     private List<MarketCandidate> candidates = [];
@@ -160,11 +163,45 @@ public sealed class PriceMemory
         PriceSource? source = null)
     {
         lock (sync)
-            return worlds.Values
-                .Where(x => x.ItemId == itemId && x.IsHighQuality == highQuality &&
-                            string.Equals(x.World, world, StringComparison.OrdinalIgnoreCase) &&
+            return Line(itemId, highQuality)
+                .Where(x => string.Equals(x.World, world, StringComparison.OrdinalIgnoreCase) &&
                             (source is null || x.Source == source) && IsFresh(x.ObservedAt, now, maximumAge))
                 .MaxBy(x => x.ObservedAt);
+    }
+
+    /// <summary>
+    /// When each world's board was last known for one item and quality, whatever it
+    /// held. An empty board counts: knowing there is nothing to buy is knowledge.
+    /// </summary>
+    public IReadOnlyDictionary<string, DateTimeOffset> LastSeen(uint itemId, bool highQuality)
+    {
+        lock (sync)
+            return Line(itemId, highQuality).GroupBy(x => x.World, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Max(x => x.ObservedAt), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Take a listing off the remembered board, because we just bought it. The reading
+    /// keeps its own time: the rest of the board has not been looked at again.
+    /// </summary>
+    public bool ForgetListing(string world, uint itemId, bool highQuality, ulong listingId)
+    {
+        if (listingId == 0)
+            return false;
+        lock (sync)
+        {
+            if (!worlds.TryGetValue((world, itemId, highQuality, PriceSource.LiveBoard), out var snapshot) ||
+                snapshot.Cheapest.FirstOrDefault(x => x.ListingId == listingId) is not { } bought)
+                return false;
+            Keep(snapshot with
+            {
+                Cheapest = snapshot.Cheapest.Where(x => x.ListingId != listingId).ToArray(),
+                Listings = Math.Max(0, snapshot.Listings - 1),
+                Units = snapshot.Units > bought.Quantity ? snapshot.Units - bought.Quantity : 0,
+            });
+            Revision++;
+            return true;
+        }
     }
 
     /// <summary>
@@ -175,9 +212,8 @@ public sealed class PriceMemory
         TimeSpan maximumAge, PriceSource? source = null)
     {
         lock (sync)
-            return worlds.Values
-                .Where(x => x.ItemId == itemId && x.IsHighQuality == highQuality &&
-                            (source is null || x.Source == source) && IsFresh(x.ObservedAt, now, maximumAge))
+            return Line(itemId, highQuality)
+                .Where(x => (source is null || x.Source == source) && IsFresh(x.ObservedAt, now, maximumAge))
                 .GroupBy(x => x.World, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.MaxBy(x => x.ObservedAt)!)
                 .Where(x => x.Lowest > 0)
@@ -243,11 +279,11 @@ public sealed class PriceMemory
         {
             var removed = 0;
             foreach (var key in worlds.Where(x => now - x.Value.ObservedAt > WorldRetention).Select(x => x.Key).ToArray())
-                removed += worlds.Remove(key) ? 1 : 0;
+                removed += Drop(key) ? 1 : 0;
             if (worlds.Count > MaximumWorldSnapshots)
                 foreach (var key in worlds.OrderBy(x => x.Value.ObservedAt).Take(worlds.Count - MaximumWorldSnapshots)
                              .Select(x => x.Key).ToArray())
-                    removed += worlds.Remove(key) ? 1 : 0;
+                    removed += Drop(key) ? 1 : 0;
             foreach (var key in home.Where(x => now - x.Value.ObservedAt > HomeRetention).Select(x => x.Key).ToArray())
                 removed += home.Remove(key) ? 1 : 0;
             removed += sales.RemoveAll(x => now - x.At > SalesRetention);
@@ -277,7 +313,24 @@ public sealed class PriceMemory
     private static bool IsValid(WorldPriceSnapshot? snapshot) =>
         snapshot is { ItemId: > 0 } && !string.IsNullOrWhiteSpace(snapshot.World);
 
-    private void Keep(WorldPriceSnapshot snapshot) => worlds[Key(snapshot)] = snapshot;
+    private void Keep(WorldPriceSnapshot snapshot)
+    {
+        var key = Key(snapshot);
+        worlds[key] = snapshot;
+        if (!byLine.TryGetValue((snapshot.ItemId, snapshot.IsHighQuality), out var line))
+            byLine[(snapshot.ItemId, snapshot.IsHighQuality)] = line = new(WorldKeyComparer.Instance);
+        line[key] = snapshot;
+    }
+
+    private bool Drop((string World, uint ItemId, bool Hq, PriceSource Source) key)
+    {
+        if (byLine.TryGetValue((key.ItemId, key.Hq), out var line) && line.Remove(key) && line.Count == 0)
+            byLine.Remove((key.ItemId, key.Hq));
+        return worlds.Remove(key);
+    }
+
+    private IEnumerable<WorldPriceSnapshot> Line(uint itemId, bool highQuality) =>
+        byLine.TryGetValue((itemId, highQuality), out var line) ? line.Values : [];
 
     private void KeepHome(HomeMarketSnapshot snapshot) =>
         home[(snapshot.ItemId, snapshot.IsHighQuality, snapshot.Source)] = snapshot;

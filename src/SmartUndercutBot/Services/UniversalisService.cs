@@ -245,8 +245,12 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
         CancellationToken cancellationToken)
     {
         var itemIds = string.Join(',', enabled.Select(x => x.ItemId));
+        // Sale history only means something for the world we sell on. A region's would
+        // be thrown away, and it is most of the answer.
+        var sales = scope.Contains('-') ? 0 : SalesVelocityPolicy.HistoryEntries;
         var endpoint = $"https://universalis.app/api/v2/{Uri.EscapeDataString(scope)}/{itemIds}" +
-                       "?listings=100&entries=100&statsWithin=604800000";
+                       $"?listings=100&entries={sales}&statsWithin=604800000" +
+                       (enabled.Count > 1 ? "&fields=" + ScanFields : string.Empty);
         for (var attempt = 1; attempt <= MaximumAttempts; attempt++)
         {
             if (attempt > 1)
@@ -264,7 +268,7 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
                 await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
                 using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
                 return UniversalisResponseParser.Parse(document.RootElement,
-                    enabled.ToDictionary(x => x.ItemId, x => x.ItemName));
+                    enabled.ToDictionary(x => x.ItemId, x => x.ItemName), Math.Max(1, sales));
             }
             catch (Exception ex) when (ex is HttpRequestException or JsonException ||
                                        ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
@@ -383,8 +387,13 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
         return null;
     }
 
-    // Only what the price memory reads. A single id is answered without the "items"
-    // wrapper, so the field filter is only applied to batches.
+    // Only what is read here. A single id is answered without the "items" wrapper, so
+    // the field filter is only applied to batches.
+    private const string ScanFields =
+        "worldName,worldID,items.itemID,items.worldName,items.worldID,items.hqSaleVelocity,items.nqSaleVelocity," +
+        "items.listings.listingID,items.listings.retainerID,items.listings.worldName,items.listings.worldID," +
+        "items.listings.pricePerUnit,items.listings.quantity,items.listings.hq," +
+        "items.recentHistory.pricePerUnit,items.recentHistory.quantity,items.recentHistory.hq,items.recentHistory.timestamp";
     private const string RegionListingFields =
         "items.itemID,items.worldUploadTimes,items.listings.pricePerUnit,items.listings.quantity," +
         "items.listings.worldName,items.listings.worldID,items.listings.hq,items.listings.lastReviewTime";
@@ -404,7 +413,7 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
     public Task<JsonDocument?> WorldMarketAsync(IReadOnlyList<uint> itemIds, string world, bool highQuality,
         CancellationToken token) => GetJsonAsync(
         $"https://universalis.app/api/v2/{Uri.EscapeDataString(world)}/{string.Join(',', itemIds)}" +
-        $"?listings=20&entries=100&statsWithin=604800000&hq={(highQuality ? "true" : "false")}" +
+        $"?listings=20&entries={SalesVelocityPolicy.HistoryEntries}&statsWithin=604800000&hq={(highQuality ? "true" : "false")}" +
         (itemIds.Count > 1 ? "&fields=" + WorldMarketFields : string.Empty), itemIds.Count, token);
 
     /// <summary>The cached aggregate for at most a hundred ids.</summary>

@@ -1955,7 +1955,9 @@ public sealed class ProcurementControllerTests
         public void Tick() => Update?.Invoke(this);
         public string World { get; set; } = "Siren";
         public bool IsLoaded { get; set; } = true;
-        public TestWorldRef CurrentWorld => new(new(World));
+        // Stands in for any unexpected failure in the middle of a trip.
+        public bool ThrowOnCurrentWorld { get; set; }
+        public TestWorldRef CurrentWorld => ThrowOnCurrentWorld ? throw new InvalidCastException("test") : new(new(World));
         public TestWorldRef HomeWorld => new(new("Siren"));
         public bool BellOpen { get; set; } = true;
         public bool BoardOpen { get; set; }

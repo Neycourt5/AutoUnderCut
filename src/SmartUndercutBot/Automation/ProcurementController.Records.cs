@@ -42,6 +42,18 @@ public sealed partial class ProcurementController
         if (TripStartedAt is null)
             return;
         TripStartedAt = null;
+        // The next forecast has to see what this trip bought, spent and found out.
+        nextTrip = null;
+        if (confirmedPurchases > 0) tripsWithoutPurchase = 0;
+        else if (tripWorlds.Count > 0) tripsWithoutPurchase++;
+        // A circuit that never got anywhere has found nothing out, so it does not hold
+        // the next one back for hours.
+        if (tripWorlds.Count == 0 && (surveyTrip || !aimedTrip) && configuration.Current.LastFullCircuitAt is { } started &&
+            FullCircuitInterval > TimeSpan.FromHours(1) && timeProvider.GetUtcNow() - started < FullCircuitInterval)
+        {
+            configuration.Current.LastFullCircuitAt = timeProvider.GetUtcNow() - FullCircuitInterval + TimeSpan.FromHours(1);
+            configuration.Save();
+        }
         if (tripId == 0)
             return;
         // Whatever left the wallet beyond the stock bought went on travel. A purchase

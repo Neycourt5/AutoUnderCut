@@ -11,6 +11,7 @@ public sealed partial class ProcurementController
 {
     private bool priorityShopping;
     private IReadOnlyList<ProcurementMarketItem> priorityDemand = [];
+    private DateTimeOffset priorityDemandAt;
     private readonly Dictionary<uint, ProcurementMarketListing[]> homePrices = [];
     private readonly Dictionary<uint, DateTimeOffset> homePriceTimes = [];
     private readonly List<ShoppingObservation> observations = [];
@@ -78,19 +79,15 @@ public sealed partial class ProcurementController
     }
 
     /// <summary>
-    /// Lay out this trip: a targeted trip to the worlds memory shows holding cheap
-    /// stock, or a full circuit when memory knows too few of them. False when a
-    /// scheduled trip is not worth making at all, which keeps the character home.
+    /// Score each cached hint by the margin a target stack would carry against the home
+    /// reference. Hints have no retainer id, but they only ever choose where to travel:
+    /// the home world is excluded here, and every purchase is revalidated live with our
+    /// own retainers excluded.
     /// </summary>
-    private bool PrepareScoutRoute()
+    private (MarketPriceHint Hint, decimal Score)[] RouteHints()
     {
         var config = configuration.Current;
-        targetedTrip = false;
-        // Score each cached hint by the margin a target stack would carry against
-        // the home reference. Hints have no retainer id, but they only ever choose
-        // where to travel: the home world is excluded here, and every purchase is
-        // revalidated live with our own retainers excluded.
-        var hints = regionHints
+        return regionHints
             .Where(h => !h.WorldName.Equals(homeWorld, StringComparison.OrdinalIgnoreCase) &&
                         ProcurementTravelPolicy.CanShopOnWorld(h.WorldName))
             .Select(h => (Hint: h, Rule: stockHuntRules.FirstOrDefault(r => r.ItemId == h.ItemId &&
@@ -107,6 +104,44 @@ public sealed partial class ProcurementController
                     fees.NetUnitProceeds(reference) - (decimal)fees.LandedUnitCost(x.Hint.PricePerUnit)) * units);
             })
             .ToArray();
+    }
+
+    /// <summary>
+    /// Lay out this trip: straight to known stock, out to the worlds nobody has priced
+    /// lately, or round every world. False when a scheduled trip is not worth making at
+    /// all, which keeps the character home.
+    /// </summary>
+    private bool PrepareScoutRoute()
+    {
+        var config = configuration.Current;
+        aimedTrip = surveyTrip = false;
+        homeLegItems.Clear();
+        if (config.TargetedTripsEnabled)
+        {
+            var decision = DecideTrip(tripRules, manualTripRequested);
+            nextTrip = decision;
+            nextTripAt = timeProvider.GetUtcNow();
+            if (decision.Choice == TripChoice.StayHome)
+            {
+                log.Add(AutomationLogLevel.Information, $"STAYING HOME: {decision.Reason}. Undercutting carries on.");
+                return false;
+            }
+            if (decision.Choice != TripChoice.Targeted)
+                config.LastFullCircuitAt = timeProvider.GetUtcNow();
+            if (decision.Choice != TripChoice.FullCircuit)
+            {
+                PrepareAimedRoute(decision);
+                LogAimedTrip(decision);
+                configuration.Save();
+                return true;
+            }
+            log.Add(AutomationLogLevel.Information, $"FULL CIRCUIT: {decision.Reason}.");
+        }
+        // The snipe lines are all that is worth pricing at home before leaving. Every
+        // other quote would have expired by the time the circuit is compared, and is
+        // read then, for the lines that turned out to matter.
+        homeLegItems.UnionWith(stockHuntRules.Where(IsScoutBlock).Select(x => x.ItemId));
+        var hints = RouteHints();
         var scores = hints.GroupBy(x => x.Hint.WorldName, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Sum(x => x.Score), StringComparer.OrdinalIgnoreCase);
         // Cheap stock the price memory has seen recently, live or from the
@@ -128,32 +163,6 @@ public sealed partial class ProcurementController
         // let the window walk past the gemdraughts by the third stop of a circuit.
         var preferredItems = stockHuntRules.Where(IsScoutBlock).Select(r => r.ItemId).ToArray();
         var secondaryItems = stockHuntRules.Where(r => !IsScoutBlock(r)).Select(r => r.ItemId).ToArray();
-        if (config.TargetedTripsEnabled)
-        {
-            var targets = TripTargets(stockHuntRules);
-            var enough = Math.Clamp(config.TargetedTripMinimumWorlds, 1, Math.Max(1, config.TargetedTripMaximumWorlds));
-            if (targets.Count >= enough || targets.Count > 0 && !FullCircuitDue)
-            {
-                PrepareTargetedRoute(targets, hints, remembered, preferredItems, secondaryItems);
-                stockHuntWorlds = new[] { homeWorld }.Concat(stockHuntWorlds.Skip(1)
-                    .Where(w => scoutItems[w].Any(item => !ScoutKnowledgeIsFresh(w, item)))).ToList();
-                configuration.Save();
-                return true;
-            }
-            if (targets.Count == 0 && !FullCircuitDue && !manualTripRequested)
-            {
-                log.Add(AutomationLogLevel.Information,
-                    $"STAYING HOME: {TargetedTripWaitReason ?? "no remembered world is worth a trip."} " +
-                    "Undercutting carries on.");
-                return false;
-            }
-            // Too little in memory to aim a trip at: a full circuit finds the rest,
-            // and is not run again for the configured interval.
-            config.LastFullCircuitAt = timeProvider.GetUtcNow();
-            log.Add(AutomationLogLevel.Information,
-                $"FULL CIRCUIT: memory knows {targets.Count} world(s) with stock cheap enough to buy, fewer than " +
-                $"the {enough} a targeted trip is aimed at, so every world is read this time.");
-        }
         // Keep the route stable across retainer checkpoints; repricing the hints
         // on each trip must not reorder worlds behind the saved cursor forever. A
         // new remembered market is the one thing that does justify reordering.
@@ -237,12 +246,18 @@ public sealed partial class ProcurementController
     private bool ScoutKnowledgeIsFresh(string world, uint item) =>
         !IsAlwaysScouted(item) &&
         scoutObservedAt.TryGetValue((world, item), out var at) &&
-        timeProvider.GetUtcNow() - at <= ScoutKnowledgeLife;
+        timeProvider.GetUtcNow() - at <= (aimedTrip && ScoutKnowledgeLife > OfferLife ? OfferLife : ScoutKnowledgeLife);
 
     private void PruneStaleScoutKnowledge()
     {
         var now = timeProvider.GetUtcNow();
-        var stale = scoutObservedAt.Where(x => now - x.Value > ScoutKnowledgeLife).Select(x => x.Key).ToArray();
+        var memory = priceMemory?.Invoke();
+        // Someone may have reported a board since we last stood in front of it. Their
+        // newer reading replaces ours, or a stack sold hours ago keeps being compared.
+        var stale = scoutObservedAt.Where(x => now - x.Value > ScoutKnowledgeLife || memory is not null &&
+                new[] { false, true }.Any(quality => memory.LastSeen(x.Key.Item, quality).TryGetValue(x.Key.World, out var seen) &&
+                    seen > x.Value.AddMinutes(1)))
+            .Select(x => x.Key).ToArray();
         foreach (var key in stale)
         {
             scoutObservedAt.Remove(key);
@@ -251,7 +266,7 @@ public sealed partial class ProcurementController
         }
         if (stale.Length > 0)
             log.Add(AutomationLogLevel.Information,
-                $"Dropped {stale.Length} price observation(s) older than {ScoutKnowledgeLife.TotalHours:N0}h; " +
+                $"Dropped {stale.Length} price observation(s) older than {ScoutKnowledgeLife.TotalHours:N0}h or reported again since; " +
                 $"{scoutObservedAt.Count} still current and will not be re-read.");
     }
 
@@ -273,15 +288,24 @@ public sealed partial class ProcurementController
 
     private void FinishPriorityScouting(string reason)
     {
-        // A regional circuit may outlast the resale quote. Observations remain
-        // useful routing hints: refresh the home anchor before allocating capital
-        // instead of throwing away the trip or buying against expired prices.
-        var observedItems = scoutListings.Select(x => x.ItemId).ToHashSet();
-        var refreshRules = stockHuntRules.Where(x => observedItems.Contains(x.ItemId)).ToList();
-        if (!priorityHomeRefreshAttempted && AvailablePurchaseSlots() > 0 && SpendableGil() > 0 && refreshRules.Any(x =>
-                !homePriceTimes.TryGetValue(x.ItemId, out var at) ||
-                timeProvider.GetUtcNow() - at >= HomeReferenceMaxAge / 2))
+        // A circuit may outlast the resale quotes. Look at them again before committing
+        // gil, but only for lines that could still be bought: reading every line seen on
+        // the way kept the character off the retainers for prices nobody then used.
+        if (!priorityHomeRefreshAttempted && AvailablePurchaseSlots() > 0 && SpendableGil() > 0)
         {
+            var (possible, refreshRules) = LinesWorthRefreshing();
+            if (possible is not null)
+            {
+                LogPortfolioDecisions("SCOUT", possible);
+                FinishShopping(reason + " Nothing seen on the trip passes the buying rules at the home prices last read. " +
+                               $"{possible.Summary}");
+                return;
+            }
+            if (refreshRules.Count == 0)
+            {
+                CompareAndBuy(reason);
+                return;
+            }
             priorityHomeRefreshAttempted = priorityRefreshingHome = true;
             priorityComparisonReason = reason;
             stockHuntRules = refreshRules;
@@ -300,22 +324,81 @@ public sealed partial class ProcurementController
             TravelToCurrentWorld();
             return;
         }
+        CompareAndBuy(reason);
+    }
+
+    /// <summary>
+    /// What was seen on the boards that may still be bought from. On a trip aimed at
+    /// known stock only recent sightings count: a visit for a listing seen this morning
+    /// mostly finds it gone.
+    /// </summary>
+    private ProcurementMarketListing[] ComparableListings() => !aimedTrip ? scoutListings.ToArray() : scoutListings
+        .Where(x => scoutObservedAt.TryGetValue((x.WorldName, x.ItemId), out var at) &&
+                    timeProvider.GetUtcNow() - at <= OfferLife).ToArray();
+
+    /// <summary>
+    /// The lines whose home price has to be read again before anything is bought: those
+    /// that would be bought at the last known price, and whose quote is missing or would
+    /// run out before the buying is done. A plan is returned instead when not one line
+    /// could be bought, to say why.
+    /// </summary>
+    private (ProcurementPlan? NothingPossible, List<ProcurementRule> Refresh) LinesWorthRefreshing()
+    {
+        var now = timeProvider.GetUtcNow();
+        var memory = priceMemory?.Invoke();
+        var seen = ComparableListings().ToLookup(x => (x.ItemId, x.IsHighQuality));
+        var lines = new List<RememberedMarket>();
+        var wanted = new HashSet<uint>();
+        foreach (var rule in tripRules)
+            foreach (var quality in new[] { false, true })
+            {
+                if (!seen.Contains((rule.ItemId, quality)))
+                    continue;
+                if (HomeLine(memory, rule, quality, now, freshQuoteOnly: false) is { } line)
+                    lines.Add(line with { Listings = seen[(rule.ItemId, quality)].ToArray() });
+                // Sold this week, but no price known at home: it takes a look to tell.
+                else if (HomeSalesPerDay(rule.ItemId, quality) > 0)
+                    wanted.Add(rule.ItemId);
+            }
+        // Judge by the lowest margin that may be used: slots left empty by the comparison
+        // are topped up at the fill margin where that one is set lower.
         var config = configuration.Current;
+        var limits = PlanLimits(tripRules);
+        if (config.ProcurementFillRoiPercent < config.ProcurementMinimumRoiPercent)
+            limits = limits with
+            {
+                MinimumRoiPercent = config.ProcurementFillRoiPercent,
+                Economics = Economics.RelaxedTo(config.ProcurementFillRoiPercent),
+            };
+        var possible = planner.BuildRememberedPlan(limits, lines);
+        wanted.UnionWith(possible.DecisionLog
+            .Where(x => x.Selected || x.ExpectedProfit >= config.ProcurementMinimumProfitPerSaleSlot)
+            .Select(x => x.ItemId));
+        if (wanted.Count == 0)
+            return (possible, []);
+
+        // From here to the last purchase: a hop and a search per world, and a few
+        // seconds for every lot.
+        var stops = possible.Orders.Select(x => x.WorldName).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var buying = TripPlanner.EstimateDuration(stops, CurrentWorldName, NorthAmericaWorlds, 0, 3, 0) +
+            TimeSpan.FromSeconds(10 * possible.Orders.Count);
+        return (null, tripRules.Where(x => wanted.Contains(x.ItemId) &&
+            (!homePriceTimes.TryGetValue(x.ItemId, out var at) || now - at + buying >= HomeReferenceMaxAge)).ToList());
+    }
+
+    private void CompareAndBuy(string reason)
+    {
+        // The refresh narrowed the scan to a few lines; the comparison covers them all.
+        stockHuntRules = tripRules.ToList();
+        var seen = ComparableListings();
         var markets = priorityDemand.Select(m => m with
         {
-            Listings = scoutListings.Where(l => l.ItemId == m.ItemId && HomePriceIsFresh(l.ItemId)).ToArray(),
+            Listings = seen.Where(l => l.ItemId == m.ItemId && HomePriceIsFresh(l.ItemId)).ToArray(),
         }).ToArray();
-        var compared = planner.BuildPlan(new(markets, ShoppingRules(stockHuntRules), SpendableGil(), AvailablePurchaseSlots(),
-            Math.Max(0, (int)market.FreeInventorySlots - config.ProcurementInventoryReserve),
-            config.ProcurementMinimumRoiPercent, config.ProcurementMinimumProfitPerUnit,
-            HomeWorld: homeWorld, OwnedRetainerIds: retainerListings.OwnedRetainerIds,
-            OwnedStock: CollectOwnedStock(), MaximumWeeklySalesSharePercent: config.ProcurementWeeklySalesSharePercent,
-            HighQualityOnly: config.BuyHighQualityOnly, ResaleListings: homePrices.Values.SelectMany(x => x).ToArray(),
-            Portfolio: config.PortfolioGates, PortfolioCapacitySlots: PortfolioCapacitySlots(),
-            MarketTaxPercent: config.Fees.MarketTaxPercent,
-            Economics: Economics,
-            NonPreferredGilBudget: NonPreferredSpendableGil(),
-            NonPreferredSaleSlots: OrdinaryPurchaseSlots()));
+        var compared = planner.BuildPlan(PlanLimits(tripRules) with
+        {
+            Markets = markets, ResaleListings = homePrices.Values.SelectMany(x => x).ToArray(),
+        });
         LogPortfolioDecisions("SCOUT", compared);
         compared = TopUpEmptySaleSlots(compared, markets);
         if (compared.Orders.Count == 0)
@@ -348,8 +431,8 @@ public sealed partial class ProcurementController
     private ProcurementPlan TopUpEmptySaleSlots(ProcurementPlan compared, IReadOnlyList<ProcurementMarketItem> markets)
     {
         var config = configuration.Current;
-        var uncovered = Math.Max(0, Math.Min(repricing.LastKnownFreeSaleSlots ?? 0, config.ProcurementTargetSaleSlots) - ResaleBagSlots);
-        var free = Math.Min(AvailablePurchaseSlots(), uncovered) - compared.Orders.Count;
+        var uncovered = Math.Max(0, Math.Min(repricing.LastKnownFreeSaleSlots ?? 0, config.ProcurementTargetSaleSlots) - ListableBagSlots);
+        var free = Math.Min(AvailablePurchaseSlots(), uncovered) - compared.SaleSlots;
         if (free <= 0 || config.ProcurementFillRoiPercent >= config.ProcurementMinimumRoiPercent)
             return compared;
 
@@ -362,10 +445,10 @@ public sealed partial class ProcurementController
             Listings = m.Listings.Where(l => !taken.Contains((l.WorldName, l.ListingId))).ToArray(),
         }).ToArray();
         var owned = CollectOwnedStock()
-            .Concat(compared.Orders.Select(o => new StockExposure(o.ItemId, o.IsHighQuality, o.Quantity, 1, o.Tier)))
+            .Concat(compared.Orders.Select(o => new StockExposure(o.ItemId, o.IsHighQuality, o.Quantity, o.Listings, o.Tier)))
             .ToArray();
-        var fill = planner.BuildPlan(new(remaining, ShoppingRules(stockHuntRules), budget, free,
-            Math.Max(0, (int)market.FreeInventorySlots - config.ProcurementInventoryReserve - compared.SaleSlots),
+        var fill = planner.BuildPlan(new(remaining, ShoppingRules(tripRules), budget, free,
+            Math.Max(0, (int)market.FreeInventorySlots - config.ProcurementInventoryReserve - compared.Orders.Count),
             config.ProcurementFillRoiPercent, config.ProcurementMinimumProfitPerUnit,
             HomeWorld: homeWorld, OwnedRetainerIds: retainerListings.OwnedRetainerIds,
             OwnedStock: owned, MaximumWeeklySalesSharePercent: config.ProcurementWeeklySalesSharePercent,
@@ -381,7 +464,7 @@ public sealed partial class ProcurementController
             NonPreferredGilBudget: (uint)Math.Max(0m, NonPreferredSpendableGil() -
                 compared.Orders.Where(o => !IsPreferredStock(o.ItemId)).Sum(o => (decimal)o.CapitalAtRisk)),
             NonPreferredSaleSlots: Math.Max(0, OrdinaryPurchaseSlots() -
-                compared.Orders.Where(o => !IsPreferredStock(o.ItemId)).Sum(o => o.SaleSlots))));
+                compared.Orders.Where(o => !IsPreferredStock(o.ItemId)).Sum(o => o.Listings))));
         // Belt and braces: the cap already excludes them, and PollListings refuses
         // one again before buying, but never carry an opportunistic fill order.
         var accepted = fill.Orders.Where(o => o.Tier != PortfolioTier.Opportunistic).ToArray();
@@ -407,13 +490,14 @@ public sealed partial class ProcurementController
             TotalCost = (uint)Math.Min(uint.MaxValue, (ulong)compared.TotalCost + addedCost),
             ExpectedProfit = (uint)Math.Min(uint.MaxValue,
                 (ulong)compared.ExpectedProfit + accepted.Aggregate(0UL, (sum, o) => sum + o.ExpectedProfit)),
-            SaleSlots = compared.SaleSlots + accepted.Sum(o => o.SaleSlots),
+            SaleSlots = compared.SaleSlots + accepted.Sum(o => o.Listings),
         };
     }
 
     private void BeginPriorityShopping(IReadOnlyList<ProcurementMarketItem> markets)
     {
         priorityDemand = markets;
+        priorityDemandAt = timeProvider.GetUtcNow();
         var config = configuration.Current;
         stockHuntRules = config.ProcurementRules.Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly)
             .DistinctBy(x => x.ItemId)
@@ -427,6 +511,7 @@ public sealed partial class ProcurementController
             .ThenByDescending(RuleSalesPerDay)
             .ThenBy(x => x.TourPriority)
             .ThenBy(x => x.ItemName, StringComparer.OrdinalIgnoreCase).ToList();
+        tripRules = stockHuntRules.ToList();
         if (stockHuntRules.Count == 0 || ShoppingWaitReason is not null)
         {
             detail = stockHuntRules.Count == 0
@@ -448,7 +533,7 @@ public sealed partial class ProcurementController
         if (!PrepareScoutRoute())
         {
             priorityShopping = false;
-            detail = $"Price search finished; staying home because {TargetedTripWaitReason ?? "no remembered world is worth a trip"}. " +
+            detail = $"Price search finished; staying home because {nextTrip?.Reason ?? "no remembered world is worth a trip"}. " +
                      "Retainer checks continue.";
             return;
         }
@@ -467,9 +552,8 @@ public sealed partial class ProcurementController
         activeRunMode = ProcurementRunMode.AutomaticPurchase;
         runAfterScan = ProcurementRunMode.None;
         stockHuntScanning = true;
-        BeginTripRecord(targetedTrip ? TripKind.Targeted : TripKind.FullCircuit, stockHuntWorlds.Skip(1),
-            TripTargets(stockHuntRules).Where(x => stockHuntWorlds.Contains(x.World, StringComparer.OrdinalIgnoreCase))
-                .Sum(x => x.ExpectedProfit));
+        BeginTripRecord(surveyTrip ? TripKind.Survey : aimedTrip ? TripKind.Targeted : TripKind.FullCircuit,
+            stockHuntWorlds.Skip(1), nextTrip?.Forecast.ExpectedProfit ?? 0m);
         ledger.ClearBagStockQueue();
         repricing.Halt("Paused for home price checks and priority shopping.");
         ownsRetainerPause = true;
@@ -478,11 +562,14 @@ public sealed partial class ProcurementController
             $"SHOPPING STRATEGY: {ShoppingStrategy} {FreeSaleSlots} open sale slots; " +
             $"{ShoppingBudget:N0} gil available for preferred deals, {NonPreferredSpendableGil():N0} for other stock.");
         log.Add(AutomationLogLevel.Information,
-            $"PRIORITY SHOPPING: check {stockHuntRules.Count} flips on {homeWorld}, then one data center at a time, " +
-            "starting with this character's own. " +
-            $"Check the {stockHuntRules.Count(IsScoutBlock)} snipe line(s) on every world plus " +
-            $"rotating flips, up to {config.PriorityItemsPerWorld} items per away world. " +
-            $"Compare after {config.PriorityWorldsPerTrip} worlds or {config.PriorityMinutesPerTrip} minutes; refresh aging home prices before buying.");
+            $"PRIORITY SHOPPING: check {(homeLegItems.Count > 0 ? homeLegItems.Count : stockHuntRules.Count)} flip(s) on {homeWorld}, " +
+            "then one data center at a time, starting with this character's own. " +
+            (IsTargetedTrip
+                ? "Only the lines the trip is for are priced. "
+                : $"Check the {stockHuntRules.Count(IsScoutBlock)} snipe line(s) on every world plus " +
+                  $"rotating flips, up to {config.PriorityItemsPerWorld} items per away world. " +
+                  $"Compare after {config.PriorityWorldsPerTrip} worlds or {config.PriorityMinutesPerTrip} minutes; ") +
+            "Aging home prices are read again before buying.");
         TravelToCurrentWorld();
     }
 
@@ -532,8 +619,8 @@ public sealed partial class ProcurementController
                 ResaleBagValue, config.ProcurementBufferValueTarget);
         // A targeted trip visits only its own few worlds, and keeps a quarter of its
         // time for buying the winners and getting home.
-        var worldLimit = targetedTrip ? int.MaxValue : config.PriorityWorldsPerTrip;
-        var scouting = targetedTrip
+        var worldLimit = IsTargetedTrip ? int.MaxValue : config.PriorityWorldsPerTrip;
+        var scouting = IsTargetedTrip
             ? TimeSpan.FromMinutes(Math.Max(1, config.TargetedTripMinutes) * 0.75)
             : TimeSpan.FromMinutes(config.PriorityMinutesPerTrip);
         if (roomToScout && SpendableGil() > 0 &&
@@ -542,8 +629,9 @@ public sealed partial class ProcurementController
             timeProvider.GetUtcNow() - priorityDepartedAt < scouting)
             return false;
         SavePriorityCursor();
-        FinishPriorityScouting(targetedTrip
+        FinishPriorityScouting(IsTargetedTrip
             ? "Targeted trip time limit reached; comparing what it saw."
+            : surveyTrip ? "Survey limit reached; comparing what it saw."
             : "Scout checkpoint reached. The next trip resumes here.");
         return true;
     }
@@ -637,8 +725,8 @@ public sealed partial class ProcurementController
 
     private void SavePriorityCursor()
     {
-        // The cursor belongs to the full circuit; a targeted trip never moves it.
-        if (!priorityShopping || targetedTrip || stockHuntWorldIndex == 0) return;
+        // The cursor belongs to the full circuit; an aimed trip never moves it.
+        if (!priorityShopping || aimedTrip || stockHuntWorldIndex == 0) return;
         configuration.Current.PriorityNextWorld = WorldName;
         configuration.Current.PriorityNextItem = stockHuntRuleIndex < stockHuntRules.Count
             ? stockHuntRules[stockHuntRuleIndex].ItemId : 0;

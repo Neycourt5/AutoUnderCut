@@ -71,6 +71,45 @@ public sealed class SalesVelocityPolicyTests
     }
 
     [Fact]
+    public void ASalesListThatWasCutOffIsMeasuredOverTheDaysItCovers()
+    {
+        var now = DateTimeOffset.UtcNow;
+        // A hundred sales of 50 units in two and a half days: 2,000 a day. Universalis
+        // spreads the same hundred over a week and calls it 714.
+        var sales = Enumerable.Range(0, 100)
+            .Select(i => new ProcurementSale(2_000, 50, true, now.AddDays(-2.5 * (i + 1) / 100))).ToArray();
+        var measured = SalesVelocityPolicy.Measured(714m, sales, true, requested: 100, now)!.Value;
+        Assert.InRange(measured, 1_950m, 2_000m);
+        // The other quality did not sell at all, and is not given this one's rate.
+        Assert.Equal(0m, SalesVelocityPolicy.Measured(0m, sales, false, requested: 100, now));
+    }
+
+    [Fact]
+    public void ACompleteSalesListKeepsTheReportedRate()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var sales = Enumerable.Range(0, 60).Select(i => new ProcurementSale(2_000, 50, true, now.AddHours(-i))).ToArray();
+        // Fewer than were asked for: this is every sale there was.
+        Assert.Equal(400m, SalesVelocityPolicy.Measured(400m, sales, true, requested: 300, now));
+        Assert.Null(SalesVelocityPolicy.Measured(null, sales, true, requested: 300, now));
+        Assert.Equal(400m, SalesVelocityPolicy.Measured(400m, [], true, requested: 0, now));
+        // Full, but it reaches back the whole week anyway.
+        var week = Enumerable.Range(0, 60).Select(i => new ProcurementSale(2_000, 50, true, now.AddHours(-3 * i))).ToArray();
+        Assert.Equal(400m, SalesVelocityPolicy.Measured(400m, week, true, requested: 60, now));
+    }
+
+    [Fact]
+    public void OneBusyEveningIsNotADailyRate()
+    {
+        var now = DateTimeOffset.UtcNow;
+        // A hundred units in two hours is at most a hundred a day until more is known.
+        var sales = Enumerable.Range(0, 10).Select(i => new ProcurementSale(2_000, 10, true, now.AddMinutes(-12 * (i + 1)))).ToArray();
+        Assert.Equal(90m, SalesVelocityPolicy.Measured(14m, sales, true, requested: 10, now));
+        // Never below what was reported.
+        Assert.Equal(250m, SalesVelocityPolicy.Measured(250m, sales, true, requested: 10, now));
+    }
+
+    [Fact]
     public void HighVelocityDoesNotBypassBudgetOrProfitGuards()
     {
         var market = new ProcurementMarketItem(1, "Fast dye", [new(1, 11, 21, "Cactuar", 1, 1000, 10, false)],

@@ -56,6 +56,50 @@ public sealed class PriceMemoryTests
     }
 
     [Fact]
+    public void ABoughtListingLeavesTheRememberedBoardButNotItsAge()
+    {
+        var memory = new PriceMemory();
+        memory.RecordWorld("Exodus", 49240, true, PriceSource.LiveBoard, Now.AddMinutes(-5),
+            [Row(1_000, 99, listing: 11, world: "Exodus"), Row(1_100, 50, listing: 12, world: "Exodus")]);
+        var revision = memory.Revision;
+
+        Assert.True(memory.ForgetListing("exodus", 49240, true, 11));
+        var left = Assert.Single(memory.FreshWorlds(49240, true, Now, TimeSpan.FromHours(1)));
+        Assert.Equal((1_100u, 1, 50UL), (left.Lowest, left.Listings, left.Units));
+        Assert.Equal(Now.AddMinutes(-5), left.ObservedAt);
+        Assert.True(memory.Revision > revision);
+
+        // Gone already, unknown, or without an id of its own: nothing to take away.
+        Assert.False(memory.ForgetListing("Exodus", 49240, true, 11));
+        Assert.False(memory.ForgetListing("Exodus", 49240, false, 12));
+        Assert.False(memory.ForgetListing("Exodus", 49240, true, 0));
+
+        Assert.True(memory.ForgetListing("Exodus", 49240, true, 12));
+        Assert.Empty(memory.FreshWorlds(49240, true, Now, TimeSpan.FromHours(1)));
+        // Bought empty is still something we know about that world.
+        Assert.Equal(Now.AddMinutes(-5), memory.LastSeen(49240, true)["Exodus"]);
+    }
+
+    [Fact]
+    public void ReadingsOfOneLineNeverAnswerForAnother()
+    {
+        var memory = new PriceMemory();
+        memory.RecordWorld("Exodus", 49240, true, PriceSource.LiveBoard, Now, [Row(1_000, 99, world: "Exodus")]);
+        memory.RecordWorld("Exodus", 49234, true, PriceSource.LiveBoard, Now, [Row(2_000, 99, item: 49234, world: "Exodus")]);
+        memory.RecordWorld("Exodus", 49240, false, PriceSource.LiveBoard, Now, [Row(300, 99, hq: false, world: "Exodus")]);
+
+        uint Lowest(PriceMemory from, uint item, bool hq) =>
+            Assert.Single(from.FreshWorlds(item, hq, Now, TimeSpan.FromHours(1))).Lowest;
+        Assert.Equal((1_000u, 2_000u, 300u), (Lowest(memory, 49240, true), Lowest(memory, 49234, true), Lowest(memory, 49240, false)));
+        Assert.Empty(memory.LastSeen(49234, false));
+
+        // What survives a save and a reload answers the same.
+        var reloaded = new PriceMemory(memory.ToData());
+        Assert.Equal((1_000u, 2_000u, 300u), (Lowest(reloaded, 49240, true), Lowest(reloaded, 49234, true), Lowest(reloaded, 49240, false)));
+        Assert.Equal(3, reloaded.WorldSnapshotCount);
+    }
+
+    [Fact]
     public void SalesAreDeduplicatedAndSummarisedPerItem()
     {
         var memory = new PriceMemory();

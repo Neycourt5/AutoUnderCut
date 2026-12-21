@@ -47,6 +47,13 @@ public sealed record WorldPriceSnapshot(
 }
 
 /// <summary>What the home market looked like for one item and quality.</summary>
+/// <param name="DepthFloor">
+/// The price our stock would really meet: the cheapest one with more competing units in
+/// front of it than the market takes in a few hours. Zero in older saved readings, where
+/// only the cheapest listing was kept.
+/// </param>
+/// <param name="WeekSales">Sales seen in the last seven days, which says how far the figures can be trusted.</param>
+/// <param name="WeekUnits">Units those sales came to, for a line's minimum weekly volume.</param>
 public sealed record HomeMarketSnapshot(
     uint ItemId,
     bool IsHighQuality,
@@ -58,7 +65,10 @@ public sealed record HomeMarketSnapshot(
     decimal UnitsPerDay,
     decimal SalesPerDay,
     uint MedianSalePrice,
-    uint MedianSaleQuantity);
+    uint MedianSaleQuantity,
+    uint DepthFloor = 0,
+    int WeekSales = 0,
+    ulong WeekUnits = 0);
 
 /// <summary>One of our own completed retainer sales, as the game reported it.</summary>
 public sealed record RetainerSale(
