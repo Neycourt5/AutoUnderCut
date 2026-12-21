@@ -176,6 +176,16 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
         }
     }
 
+    public uint ActiveRetainerTown
+    {
+        get
+        {
+            var manager = RetainerManager.Instance();
+            var retainer = manager == null ? null : manager->GetActiveRetainer();
+            return retainer == null ? 0 : (uint)retainer->Town;
+        }
+    }
+
     public Vector3? GetPlayerPosition() => objectTable.LocalPlayer?.Position;
 
     public SafetySnapshot CheckSafety(Vector3 sessionPosition)

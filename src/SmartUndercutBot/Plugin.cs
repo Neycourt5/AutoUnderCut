@@ -1,4 +1,5 @@
 using Dalamud.Game.Command;
+using Dalamud.Game.Network.Structures;
 using Dalamud.Interface.Windowing;
 using Dalamud.IoC;
 using Dalamud.Plugin;
@@ -47,6 +48,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly SaddlebagStatisticsProvider marketStatistics;
     private readonly MarketDiscoveryService marketDiscovery;
     private readonly PriceMemoryService priceMemory;
+    private readonly TradeLedgerService tradeLedger;
     private readonly MarketScanService marketScan;
     private readonly RetainerSaleService retainerSales;
 
@@ -66,6 +68,8 @@ public sealed class Plugin : IDalamudPlugin
                     $"The original was kept{(configuration.UnreadableSettingsCopy is { } copy ? $" as {copy}" : string.Empty)}.");
             priceMemory = cleanup.Track(new PriceMemoryService(PluginInterface.ConfigDirectory.FullName,
                 () => PlayerState.IsLoaded ? PlayerState.ContentId : 0, automationLog));
+            tradeLedger = cleanup.Track(new TradeLedgerService(PluginInterface.ConfigDirectory.FullName,
+                () => PlayerState.IsLoaded ? PlayerState.ContentId : 0, automationLog));
             var procurementLedger = new ProcurementLedger();
             marketData = cleanup.Track(new MarketDataService(MarketBoard, configuration));
             var retainerListings = new RetainerListingService(ClientState, ObjectTable, GameGui, DataManager);
@@ -80,7 +84,8 @@ public sealed class Plugin : IDalamudPlugin
                 procurementLedger,
                 automationLog,
                 portfolioCache: new PortfolioCacheService(PluginInterface.ConfigDirectory.FullName,
-                    () => PlayerState.IsLoaded ? PlayerState.ContentId : 0, automationLog)));
+                    () => PlayerState.IsLoaded ? PlayerState.ContentId : 0, automationLog),
+                tradeLedger: tradeLedger));
             universalis = cleanup.Track(new UniversalisService(PlayerState, DataManager, automationLog));
             marketStatistics = cleanup.Track(new SaddlebagStatisticsProvider(
                 () => configuration.Current.MarketDiscoveryEnabled,
@@ -109,7 +114,8 @@ public sealed class Plugin : IDalamudPlugin
                 automationLog,
                 discovery: marketDiscovery,
                 priceMemory: () => priceMemory.Memory,
-                characterId: () => PlayerState.IsLoaded ? PlayerState.ContentId : 0));
+                characterId: () => PlayerState.IsLoaded ? PlayerState.ContentId : 0,
+                tradeLedger: tradeLedger));
             bagListing = cleanup.Track(new BagListingController(
                 Framework,
                 CommandManager,
@@ -153,9 +159,14 @@ public sealed class Plugin : IDalamudPlugin
                 () => priceMemory.Memory,
                 () => automation.KnownListings.Select(x => (x.ItemId, x.IsHighQuality, x.Quantity, x.AskingUnitPrice)),
                 universalis.LookupItem,
-                automationLog));
+                automationLog,
+                book: tradeLedger.Sold));
             retainerSales.SaleRecorded += OnSaleRecorded;
             cleanup.Add("sale events", () => retainerSales.SaleRecorded -= OnSaleRecorded);
+            automation.AllRetainersChecked += OnAllRetainersChecked;
+            cleanup.Add("retainer check event", () => automation.AllRetainersChecked -= OnAllRetainersChecked);
+            MarketBoard.TaxRatesReceived += OnTaxRatesReceived;
+            cleanup.Add("seller fee event", () => MarketBoard.TaxRatesReceived -= OnTaxRatesReceived);
             Framework.Update += OnFrameworkUpdate;
             cleanup.Add("framework update", () => Framework.Update -= OnFrameworkUpdate);
             dashboard = new DashboardWindow(
@@ -360,9 +371,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             configuration.Update();
             priceMemory.Update();
-            // The measured capture share counts only time the sale tracker heard.
-            if (configuration.Current.SaleTrackingEnabled && PlayerState.IsLoaded)
-                priceMemory.Memory.MarkWatching(DateTimeOffset.UtcNow);
+            tradeLedger.Update(stockAutomation.IsRunning);
             marketScan.Update();
         }
         catch (Exception ex)
@@ -375,9 +384,32 @@ public sealed class Plugin : IDalamudPlugin
     // so the slot sits empty for about a minute rather than until the next pass.
     private void OnSaleRecorded(RetainerSale sale)
     {
+        // The sale may just have shown what this city charges.
+        automation.ApplySellerFees();
         if (configuration.Current.RelistAfterSale)
             automation.RequestEarlyCheck(
                 $"Sold {sale.ItemName}{(sale.IsHighQuality ? " HQ" : string.Empty)} x{sale.Quantity}; refilling the slot.");
+    }
+
+    private void OnAllRetainersChecked(int listings) =>
+        tradeLedger.PassCompleted(listings, procurement.HeldTradeStock(), procurement.SavedPositionCosts());
+
+    // Sent when the player asks a retainer vocate what each city charges sellers. The
+    // keys are the game's own town numbers, the ones retainers carry.
+    private void OnTaxRatesReceived(IMarketTaxRates rates)
+    {
+        tradeLedger.TownFeesQuoted(new Dictionary<uint, decimal>
+        {
+            [1] = rates.LimsaLominsaTax,
+            [2] = rates.GridaniaTax,
+            [3] = rates.UldahTax,
+            [4] = rates.IshgardTax,
+            [7] = rates.KuganeTax,
+            [10] = rates.CrystariumTax,
+            [12] = rates.SharlayanTax,
+            [14] = rates.TuliyollalTax,
+        }, validUntil: null);
+        automation.ApplySellerFees();
     }
 
     private void OnRetainerInterfaceOpened()

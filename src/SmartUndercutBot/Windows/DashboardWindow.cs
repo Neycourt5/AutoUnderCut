@@ -1317,10 +1317,10 @@ public sealed partial class DashboardWindow : Window
                 configurationDirty = true;
             }
             var measured = procurement.MeasuredCaptureShares();
-            ImGui.TextDisabled("Holdings are sized on what our own listings sell, not on every seller's volume. This is used until the sale tracker has measured the real share of a line (12 hours of listening and 5 sales). " +
+            ImGui.TextDisabled("Holdings are sized on what our own listings sell, not on every seller's volume. Every line starts from this and moves to its own record: how long your listings of it were up, and what they sold. " +
                 (measured.Count == 0
-                    ? "Nothing measured yet."
-                    : "Measured: " + string.Join(", ", measured.Select(x =>
+                    ? "Nothing learned yet."
+                    : "Learned: " + string.Join(", ", measured.Select(x =>
                         $"{(config.ProcurementRules.FirstOrDefault(r => r.ItemId == x.Key.ItemId)?.ItemName ?? $"#{x.Key.ItemId}")}{(x.Key.IsHighQuality ? " HQ" : string.Empty)} {x.Value:P0}")) + "."));
             var absorptionDays = (float)config.ProcurementAnchorAbsorptionDays;
             if (ImGui.DragFloat("Undercut absorption days", ref absorptionDays, 0.05f, 0f, 0.5f, "%.2f d"))

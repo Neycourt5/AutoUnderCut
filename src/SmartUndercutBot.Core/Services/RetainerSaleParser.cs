@@ -62,9 +62,10 @@ public static class RetainerSaleParser
 
     /// <summary>
     /// Settle the quality of a sale from our own listings when the message did not
-    /// carry it: the listing with the same item and quantity whose asking price,
-    /// after the seller's tax, is closest to the gil received. A match has to land
-    /// within a few percent; otherwise the parsed value stands.
+    /// carry it: the listing with the same item and quantity whose asking price gives
+    /// exactly this much gil at some seller fee, or failing that the closest one at the
+    /// assumed fee. That has to land within a few percent; otherwise the parsed value
+    /// stands.
     /// </summary>
     public static RetainerSale ResolveQuality(RetainerSale sale,
         IEnumerable<(uint ItemId, bool IsHighQuality, uint Quantity, uint AskingUnitPrice)> listings,
@@ -75,8 +76,13 @@ public static class RetainerSaleParser
         if (sale.IsHighQuality || sale.Quantity == 0)
             return sale;
         var keep = 1m - Math.Clamp(sellerTaxPercent, 0m, 50m) / 100m;
-        var best = listings
-            .Where(x => x.ItemId == sale.ItemId && x.Quantity == sale.Quantity && x.AskingUnitPrice > 0)
+        var candidates = listings
+            .Where(x => x.ItemId == sale.ItemId && x.Quantity == sale.Quantity && x.AskingUnitPrice > 0).ToArray();
+        // Cities charge different fees, so the assumed one can be five percent out.
+        var exact = candidates.Where(x => SaleReconciler.FeeFor(x.AskingUnitPrice, x.Quantity, sale.GilAfterFees).HasValue).ToArray();
+        if (exact.Length > 0)
+            return sale with { IsHighQuality = exact.All(x => x.IsHighQuality) };
+        var best = candidates
             .Select(x => (Listing: x, Error: Math.Abs(x.AskingUnitPrice * (decimal)x.Quantity * keep - sale.GilAfterFees) /
                                              Math.Max(1m, sale.GilAfterFees)))
             .Where(x => x.Error <= 0.03m)

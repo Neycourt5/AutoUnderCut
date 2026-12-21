@@ -467,6 +467,9 @@ public sealed partial class ProcurementController
         activeRunMode = ProcurementRunMode.AutomaticPurchase;
         runAfterScan = ProcurementRunMode.None;
         stockHuntScanning = true;
+        BeginTripRecord(targetedTrip ? TripKind.Targeted : TripKind.FullCircuit, stockHuntWorlds.Skip(1),
+            TripTargets(stockHuntRules).Where(x => stockHuntWorlds.Contains(x.World, StringComparer.OrdinalIgnoreCase))
+                .Sum(x => x.ExpectedProfit));
         ledger.ClearBagStockQueue();
         repricing.Halt("Paused for home price checks and priority shopping.");
         ownsRetainerPause = true;

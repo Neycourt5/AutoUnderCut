@@ -148,6 +148,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     private bool fillOnlyRun;
     private bool abortFillRunAtBell;
     private int autoListingProbeRowLimit;
+    private readonly TradeLedgerService? tradeLedger;
+    // The retainer whose current visit the ledger has already seen the start of.
+    private ulong ledgerRetainer;
     private uint retainerGilBeforeWithdrawal;
     private uint pendingGilWithdrawal;
     private string abortFillReason = string.Empty;
@@ -163,8 +166,10 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         ProcurementLedger procurementLedger,
         AutomationLog log,
         TimeProvider? timeProvider = null,
-        PortfolioCacheService? portfolioCache = null)
+        PortfolioCacheService? portfolioCache = null,
+        TradeLedgerService? tradeLedger = null)
     {
+        this.tradeLedger = tradeLedger;
         this.framework = framework;
         this.retainerListings = retainerListings;
         this.marketData = marketData;
@@ -179,6 +184,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     }
 
     public event Action? RetainerInterfaceOpened;
+    /// <summary>Raised after a pass has looked at every retainer, with the number of listings up.</summary>
+    public event Action<int>? AllRetainersChecked;
     public Func<bool>? IsStartBlocked { get; set; }
     public Func<IReadOnlyList<PortfolioBagStockEstimate>>? ReadBagPortfolio { get; set; }
     public Func<bool>? CanRefreshPortfolioInventory { get; set; }
@@ -195,6 +202,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     public IReadOnlyDictionary<uint, (DateTimeOffset At, IReadOnlyList<MarketListing> Listings)> ObservedHomePrices =>
         observedHomePrices;
     public IReadOnlyList<StockExposure> ListedStock { get; private set; } = [];
+    public bool IsWaitingForNextCheck => State == AutomationState.WaitingForScheduledRun;
     public bool IsActive => State is not (AutomationState.Idle or AutomationState.Completed or AutomationState.Halted or AutomationState.Faulted or AutomationState.WaitingForScheduledRun);
 
     /// <summary>Every listing seen on the last pass of each retainer, with its asking price.</summary>
@@ -663,6 +671,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         readyBellSince = null;
         lastMarketRequestAt = DateTimeOffset.MinValue;
         listingsSeenAcrossRetainers = 0;
+        ledgerRetainer = 0;
         fillListingCounts.Clear();
         sessionPosition = retainerListings.GetPlayerPosition() ?? Vector3.Zero;
     }
@@ -742,6 +751,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             WaitFor(AutomationState.WaitingForSellList, "Waiting for retainer inventory to load.");
             return;
         }
+        // Before anything is listed: a refilled slot hides that its last stack sold.
+        ObserveForLedger();
         if (fillOnlyRun)
         {
             var currentListings = retainerListings.ReadCurrentListings();
@@ -877,6 +888,53 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         lastPlayerGil = retainerListings.PlayerGil;
         nextPortfolioInventoryRead = DateTimeOffset.MinValue;
         SavePortfolio();
+    }
+
+    /// <summary>
+    /// Show the open retainer to the trade ledger, which books the sales its gil proves
+    /// and learns the seller fee from them.
+    /// </summary>
+    private void ObserveForLedger()
+    {
+        if (tradeLedger is null || !retainerListings.IsSellListInventoryReady)
+            return;
+        var retainerId = retainerListings.ActiveRetainerId;
+        tradeLedger.ObserveRetainer(retainerListings, retainerListings.ReadCurrentListings(), retainerId != ledgerRetainer);
+        ledgerRetainer = retainerId;
+        ApplySellerFees();
+    }
+
+    /// <summary>
+    /// Use the seller fees the game has proven. Purchases are planned with the highest one
+    /// among the retainers in use, so a sale through any of them still makes its margin.
+    /// </summary>
+    public void ApplySellerFees()
+    {
+        if (tradeLedger is null)
+            return;
+        var now = timeProvider.GetUtcNow();
+        foreach (var (retainerId, balance) in portfolioRetainers.ToArray())
+        {
+            if (tradeLedger.Books.SellerFee(retainerId, now) is not { } fee || fee == balance.SellerFeePercent)
+                continue;
+            portfolioRetainers[retainerId] = balance with { SellerFeePercent = fee };
+            foreach (var key in portfolioListings.Keys.Where(x => x.RetainerId == retainerId).ToArray())
+                portfolioListings[key] = portfolioListings[key] with { SellerFeePercent = fee };
+        }
+        SetPlanningFee(tradeLedger.PlanningFeePercent);
+    }
+
+    private void SetPlanningFee(decimal feePercent)
+    {
+        if (feePercent is < 0m or >= 100m || configuration.Current.ObservedMarketTaxPercent == feePercent)
+            return;
+        var before = configuration.Current.ObservedMarketTaxPercent;
+        configuration.Current.ObservedMarketTaxPercent = feePercent;
+        configuration.Save();
+        log.Add(AutomationLogLevel.Information,
+            $"SELLER FEE: {before:0.##}% -> {feePercent:0.##}%. Margins, price ceilings and resale floors now use this rate" +
+            (tradeLedger is null ? ", as shown in the retainer sell window."
+                : ", the highest one your retainers' own sales have shown (5% where nothing recent does)."));
     }
 
     private void VerifyAutoListing()
@@ -1050,19 +1108,19 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         if (!retainerListings.TryReadSellerFeePercent(out var feePercent))
             return;
 
-        // The game just told us what selling actually costs. Record it so every
-        // margin, price ceiling and resale floor is computed from the real rate
-        // instead of the assumed 5%.
-        if (feePercent is >= 0m and < 100m && configuration.Current.ObservedMarketTaxPercent != feePercent)
+        // What the window says selling through this retainer costs. Every margin, price
+        // ceiling and resale floor is computed from it instead of the assumed 5%, unless
+        // a real sale has already proven the rate.
+        var retainerId = retainerListings.ActiveRetainerId;
+        if (tradeLedger is null)
+            SetPlanningFee(feePercent);
+        else
         {
-            configuration.Current.ObservedMarketTaxPercent = feePercent;
-            configuration.Save();
-            log.Add(AutomationLogLevel.Information,
-                $"MARKET TAX: the retainer sell window reports {feePercent:0.##}%. " +
-                "Purchase margins, price ceilings and resale floors now use that rate.");
+            tradeLedger.FeeShown(retainerId, feePercent);
+            feePercent = tradeLedger.Books.SellerFee(retainerId, timeProvider.GetUtcNow()) ?? feePercent;
+            SetPlanningFee(tradeLedger.PlanningFeePercent);
         }
 
-        var retainerId = retainerListings.ActiveRetainerId;
         if (portfolioRetainers.TryGetValue(retainerId, out var balance))
             portfolioRetainers[retainerId] = balance with { SellerFeePercent = feePercent };
 
@@ -1575,6 +1633,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         // Real progress: the recovery budget only guards against never advancing.
         consecutiveRecoveries = 0;
         scannedStock[retainerListings.ActiveRetainerId] = retainerListings.ReadCurrentListings();
+        // Remember the listings as this visit leaves them, new stacks and prices included.
+        ObserveForLedger();
+        ledgerRetainer = 0;
         log.Add(AutomationLogLevel.Information,
             $"Finished {retainerListings.ActiveRetainerName}: processed {queue.Count} listing(s).");
         if (!bellSession)
@@ -1671,6 +1732,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             var retainerId = retainerListings.ActiveRetainerId;
             if (portfolioRetainers.TryGetValue(retainerId, out var balance))
                 portfolioRetainers[retainerId] = balance with { Gil = current };
+            tradeLedger?.Collected(retainerId, collected);
             lastPlayerGil = retainerListings.PlayerGil;
             SavePortfolio();
             log.Add(AutomationLogLevel.Information,
@@ -1723,6 +1785,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                     .GroupBy(x => (x.ItemId, x.IsHighQuality))
                     .Select(x => new StockExposure(x.Key.ItemId, x.Key.IsHighQuality,
                         (uint)Math.Min(uint.MaxValue, x.Sum(y => (long)y.Quantity)), x.Count())).ToArray();
+            if (configuration.Current.ProcessAllRetainers)
+                AllRetainersChecked?.Invoke(finalListingCount);
             procurementLedger.ClearCompleted();
             var completedFillOnly = fillOnlyRun;
             var message = $"Finished {retainerCount} retainer(s); submitted {updatesSubmitted} update(s).";

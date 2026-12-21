@@ -216,12 +216,6 @@ public sealed class Configuration : IPluginConfiguration
     public int GuidedTourMaximumWorlds { get; set; } = 6;
     public List<ProcurementRule> ProcurementRules { get; set; } = [];
     public PricingRule GlobalRule { get; set; } = new();
-    /// <summary>
-    /// Reserved experimental observations per "itemId:H|N". Runtime collection and
-    /// planner consumption are disabled; retained for configuration compatibility. See PROFIT_OPTIMIZATION_IMPLEMENTATION.md for why
-    /// the correction is deferred rather than applied.
-    /// </summary>
-    public Dictionary<string, SellThroughObservation> SellThrough { get; set; } = [];
     public Dictionary<uint, PricingRule> PerItemRules { get; set; } = [];
     /// <summary>The character whose stock the tracked costs in <see cref="PerItemRules"/> describe.</summary>
     public ulong PositionCostCharacter { get; set; }

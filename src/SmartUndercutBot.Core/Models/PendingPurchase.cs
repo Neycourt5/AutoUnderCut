@@ -29,6 +29,8 @@ public sealed class PendingPurchase
     /// <summary>Units held anywhere, for blending the average cost.</summary>
     public ulong PositionUnitsBefore { get; set; }
     public DateTimeOffset SubmittedAt { get; set; }
+    /// <summary>The shopping trip it was made on, for the trade ledger.</summary>
+    public long TripId { get; set; }
 
     /// <summary>Everything the purchase takes from the wallet, buyer tax included.</summary>
     public ulong Cost => (ulong)UnitPrice * Quantity + BuyerTax;

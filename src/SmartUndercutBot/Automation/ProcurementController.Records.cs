@@ -1,0 +1,93 @@
+using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
+using SmartUndercutBot.Services;
+
+namespace SmartUndercutBot.Automation;
+
+/// <summary>
+/// What shopping reports to the trade ledger: each trip with its worlds, spending and
+/// outcome, and the stock held for trade. Bookkeeping only; no decision reads it back.
+/// </summary>
+public sealed partial class ProcurementController
+{
+    private readonly TradeLedgerService? tradeLedger;
+    private readonly List<string> tripWorlds = [];
+    private long tripId;
+    private uint tripStartGil;
+
+    /// <summary>When the trip now under way left, or null at home.</summary>
+    public DateTimeOffset? TripStartedAt { get; private set; }
+    /// <summary>What the trip now under way was expected to find, from remembered prices.</summary>
+    public decimal TripForecastProfit { get; private set; }
+    public IReadOnlyList<string> TripWorldsVisited => tripWorlds;
+
+    private void BeginTripRecord(TripKind kind, IEnumerable<string> worlds, decimal forecastProfit)
+    {
+        tripWorlds.Clear();
+        tripStartGil = market.Gil;
+        TripStartedAt = timeProvider.GetUtcNow();
+        TripForecastProfit = Math.Max(0m, forecastProfit);
+        tripId = tradeLedger?.TripStarted(kind, worlds, (ulong)TripForecastProfit) ?? 0;
+    }
+
+    private void NoteWorldReached(string world)
+    {
+        if (TripStartedAt is not null && !world.Equals(homeWorld, StringComparison.OrdinalIgnoreCase) &&
+            !tripWorlds.Contains(world, StringComparer.OrdinalIgnoreCase))
+            tripWorlds.Add(world);
+    }
+
+    private void EndTripRecord(string outcome)
+    {
+        if (TripStartedAt is null)
+            return;
+        TripStartedAt = null;
+        if (tripId == 0)
+            return;
+        // Whatever left the wallet beyond the stock bought went on travel. A purchase
+        // still waiting to be confirmed has been paid for but not counted yet.
+        var unconfirmed = pendingPurchase is { } open && market.Gil < open.GilBefore ? open.Cost : 0;
+        var expected = (long)tripStartGil - gilSpent - (long)Math.Min(unconfirmed, long.MaxValue);
+        var other = playerState.IsLoaded && market.Gil > 0 && market.Gil < expected ? (ulong)(expected - market.Gil) : 0;
+        tradeLedger?.TripEnded(tripId, outcome, other, tripWorlds);
+        tripId = 0;
+    }
+
+    // How long the average unit of a purchase should be held: everything already owned
+    // sells first, then half of the lot itself.
+    private static decimal ExpectedDaysToSell(PendingPurchase bought)
+    {
+        var perDay = bought.SalesPerDay * bought.CaptureShare;
+        return perDay <= 0 ? 0m : Math.Min(365m, (bought.PositionUnitsBefore + bought.Quantity / 2m) / perDay);
+    }
+
+    /// <summary>
+    /// Units of every traded line that are ours right now, listed or in the bags,
+    /// personal reserve included: stock kept back is still stock that was paid for.
+    /// Null while the bags or the listings are not fully known.
+    /// </summary>
+    public IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), HeldStock>? HeldTradeStock()
+    {
+        if (!repricing.LastKnownFreeSaleSlots.HasValue || !configuration.Current.ProcessAllRetainers ||
+            !retainerListings.IsPlayerInventoryReady)
+            return null;
+        var names = configuration.Current.ProcurementRules.Where(x => x.ItemId != 0)
+            .DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId, x => x.ItemName);
+        var traded = names.Keys.Concat(repricing.ListedStock.Select(x => x.ItemId))
+            .Concat(tradeLedger?.Books.Positions().Select(x => x.ItemId) ?? []).ToHashSet();
+        var bags = retainerListings.ReadBagListingCandidates().Where(x => traded.Contains(x.ItemId)).ToArray();
+        foreach (var item in bags)
+            names[item.ItemId] = item.ItemName;
+        return repricing.ListedStock.Select(x => (Key: (x.ItemId, x.IsHighQuality), Units: (long)x.Quantity))
+            .Concat(bags.Select(x => (Key: (x.ItemId, x.IsHighQuality), Units: (long)x.Quantity)))
+            .GroupBy(x => x.Key)
+            .ToDictionary(x => x.Key, x => new HeldStock(
+                names.GetValueOrDefault(x.Key.ItemId, $"Item #{x.Key.ItemId}"), x.Sum(y => y.Units)));
+    }
+
+    /// <summary>Average costs tracked before the ledger existed, for opening its books.</summary>
+    public IReadOnlyDictionary<uint, (uint UnitCost, uint Units)> SavedPositionCosts() => OwnsPositionCosts
+        ? configuration.Current.PerItemRules.Where(x => x.Value is { CostBasis: > 0, CostBasisUnits: > 0 })
+            .ToDictionary(x => x.Key, x => (x.Value.CostBasis, x.Value.CostBasisUnits))
+        : new Dictionary<uint, (uint, uint)>();
+}

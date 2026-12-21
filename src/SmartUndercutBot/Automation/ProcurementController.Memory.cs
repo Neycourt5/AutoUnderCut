@@ -25,15 +25,16 @@ public sealed partial class ProcurementController
     private DateTimeOffset measuredSharesAt;
 
     /// <summary>
-    /// The configured economics, with each line's capture share replaced by the one
-    /// the sale tracker measured wherever it has measured one.
+    /// The configured economics, with each line's capture share replaced by the one our
+    /// own listings have shown wherever they have shown one.
     /// </summary>
     private ProcurementEconomicPolicy Economics =>
         configuration.Current.EconomicPolicy with { MeasuredCaptureShares = MeasuredCaptureShares() };
 
     /// <summary>
-    /// Our measured share of each line we have sold, against the home market's own
-    /// rate. Recomputed every few minutes: the planner asks for it on every check.
+    /// Our share of each line we have had on sale, learned from the trade ledger and set
+    /// against the home market's own rate. Recomputed every few minutes: the planner
+    /// asks for it on every check.
     /// </summary>
     public IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), decimal> MeasuredCaptureShares()
     {
@@ -41,14 +42,17 @@ public sealed partial class ProcurementController
         if (measuredShares is not null && now - measuredSharesAt < TimeSpan.FromMinutes(5))
             return measuredShares;
         var shares = new Dictionary<(uint, bool), decimal>();
-        if (priceMemory?.Invoke() is { } memory)
+        if (priceMemory?.Invoke() is { } memory && tradeLedger?.Books is { } books)
         {
-            var since = now - CaptureShareEstimator.Window;
-            var sales = memory.SalesSince(since);
-            var watched = memory.WatchedSince(since);
-            foreach (var (itemId, quality) in sales.Select(x => (x.ItemId, x.IsHighQuality)).Distinct())
+            var rules = configuration.Current.ProcurementRules.DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId);
+            var assumed = configuration.Current.EconomicPolicy.CaptureShare;
+            foreach (var (itemId, quality) in books.Listings.Select(x => (x.ItemId, x.IsHighQuality))
+                         .Concat(books.SalesSince(now - CaptureShareEstimator.Window).Select(x => (x.ItemId, x.IsHighQuality)))
+                         .Distinct().Where(x => rules.ContainsKey(x.ItemId)))
                 if (memory.LatestHome(itemId, quality, now, TimeSpan.FromDays(2)) is { } home &&
-                    CaptureShareEstimator.Measure(sales, watched, itemId, quality, home.UnitsPerDay, now) is { } share)
+                    CaptureShareEstimator.Estimate(books.Exposure(itemId, quality, now, CaptureShareEstimator.Window),
+                        home.UnitsPerDay, (uint)ResaleStockPolicy.ListingSize(rules[itemId], rules[itemId].ItemName),
+                        assumed) is { } share)
                     shares[(itemId, quality)] = share;
         }
         measuredSharesAt = now;

@@ -188,9 +188,11 @@ public sealed partial class ProcurementController : IDisposable
         TimeProvider? timeProvider = null,
         MarketDiscoveryService? discovery = null,
         Func<PriceMemory>? priceMemory = null,
-        Func<ulong>? characterId = null)
+        Func<ulong>? characterId = null,
+        TradeLedgerService? tradeLedger = null)
     {
         this.characterId = characterId;
+        this.tradeLedger = tradeLedger;
         this.discovery = discovery;
         this.priceMemory = priceMemory;
         this.framework = framework;
@@ -406,6 +408,7 @@ public sealed partial class ProcurementController : IDisposable
         State = ProcurementState.Halted;
         detail = reason;
         log.Add(AutomationLogLevel.Warning, reason);
+        EndTripRecord(reason);
     }
 
     private void StartScan(ProcurementRunMode mode)
@@ -520,6 +523,7 @@ public sealed partial class ProcurementController : IDisposable
             vnavmesh.Stop();
             taskbarAttention.StopFlashing();
             log.Add(AutomationLogLevel.Error, $"Procurement faulted: {ex}");
+            EndTripRecord($"Stopped by an error: {ex.Message}");
         }
     }
 
@@ -569,7 +573,10 @@ public sealed partial class ProcurementController : IDisposable
                 break;
             case ProcurementState.WaitingForWorld:
                 if (IsOnWorld(WorldName) && !lifestream.IsBusy)
+                {
+                    NoteWorldReached(WorldName);
                     Delay(ProcurementState.WaitingAfterWorldArrival, "Destination world loaded; allowing the character to settle.", 8_000);
+                }
                 else if (stockHuntScanning && playerState.IsLoaded && !lifestream.IsBusy &&
                          timeProvider.GetUtcNow() >= travelAbandonedAt)
                     // Lifestream has stopped and we are still standing on the world
@@ -845,6 +852,7 @@ public sealed partial class ProcurementController : IDisposable
         lastDealHuntAt = timeProvider.GetUtcNow();
         detail = $"Starting live stock hunt for {stockHuntRules.Count} configured item(s) (maximum 8) across {stockHuntWorlds.Count} North American worlds.";
         log.Add(AutomationLogLevel.Information, detail);
+        BeginTripRecord(TripKind.LiveHunt, stockHuntWorlds.SkipLast(1), 0m);
         TravelToCurrentWorld();
     }
 
@@ -911,6 +919,7 @@ public sealed partial class ProcurementController : IDisposable
             purchaseConfirmations = 0;
             skippedPurchases = 0;
             purchasedSlotsByItem.Clear();
+            BeginTripRecord(TripKind.Planned, worldGroups.Select(x => x.Key), Plan.ExpectedProfit);
         }
         finishedBargainSweeps.Clear();
         confirmedListingIds.Clear();
@@ -956,6 +965,7 @@ public sealed partial class ProcurementController : IDisposable
         }
         if (IsOnWorld(WorldName))
         {
+            NoteWorldReached(WorldName);
             Delay(ProcurementState.WaitingAfterWorldArrival, $"Preparing to visit {WorldName}'s market board.", 3_000);
             return;
         }
@@ -1642,6 +1652,7 @@ public sealed partial class ProcurementController : IDisposable
             GilBefore = market.Gil,
             PositionUnitsBefore = (ulong)HeldUnits(live.ItemId),
             SubmittedAt = timeProvider.GetUtcNow(),
+            TripId = tripId,
         };
         pendingPurchaseExpiresAt = DateTimeOffset.MaxValue;
         currentLiveListing = live;
@@ -1758,6 +1769,7 @@ public sealed partial class ProcurementController : IDisposable
         portfolioSummary = null;
         config.PerItemRules[actual.ItemId] = pricingRule;
         configuration.Save();
+        tradeLedger?.Purchased(bought, actual.ExpectedProfit, ExpectedDaysToSell(bought), bought.TripId);
         return actual;
     }
 
@@ -2334,6 +2346,7 @@ public sealed partial class ProcurementController : IDisposable
         nextAutomaticScan = timeProvider.GetUtcNow().AddMinutes(configuration.Current.ProcurementIntervalMinutes);
         lastDealHuntAt = timeProvider.GetUtcNow();
         log.Add(AutomationLogLevel.Information, message);
+        EndTripRecord(message);
     }
 
     private void Wait(ProcurementState state, string message, int seconds)
@@ -2790,6 +2803,7 @@ public sealed partial class ProcurementController : IDisposable
     public void Dispose()
     {
         framework.Update -= OnFrameworkUpdate;
+        EndTripRecord("Cut off: the plugin was closed during the trip.");
         if (pendingPurchase is not null)
         {
             configuration.Current.UnconfirmedPurchase = pendingPurchase;

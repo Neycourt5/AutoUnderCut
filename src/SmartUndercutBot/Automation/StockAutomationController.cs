@@ -10,6 +10,8 @@ public sealed class StockAutomationController(
     BagListingController bagListing)
 {
     public bool IsBusy => automation.IsActive || procurement.IsActive || bagListing.IsBusy;
+    /// <summary>Working, or waiting between two retainer checks: the time automation is on.</summary>
+    public bool IsRunning => IsBusy || automation.IsWaitingForNextCheck;
     public bool NeedsAttention =>
         (configuration.Current.AutomationEnabled || configuration.Current.AllowAutomaticWrites ||
          configuration.Current.AllowAutomaticPurchases || configuration.Current.AllowAutomaticListing) &&

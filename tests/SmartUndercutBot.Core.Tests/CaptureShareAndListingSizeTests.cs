@@ -15,77 +15,52 @@ public sealed class CaptureShareAndListingSizeTests
     private readonly ProcurementPlannerService planner = new();
 
     [Fact]
-    public void NoShareIsMeasuredBeforeTwelveHoursOfListening()
+    public void TheAssumedShareStandsUntilItShouldHaveLedToASale()
     {
-        var watched = new[] { new WatchedSpan(Now.AddHours(-6), Now) };
-        Assert.Null(CaptureShareEstimator.Measure(Sales(10, 50, Now.AddHours(-1)), watched, 1, true, 1_950m, Now));
+        // 10 a day at 30% is 3 of ours: a 20-unit listing is not due for a week.
+        Assert.Null(CaptureShareEstimator.Estimate(new(0, 0, 2m, 2m), 10m, 20, 0.3m));
+        Assert.Null(CaptureShareEstimator.Estimate(new(0, 0, 0m, 0m), 1_950m, 50, 0.3m));
+        Assert.Null(CaptureShareEstimator.Estimate(new(5, 250, 2m, 2m), 0m, 50, 0.3m));
     }
 
     [Fact]
-    public void NoShareIsMeasuredFromAHandfulOfSales()
+    public void ALineThatSitsIsLearnedToBeSlow()
     {
-        var watched = new[] { new WatchedSpan(Now.AddHours(-24), Now) };
-        Assert.Null(CaptureShareEstimator.Measure(Sales(4, 50, Now.AddHours(-1)), watched, 1, true, 1_950m, Now));
-    }
+        // The case that most needs correcting is the one with no sales to measure.
+        // 40 a day, listed for four days, nothing sold: 30% would have sold two and a
+        // half lots of 20 by now.
+        var share = CaptureShareEstimator.Estimate(new(0, 0, 4m, 4m), 40m, 20, 0.3m);
 
-    [Fact]
-    public void TheShareIsOurUnitsOverWhatTheMarketSellsInTheTimeWatched()
-    {
-        var watched = new[] { new WatchedSpan(Now.AddHours(-24), Now) };
-
-        var share = CaptureShareEstimator.Measure(Sales(10, 50, Now.AddHours(-1)), watched, 1, true, 1_950m, Now);
-
-        // 500 units against 1,950 a day for the 23h58m that counted.
         Assert.NotNull(share);
-        Assert.InRange(share!.Value, 0.256m, 0.257m);
+        Assert.InRange(share!.Value, 0.16m, 0.17m); // 3 / (10 + 8)
+        // Longer without a sale keeps lowering it, down to the floor.
+        Assert.True(CaptureShareEstimator.Estimate(new(0, 0, 14m, 14m), 40m, 20, 0.3m) < share);
+        Assert.Equal(CaptureShareEstimator.MinimumShare,
+            CaptureShareEstimator.Estimate(new(0, 0, 14m, 60m), 1_950m, 50, 0.3m));
     }
 
     [Fact]
-    public void SalesDeliveredAsALoginStartsAreNotCounted()
+    public void AWellTestedLineIsJudgedOnItsOwnRecord()
     {
-        var watched = new[] { new WatchedSpan(Now.AddHours(-24), Now) };
-        var burst = Sales(10, 50, Now.AddHours(-24).AddSeconds(30));
+        // 100 sales of 50 over ten days in a market selling 1,950 a day is 25.6%.
+        var share = CaptureShareEstimator.Estimate(new(100, 5_000, 10m, 70m), 1_950m, 99, 0.6m);
 
-        Assert.Null(CaptureShareEstimator.Measure(burst, watched, 1, true, 1_950m, Now));
+        Assert.InRange(share!.Value, 0.255m, 0.265m);
     }
 
     [Fact]
-    public void OneLuckyStretchCannotSwingSizingPastTheClamp()
+    public void AFewSalesMoveTheShareOnlyPartOfTheWay()
     {
-        var watched = new[] { new WatchedSpan(Now.AddHours(-24), Now) };
+        // Two quick sales alone would claim 80% of this market.
+        var share = CaptureShareEstimator.Estimate(new(2, 40, 0.5m, 0.5m), 100m, 20, 0.3m);
 
-        var share = CaptureShareEstimator.Measure(Sales(20, 999, Now.AddHours(-1)), watched, 1, true, 100m, Now);
-
-        Assert.Equal(CaptureShareEstimator.MaximumShare, share);
+        Assert.InRange(share!.Value, 0.39m, 0.41m); // 5 / (10 + 2.5)
     }
 
     [Fact]
-    public void MarksWithinTheGapExtendOneSpanAndASilenceStartsAnother()
-    {
-        var memory = new PriceMemory();
-        memory.MarkWatching(Now);
-        memory.MarkWatching(Now.AddMinutes(4));
-        memory.MarkWatching(Now.AddMinutes(8));
-        memory.MarkWatching(Now.AddMinutes(30));
-
-        var spans = memory.WatchedSince(Now.AddDays(-1));
-
-        Assert.Equal(2, spans.Count);
-        Assert.Equal(TimeSpan.FromMinutes(8), spans[0].Duration);
-        Assert.Equal(Now.AddMinutes(30), spans[1].Start);
-    }
-
-    [Fact]
-    public void WatchedTimeSurvivesAReload()
-    {
-        var memory = new PriceMemory();
-        memory.MarkWatching(Now);
-        memory.MarkWatching(Now.AddMinutes(3));
-
-        var reloaded = new PriceMemory(memory.ToData());
-
-        Assert.Equal(TimeSpan.FromMinutes(3), Assert.Single(reloaded.WatchedSince(Now.AddDays(-1))).Duration);
-    }
+    public void OneLuckyStretchCannotSwingSizingPastTheClamp() =>
+        Assert.Equal(CaptureShareEstimator.MaximumShare,
+            CaptureShareEstimator.Estimate(new(200, 199_800, 1m, 9m), 1_000m, 99, 0.3m));
 
     [Fact]
     public void CoverageIsMeasuredOnOurShareOfTheMarket()
@@ -234,7 +209,4 @@ public sealed class CaptureShareAndListingSizeTests
                 .ToArray(),
             HqSalesPerDay: unitsPerDay);
 
-    private static RetainerSale[] Sales(int count, uint quantity, DateTimeOffset at) =>
-        Enumerable.Range(0, count).Select(i => new RetainerSale(at.AddSeconds(i), 1, true, quantity, quantity * 2_400u, 1))
-            .ToArray();
 }

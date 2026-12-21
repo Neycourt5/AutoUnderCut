@@ -551,20 +551,26 @@ public sealed class RetainerAutomationTests
         Assert.False(run.Bot.RequestEarlyCheck("Sold Popcorn x99."));
     }
 
-    private sealed class Session : IDisposable
+    internal sealed class Session : IDisposable
     {
         public Game Game { get; } = new();
         public AutomationController Bot { get; }
         public ConfigurationService Config { get; } = new();
+        public AutomationLog Log { get; } = new();
+        public TradeLedgerService? Books { get; }
         private readonly Clock clock = new();
-        public Session(string? cacheDirectory = null)
+        public DateTimeOffset Now => clock.GetUtcNow();
+        public Session(string? cacheDirectory = null, string? ledgerDirectory = null)
         {
+            if (ledgerDirectory is not null)
+                Books = new(ledgerDirectory, () => Game.CharacterId, Log, clock);
             var config = Config;
             config.Current.EnableStockAutomation();
             config.Current.RepeatMinimumMinutes = config.Current.RepeatMaximumMinutes = 5;
             Bot = new(Game, Game, Game, new PricingStrategyService(), new PortfolioValuationService(),
-                config, new ProcurementLedger(), new AutomationLog(), clock,
-                cacheDirectory is null ? null : new PortfolioCacheService(cacheDirectory, () => Game.CharacterId, new AutomationLog()));
+                config, new ProcurementLedger(), Log, clock,
+                cacheDirectory is null ? null : new PortfolioCacheService(cacheDirectory, () => Game.CharacterId, new AutomationLog()),
+                Books);
         }
         public void Tick(int seconds = 2) { clock.Advance(seconds); Game.Tick(); }
         public void CompletePass()
@@ -582,7 +588,7 @@ public sealed class RetainerAutomationTests
         public void Advance(int seconds) => now = now.AddSeconds(seconds);
     }
 
-    private sealed class Game : FakeRetainerService, IFramework, IMarketDataService
+    internal sealed class Game : FakeRetainerService, IFramework, IMarketDataService
     {
         public event Action<IFramework>? Update;
         public void Tick() => Update?.Invoke(this);
@@ -627,6 +633,21 @@ public sealed class RetainerAutomationTests
         public override uint PlayerGil => PlayerWallet;
         public override uint ActiveRetainerGil => RetainerWallets.GetValueOrDefault(ActiveRetainerId);
         public override bool IsPlayerInventoryReady => InventoryReady;
+        public Dictionary<ulong, uint> RetainerTowns = [];
+        public override uint ActiveRetainerTown => RetainerTowns.GetValueOrDefault(ActiveRetainerId);
+        private bool bankOpen;
+        public override bool IsBankOpen => bankOpen;
+        public override bool SelectEntrustGil(out string message)
+        { message = string.Empty; menuOpen = false; return bankOpen = true; }
+        public override bool SetWithdrawAllRetainerGil(out uint amount, out string message)
+        { message = string.Empty; amount = ActiveRetainerGil; return true; }
+        public override bool ConfirmGilWithdrawal()
+        {
+            PlayerWallet += ActiveRetainerGil;
+            RetainerWallets[ActiveRetainerId] = 0;
+            bankOpen = false;
+            return menuOpen = true;
+        }
         public override bool IsSellListInventoryReady => sellOpen && SellInventoryReady;
         public override bool SelectRetainer(int index)
         {
@@ -651,11 +672,19 @@ public sealed class RetainerAutomationTests
         {
             if (QueuedListingItem != 0 && mayListItem is not null)
                 ListingCapAnswers.Add(mayListItem(QueuedListingItem));
+            if (RefillSlots.TryDequeue(out var refill))
+            {
+                Listings.Add(refill);
+                pending = new(refill.ItemId, refill.ItemName, refill.Quantity, refill.CurrentPrice, refill.Slot, refill.IsHighQuality);
+                return true;
+            }
             pending = UnverifiedListing ? new(1, "Test Dye", 1, 1000, 0, false) : null;
             if (pending is not null) ListingSubmissions++;
             return pending is not null;
         }
-        public override bool VerifyAutoListing(PendingAutoListing pending) => false;
+        // Stacks the bags put into free slots as soon as a retainer is opened.
+        public Queue<RetainerListing> RefillSlots = [];
+        public override bool VerifyAutoListing(PendingAutoListing pending) => !UnverifiedListing;
         public List<RetainerListing> Listings = [];
         public bool AdjustPriceWorks = true;
         public int ContextMenuOpens;

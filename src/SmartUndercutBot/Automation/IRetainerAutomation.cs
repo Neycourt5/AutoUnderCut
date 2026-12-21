@@ -11,6 +11,8 @@ public interface IRetainerAutomation
     IReadOnlyDictionary<uint, (DateTimeOffset At, IReadOnlyList<MarketListing> Listings)> ObservedHomePrices
         => new Dictionary<uint, (DateTimeOffset, IReadOnlyList<MarketListing>)>();
     bool IsActive { get; }
+    /// <summary>Between two scheduled checks: idle, but still on.</summary>
+    bool IsWaitingForNextCheck => false;
     bool RequiresManualRestart { get; }
     void StartNow();
     void Halt(string reason);

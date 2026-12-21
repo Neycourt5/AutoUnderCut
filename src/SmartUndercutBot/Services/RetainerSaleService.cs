@@ -25,6 +25,7 @@ public sealed class RetainerSaleService : IDisposable
     private readonly Func<PriceMemory> memory;
     private readonly Func<IEnumerable<(uint ItemId, bool IsHighQuality, uint Quantity, uint AskingUnitPrice)>> listings;
     private readonly Func<uint, MarketItemFacts?> lookup;
+    private readonly Func<RetainerSale, LedgerSale?>? book;
     private readonly AutomationLog log;
     private int rawParametersLogged;
 
@@ -34,8 +35,10 @@ public sealed class RetainerSaleService : IDisposable
         Func<PriceMemory> memory,
         Func<IEnumerable<(uint ItemId, bool IsHighQuality, uint Quantity, uint AskingUnitPrice)>> listings,
         Func<uint, MarketItemFacts?> lookup,
-        AutomationLog log)
+        AutomationLog log,
+        Func<RetainerSale, LedgerSale?>? book = null)
     {
+        this.book = book;
         this.chat = chat;
         this.configuration = configuration;
         this.memory = memory;
@@ -92,9 +95,14 @@ public sealed class RetainerSaleService : IDisposable
             if (!memory().RecordSale(sale))
                 return;
             LastSale = sale;
+            var booked = book?.Invoke(sale);
             log.Add(AutomationLogLevel.Information,
                 $"SOLD {sale.ItemName}{(sale.IsHighQuality ? " HQ" : string.Empty)} x{sale.Quantity} for " +
-                $"{sale.GilAfterFees:N0} gil after fees ({sale.NetUnitPrice:N0} each).");
+                $"{sale.GilAfterFees:N0} gil after fees ({sale.NetUnitPrice:N0} each)" +
+                (booked is null ? "."
+                    : booked.CostedUnits == 0 ? "; what it cost is not on record."
+                    : $"; cost {booked.Cost:N0}, profit {booked.Profit:N0} gil" +
+                      (booked.CostedUnits < booked.Quantity ? $" on the {booked.CostedUnits} unit(s) with a known cost." : ".")));
             SaleRecorded?.Invoke(sale);
         }
         catch (Exception ex)

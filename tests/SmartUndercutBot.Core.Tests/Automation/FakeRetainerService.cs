@@ -55,9 +55,10 @@ namespace SmartUndercutBot.Core.Tests.Automation
         public virtual bool RequestComparePrices() => throw new NotSupportedException();
         public bool TryReadSellerFeePercent(out decimal feePercent) { feePercent = 5m; return true; }
         public virtual PriceUpdateResult CommitPrice(RetainerListing expected, uint price) => throw new NotSupportedException();
-        public bool SelectEntrustGil(out string message) => throw new NotSupportedException();
-        public bool SetWithdrawAllRetainerGil(out uint amount, out string message) => throw new NotSupportedException();
-        public bool ConfirmGilWithdrawal() => throw new NotSupportedException();
+        public virtual uint ActiveRetainerTown => 0;
+        public virtual bool SelectEntrustGil(out string message) => throw new NotSupportedException();
+        public virtual bool SetWithdrawAllRetainerGil(out uint amount, out string message) => throw new NotSupportedException();
+        public virtual bool ConfirmGilWithdrawal() => throw new NotSupportedException();
         public virtual IReadOnlyList<BagListingCandidate> ReadBagListingCandidates() => [];
         public bool TryListBagItem(BagListingCandidate candidate, uint quantity, uint price,
             out PendingAutoListing? pending, out string message) => throw new NotSupportedException();

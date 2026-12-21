@@ -42,6 +42,8 @@ public interface IRetainerListingService
     string ActiveRetainerName { get; }
     uint PlayerGil { get; }
     uint ActiveRetainerGil { get; }
+    // The city whose market it sells in, which sets the seller fee. Zero when unknown.
+    uint ActiveRetainerTown => 0;
     bool IsPlayerInventoryReady => true;
     bool IsSellListInventoryReady => IsSellListOpen;
     SafetySnapshot CheckSafety(Vector3 sessionPosition);
