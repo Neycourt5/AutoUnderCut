@@ -26,7 +26,14 @@ public sealed partial class ProcurementController
     {
         var template = currentOrder!;
         var config = configuration.Current;
-        var maximumPrice = Math.Min(template.PricePerUnit, template.MaximumAcceptableUnitPrice);
+        // The comparison chose each lot on this board on its own merits and allows it at the
+        // price it was seen at, so the sweep goes up to the dearest of them. It used to stop
+        // at the price of the first, which dropped the rest of the plan and still counted
+        // the market as done.
+        var maximumPrice = (worldIndex < worldGroups.Count ? worldGroups[worldIndex] : Enumerable.Empty<ProcurementOrder>())
+            .Where(x => x.ItemId == template.ItemId && x.IsHighQuality == template.IsHighQuality)
+            .Append(template)
+            .Max(x => Math.Min(x.PricePerUnit, x.MaximumAcceptableUnitPrice));
         var rule = sourceRule.Clone();
         rule.MaximumUnitPrice = rule.MaximumUnitPrice > 0
             ? Math.Min(rule.MaximumUnitPrice, maximumPrice) : maximumPrice;

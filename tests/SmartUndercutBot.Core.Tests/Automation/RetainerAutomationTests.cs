@@ -528,6 +528,124 @@ public sealed class RetainerAutomationTests
         Assert.Equal(AutomationState.Completed, run.Bot.State);
     }
 
+    private static RetainerListing Stack(short slot, uint item, uint price, uint quantity = 5) =>
+        new(1, "Test Retainer", slot, item, $"Dye {item}", quantity, price, false);
+
+    [Fact]
+    public void OlderStacksAreRepricedInThePassThatListsNewOnes()
+    {
+        using var run = new Session();
+        run.Game.LiveRepricing = true;
+        // Two stacks were up already. The bags add two more, and the game shows all four
+        // in an order of its own.
+        run.Game.Listings = [Stack(0, 10, 1_000), Stack(1, 20, 2_000)];
+        run.Game.RefillSlots = new([Stack(2, 30, 3_000), Stack(3, 40, 4_000)]);
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Equal(new[] { 10u, 20u, 30u, 40u }, run.Game.Commits.Select(x => x.Item).Order());
+        Assert.All(run.Game.Commits, x => Assert.Equal(x.Item * 100 - 2, x.Price));
+    }
+
+    [Fact]
+    public void AnIdenticalStackThatTookThePriceIsNotAFailedWrite()
+    {
+        using var run = new Session();
+        run.Game.LiveRepricing = true;
+        run.Game.Listings = [Stack(0, 10, 1_000), Stack(1, 10, 1_000), Stack(2, 10, 1_000)];
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Equal(new short[] { 0, 1, 2 }, run.Game.Commits.Select(x => x.Slot).Order());
+        Assert.All(run.Game.Listings, x => Assert.Equal(998u, x.CurrentPrice));
+        Assert.DoesNotContain(run.Log.Messages, x => x.Contains("server verification did not reach"));
+        Assert.Equal(3, run.Log.Messages.Count(x => x.StartsWith("VERIFIED", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void AListingTheGameRefusesIsSetAsideWithoutLosingItsNeighbour()
+    {
+        using var run = new Session();
+        run.Game.LiveRepricing = true;
+        run.Game.Listings = [Stack(0, 10, 1_000), Stack(1, 20, 2_000)];
+        run.Game.RefusedWrites = [10];
+        run.Bot.StartNow();
+        for (var pass = 0; pass < 4; pass++)
+        {
+            run.CompletePass();
+            run.Tick(301);
+        }
+        Assert.Equal(2, run.Game.RefusedAttempts);
+        Assert.Equal(4, run.Game.Commits.Count(x => x.Item == 20));
+    }
+
+    [Fact]
+    public void TheUpdateLimitStopsWritingButNotTheSession()
+    {
+        using var run = new Session();
+        run.Config.Current.MaximumUpdatesPerSession = 1;
+        run.Game.LiveRepricing = true;
+        run.Game.Listings = [Stack(0, 10, 1_000), Stack(1, 20, 2_000), Stack(2, 30, 3_000)];
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Single(run.Game.Commits);
+        Assert.Equal(1, run.Log.Messages.Count(x => x.Contains("Reached the limit of 1 price update")));
+        Assert.False(run.Bot.RequiresManualRestart);
+        run.Tick(301);
+        run.CompletePass();
+        Assert.Equal(2, run.Game.Commits.Count);
+    }
+
+    [Fact]
+    public void RowsOfTheSameItemShareOneBoardReadEvenWhenTheyAreMixed()
+    {
+        using var run = new Session();
+        run.Game.LiveRepricing = run.Game.EditorNamesTheRowAtOnce = true;
+        run.Game.Listings = [Stack(0, 10, 1_000, 1), Stack(1, 20, 2_000, 1), Stack(2, 10, 1_000, 2), Stack(3, 20, 2_000, 2)];
+        run.Game.BoardClock = () => run.Now;
+        run.Bot.StartNow();
+        for (var i = 0; i < 200 && run.Bot.State != AutomationState.WaitingForScheduledRun; i++) run.Tick(1);
+        Assert.Equal(4, run.Game.Commits.Count);
+        Assert.Equal(new[] { 10u, 20u }, run.Game.RequestedItems.Order());
+    }
+
+    [Fact]
+    public void AnUnexpectedErrorStartsTheCheckOverOnceAndThenStops()
+    {
+        using var run = new Session();
+        run.Game.LiveRepricing = true;
+        run.Game.Listings = [Stack(0, 10, 1_000)];
+        run.Game.FailingReads = 1;
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.False(run.Bot.RequiresManualRestart);
+        Assert.Contains(run.Log.Messages, x => x.Contains("Unexpected error"));
+
+        // Again within half an hour: something is broken, so it waits for the player.
+        run.Game.FailingReads = 1;
+        run.Tick(301);
+        for (var i = 0; i < 40 && run.Bot.State != AutomationState.Faulted; i++) run.Tick();
+        Assert.Equal(AutomationState.Faulted, run.Bot.State);
+        Assert.True(run.Bot.RequiresManualRestart);
+        for (var i = 0; i < 200; i++) run.Tick(60);
+        Assert.Equal(AutomationState.Faulted, run.Bot.State);
+    }
+
+    [Fact]
+    public void AFreeSlotIsWorthMoreUnderAnItemThatIsNotUpYet()
+    {
+        using var run = new Session();
+        run.Game.LiveRepricing = true;
+        run.Game.Listings = [Stack(0, 10, 1_000, 99), Stack(1, 10, 1_000, 99)];
+        run.Bot.StartNow();
+        run.CompletePass();
+        ProcurementLedgerEntry Queued(uint item, uint price, decimal perDay) =>
+            new(item, $"Dye {item}", 99, 0, price, 99, false, OwnUnitsPerDay: perDay);
+        // Both sell 99 a day. Item 10 has two days of sales listed ahead of a third stack.
+        var another = run.Game.WorthOfListing!(Queued(10, 1_000, 99m), 99);
+        var first = run.Game.WorthOfListing!(Queued(20, 500, 99m), 99);
+        Assert.Equal(33_000m, another);
+        Assert.Equal(49_500m, first);
+    }
+
     [Fact]
     public void ASaleBringsTheNextCheckForwardButNeverStartsOneMidPass()
     {
@@ -668,10 +786,13 @@ public sealed class RetainerAutomationTests
         // An item queued for listing: each attempt records whether the cap allowed it.
         public uint QueuedListingItem;
         public List<bool> ListingCapAnswers = [];
-        public override bool TryAutoListPurchase(ProcurementLedger ledger, Func<uint, bool>? mayListItem, out PendingAutoListing? pending)
+        public Func<ProcurementLedgerEntry, uint, decimal?>? WorthOfListing;
+        public override bool TryAutoListPurchase(
+            ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, decimal?>? worthOfListing, out PendingAutoListing? pending)
         {
-            if (QueuedListingItem != 0 && mayListItem is not null)
-                ListingCapAnswers.Add(mayListItem(QueuedListingItem));
+            WorthOfListing = worthOfListing;
+            if (QueuedListingItem != 0 && worthOfListing is not null)
+                ListingCapAnswers.Add(worthOfListing(new(QueuedListingItem, "Queued", 1, 0, 1_000, 1, false), 1) is not null);
             if (RefillSlots.TryDequeue(out var refill))
             {
                 Listings.Add(refill);
@@ -691,6 +812,14 @@ public sealed class RetainerAutomationTests
         private bool contextOpen;
         public bool LiveRepricing;
         private bool editorOpen;
+        // The game can name the open row before any price arrived; the default is the slow case.
+        public bool EditorNamesTheRowAtOnce;
+        public Func<DateTimeOffset> BoardClock = () => DateTimeOffset.UtcNow;
+        // Items whose price change the game turns down.
+        public HashSet<uint> RefusedWrites = [];
+        public int RefusedAttempts;
+        // Unexpected failures of the game's memory, one per read of the listings.
+        public int FailingReads;
         private int visibleIndex;
         private bool pricesReturned;
         private uint requestedItem;
@@ -700,7 +829,15 @@ public sealed class RetainerAutomationTests
         private RetainerListing Editor => ReadCurrentListings().Reverse().ElementAt(visibleIndex);
         public override bool IsPriceEditorOpen => editorOpen;
         public override bool IsContextMenuOpen => contextOpen;
-        public override IReadOnlyList<RetainerListing> ReadCurrentListings() => Listings.Where(x => x.RetainerId == ActiveRetainerId).ToArray();
+        public override IReadOnlyList<RetainerListing> ReadCurrentListings()
+        {
+            if (FailingReads > 0 && sellOpen)
+            {
+                FailingReads--;
+                throw new InvalidOperationException("Simulated unreadable game memory.");
+            }
+            return Listings.Where(x => x.RetainerId == ActiveRetainerId).OrderBy(x => x.Slot).ToArray();
+        }
         public override bool OpenListingContextMenu(int index)
         {
             ContextMenuOpens++;
@@ -712,7 +849,7 @@ public sealed class RetainerAutomationTests
         {
             contextOpen = false;
             editorOpen = LiveRepricing && AdjustPriceWorks;
-            pricesReturned = false;
+            pricesReturned = EditorNamesTheRowAtOnce;
             return AdjustPriceWorks;
         }
         public override void CloseContextMenu() => contextOpen = false;
@@ -737,17 +874,25 @@ public sealed class RetainerAutomationTests
             pricesReturned = true;
             if (requestedItem != 0 && requestedItem != Editor.ItemId)
                 request!.SetException(new TimeoutException("Wrong provisional inventory item filtered out the actual reply."));
-            else request!.SetResult(new(Editor.ItemId, DateTimeOffset.UtcNow,
+            else request!.SetResult(new(Editor.ItemId, BoardClock(),
                 [new((uint)(Editor.CurrentPrice + CompetitorOffset), 2, false, "Competitor", 99)],
                 HistoricalMedian ?? Editor.CurrentPrice, HistoricalMedianNormalQuality: NqMedian));
             return true;
         }
         public override PriceUpdateResult CommitPrice(RetainerListing expected, uint price)
         {
-            Assert.True(IsOpenPriceEditorFor(expected, true));
-            Commits.Add((expected.ItemId, expected.Slot, price));
-            var index = Listings.FindIndex(x => x.Slot == expected.Slot && x.RetainerId == expected.RetainerId);
-            Listings[index] = expected with { CurrentPrice = price };
+            // The game changes the row that is open. The caller may only be wrong about
+            // the slot, and only between stacks that are identical.
+            var open = Editor;
+            Assert.True(IsOpenPriceEditorFor(expected, true) || expected with { Slot = open.Slot } == open);
+            if (RefusedWrites.Contains(open.ItemId))
+            {
+                RefusedAttempts++;
+                return new(false, "Simulated refusal.");
+            }
+            Commits.Add((open.ItemId, open.Slot, price));
+            var index = Listings.FindIndex(x => x.Slot == open.Slot && x.RetainerId == open.RetainerId);
+            Listings[index] = open with { CurrentPrice = price };
             editorOpen = false;
             return new(true, "Simulated server accepted price.");
         }

@@ -1,3 +1,4 @@
+using System.Runtime.Serialization;
 using Dalamud.Configuration;
 using SmartUndercutBot.Core.Models;
 using SmartUndercutBot.Core.Services;
@@ -253,9 +254,11 @@ public sealed class Configuration : IPluginConfiguration
     /// pre-purchase re-check and the resale floor all read it, so the bot cannot
     /// enforce one margin and report another.
     /// </summary>
+    [IgnoreDataMember]
     public FeeModel Fees => FeeModel.Default with { MarketTaxPercent = ObservedMarketTaxPercent };
 
     /// <summary>The portfolio shape every purchase plan is built against.</summary>
+    [IgnoreDataMember]
     public ProcurementEconomicPolicy EconomicPolicy => new(
         PreferredCoverageDays: ProcurementPreferredCoverageDays,
         SecondaryCoverageDays: ProcurementSecondaryCoverageDays,
@@ -273,9 +276,11 @@ public sealed class Configuration : IPluginConfiguration
         BulkPreferredPurchases: ContinueShoppingWhenStocked,
         CaptureShare: ProcurementCaptureSharePercent / 100m);
 
+    [IgnoreDataMember]
     public PortfolioGates PortfolioGates => new(
         PreferredPortfolioTargetPercent, OpportunisticPortfolioMaximumPercent, ProcurementMinimumProfitPerSaleSlot);
 
+    [IgnoreDataMember]
     public bool KeepsRetainersStocked => AutomationEnabled && ProcessAllRetainers && RepeatBellRuns &&
         AllowAutomaticWrites && AutomaticProcurementEnabled && AllowAutomaticPurchases &&
         AllowAutomaticListing && AutomaticCuratedBagListingEnabled && !LiveWorldStockHuntEnabled;

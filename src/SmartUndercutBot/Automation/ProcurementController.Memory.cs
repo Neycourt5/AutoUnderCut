@@ -31,6 +31,9 @@ public sealed partial class ProcurementController
     private ProcurementEconomicPolicy Economics =>
         configuration.Current.EconomicPolicy with { MeasuredCaptureShares = MeasuredCaptureShares() };
 
+    /// <summary>The part of a line's market-wide sales our own listings are expected to win.</summary>
+    public decimal CaptureShareFor(uint itemId, bool highQuality) => Economics.CaptureShareFor(itemId, highQuality);
+
     /// <summary>
     /// Our share of each line we have had on sale, learned from the trade ledger and set
     /// against the home market's own rate. Recomputed every few minutes: the planner

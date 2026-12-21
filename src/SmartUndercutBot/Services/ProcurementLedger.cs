@@ -14,7 +14,9 @@ public sealed record ProcurementLedgerEntry(
     uint ReserveQuantity = 0,
     bool IsBagStock = false,
     int MaximumListingSlots = int.MaxValue,
-    int ListingsCreated = 0)
+    int ListingsCreated = 0,
+    // Units a day our own listings are expected to sell; zero when nothing is known.
+    decimal OwnUnitsPerDay = 0m)
 {
     public uint PendingQuantity => ListingsCreated < MaximumListingSlots && PurchasedQuantity > ListedQuantity
         ? PurchasedQuantity - ListedQuantity : 0;
@@ -57,13 +59,14 @@ public sealed class ProcurementLedger
                     TargetSalePrice = order.TargetSalePrice,
                     TargetStackSize = targetStackSize,
                     MaximumListingSlots = (int)Math.Min(int.MaxValue, (long)existing.MaximumListingSlots + requiredSlots),
+                    OwnUnitsPerDay = order.OwnSalesPerDay,
                 };
             }
             else
             {
                 entries[key] = new(
                     order.ItemId, order.ItemName, order.Quantity, 0, order.TargetSalePrice, targetStackSize,
-                    order.IsHighQuality, MaximumListingSlots: requiredSlots);
+                    order.IsHighQuality, MaximumListingSlots: requiredSlots, OwnUnitsPerDay: order.OwnSalesPerDay);
             }
         }
     }
@@ -77,7 +80,8 @@ public sealed class ProcurementLedger
         bool isHighQuality,
         uint reserveQuantity,
         bool requireFullStacks = true,
-        int? maximumListingSlots = null)
+        int? maximumListingSlots = null,
+        decimal ownUnitsPerDay = 0m)
     {
         lock (sync)
         {
@@ -95,7 +99,8 @@ public sealed class ProcurementLedger
                 requireFullStacks,
                 reserveQuantity,
                 true,
-                maximumListingSlots ?? (int)(((long)quantity + Math.Max(1, targetStackSize) - 1) / Math.Max(1, targetStackSize)));
+                maximumListingSlots ?? (int)(((long)quantity + Math.Max(1, targetStackSize) - 1) / Math.Max(1, targetStackSize)),
+                OwnUnitsPerDay: ownUnitsPerDay);
         }
     }
 

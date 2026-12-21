@@ -107,12 +107,18 @@ public static class TripPlanner
         // rows at one price are two lots to the planner. The numbers never leave here.
         var seen = new Dictionary<ulong, DateTimeOffset>();
         var rows = new Dictionary<(uint, bool), List<ProcurementMarketListing>>();
+        var resale = lines.ToDictionary(x => (x.ItemId, x.IsHighQuality), x => x.ResalePrice);
         foreach (var offer in offers)
         {
+            if (!resale.TryGetValue((offer.ItemId, offer.IsHighQuality), out var price))
+                continue;
             if (!rows.TryGetValue((offer.ItemId, offer.IsHighQuality), out var list))
                 rows[(offer.ItemId, offer.IsHighQuality)] = list = [];
             foreach (var row in offer.Rows)
             {
+                // Most of what is remembered costs more than it sells for at home.
+                if (row.PricePerUnit >= price)
+                    continue;
                 var id = (ulong)seen.Count + 1;
                 seen[id] = offer.SeenAt;
                 list.Add(new(offer.ItemId, id, 0, offer.World, 0, row.PricePerUnit, row.Quantity, offer.IsHighQuality));
@@ -127,7 +133,7 @@ public static class TripPlanner
                 {
                     Listings = rows[(x.ItemId, x.IsHighQuality)].Where(row => mayVisit(row.WorldName)).ToArray(),
                 })
-                .ToArray());
+                .ToArray(), explain: false);
             return (plan, plan.Orders.GroupBy(x => x.WorldName, StringComparer.OrdinalIgnoreCase)
                 .Select(g => new TripStop(g.Key,
                     g.Sum(x => x.ExpectedProfit * StillThere(now - seen[x.ListingId])),

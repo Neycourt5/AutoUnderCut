@@ -57,7 +57,7 @@ public sealed class ProcurementPlannerServiceTests
         // Bags are filled by lots, whatever they become at home.
         Assert.Equal(3, Plan(60, bags: 3).Orders.Count);
         // The last open slot still takes a lot; the rest of it is the next refill.
-        Assert.Equal(1, Plan(1).Orders.Count);
+        Assert.Single(Plan(1).Orders);
     }
 
     [Fact]

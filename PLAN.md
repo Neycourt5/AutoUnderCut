@@ -40,10 +40,11 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 | 11 | Lots are counted where listings are meant (slot limit, tier and spare-stock limits) | Medium | Certain in code | done |
 | 12 | Refused world transfers, dead boards and failures away from home each idle for ten minutes | Medium | Logs and code | done |
 | 13 | Rows already bought, or gone from a board, keep attracting trips | Medium | Certain in code | done |
-| 14 | A lost price write is not retried until the next pass (18 seen in the logs) | Medium | Logs | open |
+| 14 | A pass that listed new stacks opened the wrong rows afterwards: it left the new slots out of its queue but opens rows by position. 20 of 466 repricing visits, about 49 of 285 older stacks passed over. It also explains all 18 "server verification" errors, which first looked like lost writes: the price had landed on an identical neighbour | Medium | Logs | done |
 | 15 | Whole-bag scans every frame, disk flushes per repriced row, a config save per drag frame | Medium | Certain in code | open |
 | 16 | Discovered lines the player removes come back; sizes edited by hand are overwritten | Medium | Certain in code | open |
 | 17 | The dashboard presents estimated wealth change as income, and describes behavior that no longer exists | Medium | Certain in code | open |
+| 19 | Buying stops at the price of the first chosen lot. Dearer lots the comparison also chose on that world are dropped without a word: 3 of 109 in the logs | Low | Logs and test | done |
 | 18 | Sales velocity is roughly halved for the fastest lines: 100 sales are requested, and Universalis spreads whatever it returns over a week. Popcorn read 946 units a day while selling 2,018 | High | Measured live | done |
 
 ## Work checklist
@@ -61,8 +62,14 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - The home board is read before leaving only for what the trip is for, and again before buying only for lines that would be bought and whose quote would run out first.
   - A refused visit is noticed after a minute while buying too, and tried once more behind the others. Two unanswered items end a world. A closed board costs that world, not the trip. A failure away from home starts the way back after 30 seconds. A listing the server refuses to sell no longer ends the sweep.
   - Trips that buy nothing space out the next ones: 3, 6, then 12 times the interval.
-- [ ] D. Buying: slot accounting, cap-aware bag stock and thin boards done; lot sizes open (3, 9, 10, 11).
-- [ ] E. Repricing: one bounded write retry (14).
+  - A character left on another world by a stop can be sent home without buying anything (`ReturnHomeNow`, only ever on request).
+  - The forecast takes 3 to 4 ms on 51 lines x 31 worlds, once a minute on the game thread (30 ms before the planner re-scored only the line it had just picked). Same plans on 20,000 random markets.
+- [ ] D. Buying: slot accounting, cap-aware bag stock, thin boards and whole-plan sweeps (19) done; lot sizes open (3, 9, 10, 11).
+- [x] E. Repricing (14). The planned write retry was dropped: no write was ever lost.
+  - A pass opens every visible row, stacks it has just listed included, so those get the live price in the same visit instead of the one they were queued with. A write counts as verified when the matched slot or an identical stack carries the new price.
+  - A free slot goes to the stack that earns most per day (`SaleSlotPolicy`: price x quantity over the days until it clears, behind the units already up), not to the first one in the bags.
+  - Board readings are shared per item for 30 seconds. They used to be shared only between neighbouring rows, so 699 of 1,344 reads were repeats.
+  - The update limit ends the writing, not the session. An unexpected error starts the pass over from the bell once per half hour; a second one stops for the player, as before.
 - [ ] F. Optional strategies, off by default, each with evidence.
 - [ ] G. Simulator: v77 Core against the new Core on identical synthetic markets, several seeds.
 - [ ] H. Performance (15) and discovery edits (16).

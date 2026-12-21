@@ -99,6 +99,7 @@ public sealed partial class ProcurementController : IDisposable
     private string homeWorld = string.Empty;
     private string planningHomeWorld = string.Empty;
     private bool retryReturnHome;
+    private bool goingHomeOnly;
     private bool ownsRetainerPause;
     private string detail = "Procurement is idle.";
     private uint gilSpent;
@@ -390,6 +391,32 @@ public sealed partial class ProcurementController : IDisposable
 
     public void RunGuidedNow() => StartScan(ProcurementRunMode.GuidedReview);
 
+    /// <summary>
+    /// The world the character was left on by a stop, or by the plugin closing during a
+    /// trip; null while it is at home or on its way.
+    /// </summary>
+    public string? StrandedOn => !IsActive && !IsWaitingToReturnHome && TryGetHomeWorld(out var home) && !IsOnWorld(home)
+        ? CurrentWorldName : null;
+
+    /// <summary>
+    /// Travel home and open the summoning bell, buying nothing. Only the player starts
+    /// this: a stopped trip is never resumed on its own.
+    /// </summary>
+    public bool ReturnHomeNow()
+    {
+        if (StrandedOn is null || IsStartBlocked?.Invoke() == true || lifestream.IsBusy || !TryGetHomeWorld(out homeWorld))
+            return false;
+        resumeStoppedRouteAt = DateTimeOffset.MaxValue;
+        stopsAwayFromHome = 0;
+        manualTripRequested = true;
+        goingHomeOnly = true;
+        routeOutcome = "Went home on request.";
+        activeRunMode = ProcurementRunMode.AutomaticPurchase;
+        log.Add(AutomationLogLevel.Information, $"GOING HOME from {CurrentWorldName} to {homeWorld} on request; nothing will be bought on the way.");
+        ReturnHome();
+        return true;
+    }
+
     public void RunLiveStockHuntNow() => StartLiveStockHunt();
 
     public void CompleteGuidedWorldReview()
@@ -429,7 +456,7 @@ public sealed partial class ProcurementController : IDisposable
     private void StopRoute(string reason, DateTimeOffset resumeAt)
     {
         if (resumeAt == DateTimeOffset.MaxValue)
-            ownsRetainerPause = false;
+            ownsRetainerPause = goingHomeOnly = false;
         retryReturnHome = resumeAt != DateTimeOffset.MaxValue && IsStrandedByStopping;
         cancellation?.Cancel();
         scanTask = null;
@@ -443,6 +470,8 @@ public sealed partial class ProcurementController : IDisposable
         State = ProcurementState.Halted;
         detail = reason;
         log.Add(AutomationLogLevel.Warning, reason);
+        // What the trip learned about its markets outlives the trip, however it ended.
+        SaveRememberedBargains();
         EndTripRecord(reason);
     }
 
@@ -450,7 +479,7 @@ public sealed partial class ProcurementController : IDisposable
     {
         if (IsActive || IsStartBlocked?.Invoke() == true || WaitsForPendingPurchase())
             return;
-        stockHuntScanning = false;
+        stockHuntScanning = goingHomeOnly = false;
         priorityShopping = mode == ProcurementRunMode.AutomaticPurchase && configuration.Current.PriorityShoppingEnabled;
         // Retire cost information for stock that has since sold, before anything is
         // planned against it.
@@ -703,10 +732,12 @@ public sealed partial class ProcurementController : IDisposable
                         : !string.IsNullOrEmpty(routeOutcome)
                             ? $"{routeOutcome} Returned home to the summoning bell."
                             : $"Shopping finished: {confirmedPurchases} confirmed purchase(s), {skippedPurchases} skipped order(s), {gilSpent:N0} gil spent. Returned home to the summoning bell.";
+                    // After a stop the player asked only for the way home, not for a check.
+                    var startCheck = !goingHomeOnly || configuration.Current.AutomationEnabled;
                     Complete(message);
                     // AutomationController observes the bell first in the framework
                     // update order and may already have started this pass.
-                    if (!repricing.IsActive)
+                    if (startCheck && !repricing.IsActive)
                         repricing.StartNow();
                 }
                 else
@@ -2539,7 +2570,7 @@ public sealed partial class ProcurementController : IDisposable
 
     private void Complete(string message)
     {
-        ownsRetainerPause = false;
+        ownsRetainerPause = goingHomeOnly = false;
         activeRunMode = ProcurementRunMode.None;
         taskbarAttention.StopFlashing();
         State = ProcurementState.Completed;
@@ -3003,6 +3034,7 @@ public sealed partial class ProcurementController : IDisposable
     public void Dispose()
     {
         framework.Update -= OnFrameworkUpdate;
+        SaveRememberedBargains();
         EndTripRecord("Cut off: the plugin was closed during the trip.");
         if (pendingPurchase is not null)
         {

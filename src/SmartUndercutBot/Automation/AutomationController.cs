@@ -99,7 +99,13 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     // whatever was listed in it next, until the user pressed Start again.
     private static readonly TimeSpan ProblemListingSkipDuration = TimeSpan.FromHours(1);
     private readonly Dictionary<(ulong Retainer, short Slot, uint Item), int> listingFailureCounts = [];
-    private readonly Dictionary<(ulong Retainer, short Slot), (uint Item, DateTimeOffset Until)> skippedProblemListings = [];
+    // ByPosition: it failed before the open row was matched to a listing, so the slot
+    // only stands for the row's place in the visible list.
+    private readonly Dictionary<(ulong Retainer, short Slot), (uint Item, DateTimeOffset Until, bool ByPosition)> skippedProblemListings = [];
+    // An unexpected error away from any unconfirmed action is retried from the bell once
+    // in this time. A second one is a defect to look at, not something to loop on.
+    private static readonly TimeSpan FaultRecoveryInterval = TimeSpan.FromMinutes(30);
+    private DateTimeOffset lastFaultRecoveryAt = DateTimeOffset.MinValue;
     private int consecutiveRecoveries;
     private int selectionAttempts;
     private DateTimeOffset retrySelectionAt;
@@ -118,7 +124,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     private CancellationTokenSource? sessionCancellation;
     private Task<MarketSnapshot>? marketTask;
     private MarketSnapshot? currentMarket;
-    private MarketSnapshot? reusableMarket;
+    private readonly Dictionary<uint, MarketSnapshot> recentMarkets = [];
+    // What the open retainer held right before the last price was submitted.
+    private IReadOnlyList<RetainerListing> listingsBeforeCommit = [];
     private PriceDecision? currentDecision;
     private PendingAutoListing? pendingAutoListing;
     private Vector3 sessionPosition;
@@ -130,6 +138,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     private int marketRequestAttempts;
     private bool currentRowMapped;
     private int updatesSubmitted;
+    private bool updateLimitNoted;
     // Items whose listing cap was reported this pass, so the log says it once.
     private readonly HashSet<uint> listingCapNoted = [];
     private int retainerIndex;
@@ -384,12 +393,35 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         }
         catch (Exception ex)
         {
+            log.Add(AutomationLogLevel.Error, $"Automation faulted: {ex}");
+            if (RecoverFromFault(ex))
+                return;
             RequiresManualRestart = true;
             sessionCancellation?.Cancel();
             retainerListings.CancelBankDialog();
             State = AutomationState.Faulted;
             detail = ex.Message;
-            log.Add(AutomationLogLevel.Error, $"Automation faulted: {ex}");
+        }
+    }
+
+    // One failed read during a loading screen should not end a night of selling. Going
+    // back to the bell and starting the check over is safe unless a price, a listing or a
+    // gil transfer is unconfirmed, and RecoverInterface stops for those itself.
+    private bool RecoverFromFault(Exception fault)
+    {
+        var now = timeProvider.GetUtcNow();
+        if (!IsActive && !IsWaitingForNextCheck || now - lastFaultRecoveryAt < FaultRecoveryInterval)
+            return false;
+        lastFaultRecoveryAt = now;
+        try
+        {
+            RecoverInterface($"Unexpected error: {fault.Message}");
+            return true;
+        }
+        catch (Exception again)
+        {
+            log.Add(AutomationLogLevel.Error, $"Could not recover from it either: {again.Message}");
+            return false;
         }
     }
 
@@ -656,7 +688,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         retainerIndex = 0;
         retainerCount = 0;
         currentMarket = null;
-        reusableMarket = null;
+        recentMarkets.Clear();
+        listingsBeforeCommit = [];
+        updateLimitNoted = false;
         currentDecision = null;
         pendingAutoListing = null;
         returnToAutoListingAfterCurrent = false;
@@ -779,7 +813,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             }
 
             if (configuration.Current.AllowAutomaticListing &&
-                retainerListings.TryAutoListPurchase(procurementLedger, MayListAnotherOf, out var fillListing) && fillListing is not null)
+                retainerListings.TryAutoListPurchase(procurementLedger, WorthOfListing, out var fillListing) && fillListing is not null)
             {
                 pendingAutoListing = fillListing;
                 verificationDeadline = timeProvider.GetUtcNow().AddSeconds(10);
@@ -797,7 +831,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         }
 
         if (configuration.Current.AllowAutomaticListing &&
-            retainerListings.TryAutoListPurchase(procurementLedger, MayListAnotherOf, out var autoListing) && autoListing is not null)
+            retainerListings.TryAutoListPurchase(procurementLedger, WorthOfListing, out var autoListing) && autoListing is not null)
         {
             pendingAutoListing = autoListing;
             verificationDeadline = timeProvider.GetUtcNow().AddSeconds(10);
@@ -811,9 +845,12 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         CapturePortfolioListings(listings);
         queue.Clear();
         processedSlots.Clear();
+        // One entry per visible row, stacks listed a moment ago included. The game sorts
+        // the visible list its own way, so which row shows which slot is only known once
+        // it is open: leaving a slot out here left out some other row instead, and older
+        // stacks kept a beaten price for another round.
         queue.AddRange(listings.Select((listing, index) => (listing, index))
-            .Where(x => !freshlyRepricedAutoListingSlots.Contains(x.listing.Slot))
-            .Where(x => !IsSkippedProblemListing(x.listing))
+            .Where(x => !IsSkipped(x.listing, byPosition: true))
             .Select(x => new AutomationQueueEntry(x.index, x.listing, "Queued")));
         listingsSeenAcrossRetainers += listings.Count;
         currentIndex = 0;
@@ -850,6 +887,22 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                 $"LISTING CAP item {itemId}: already {listed} listing(s) across the retainers, the most one item may " +
                 $"hold ({cap}); the rest stays in the bags until some of it sells.");
         return false;
+    }
+
+    /// <summary>
+    /// Expected gil a day from putting this stack up now, or null when the item may not
+    /// be listed again. The most productive stack gets the next free slot.
+    /// </summary>
+    private decimal? WorthOfListing(ProcurementLedgerEntry entry, uint quantity)
+    {
+        if (!MayListAnotherOf(entry.ItemId))
+            return null;
+        var here = retainerListings.ReadCurrentListings();
+        var activeId = retainerListings.ActiveRetainerId;
+        var listed = here.Where(x => x.ItemId == entry.ItemId && x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity) +
+            portfolioListings.Values.Where(x => x.RetainerId != activeId && x.ItemId == entry.ItemId &&
+                x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity);
+        return SaleSlotPolicy.GilPerDay(entry.TargetSalePrice, quantity, (ulong)listed, entry.OwnUnitsPerDay);
     }
 
     private void CapturePortfolioListings(IReadOnlyList<RetainerListing> listings)
@@ -1082,6 +1135,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         // the stabilization delay it normally succeeds. Doing it before market I/O
         // keeps duplicate stacks aligned even if the price request later times out.
         TryMapCurrentPriceEditor(0);
+        if (LeaveProblemListing())
+            return;
         var entry = queue[currentIndex];
 
         if (TryReuseCurrentMarket(entry))
@@ -1264,18 +1319,31 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         }
 
         var resolved = queue[currentIndex].Listing;
+        if (currentMarket.ItemId != 0)
+            recentMarkets[currentMarket.ItemId] = currentMarket;
+        if (LeaveProblemListing())
+            return;
         queue[currentIndex] = queue[currentIndex] with { Status = "Matched visible row" };
-        reusableMarket = currentMarket;
         log.Add(AutomationLogLevel.Debug,
             $"Matched visible row {currentIndex + 1}, live item #{currentMarket.ItemId}, to {resolved.ItemName}, " +
             $"market slot {resolved.Slot}; aggregated {currentMarket.Listings.Count} live listing(s).");
         Transition(AutomationState.EvaluatingPrice, $"Evaluating {queue[currentIndex].Listing.ItemName}.");
     }
 
+    // A listing whose price the game keeps refusing is only recognised once its row is open.
+    private bool LeaveProblemListing()
+    {
+        if (returnToAutoListingAfterCurrent || !currentRowMapped || !IsSkipped(queue[currentIndex].Listing, byPosition: false))
+            return false;
+        ReplaceCurrent(queue[currentIndex] with { Status = "Set aside after repeated failures" });
+        retainerListings.CancelPriceEditor();
+        Schedule(AutomationState.WaitingAfterCommit, $"{queue[currentIndex].Listing.ItemName} is set aside; moving to the next listing.");
+        return true;
+    }
+
     private bool TryReuseCurrentMarket(AutomationQueueEntry entry)
     {
-        var candidate = reusableMarket;
-        if (candidate is null || candidate.ItemId != entry.Listing.ItemId ||
+        if (!recentMarkets.TryGetValue(entry.Listing.ItemId, out var candidate) ||
             timeProvider.GetUtcNow() - candidate.CapturedAt > SameItemMarketReuseWindow)
             return false;
 
@@ -1409,8 +1477,15 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
 
         if (updatesSubmitted >= configuration.Current.MaximumUpdatesPerSession)
         {
+            // The limit is on writing. Ending the session here also ended gil collection,
+            // refills and every later check, until Start was pressed again.
+            if (!updateLimitNoted)
+                log.Add(AutomationLogLevel.Warning,
+                    $"Reached the limit of {updatesSubmitted} price update(s) for one check; the other listings are only read. The next check starts a new count.");
+            updateLimitNoted = true;
+            ReplaceCurrent(queue[currentIndex] with { Status = "Update limit reached" });
             retainerListings.CancelPriceEditor();
-            Complete($"Stopped at the configured session limit of {updatesSubmitted} update(s).");
+            Schedule(AutomationState.WaitingAfterCommit, "The price update limit for this check is reached; reading on.");
             return;
         }
 
@@ -1497,6 +1572,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         Transition(AutomationState.CommittingPrice, $"Submitting price for {queue[currentIndex].Listing.ItemName}.");
         var entry = queue[currentIndex];
         var target = currentDecision!.TargetPrice!.Value;
+        listingsBeforeCommit = retainerListings.ReadCurrentListings();
         var result = retainerListings.CommitPrice(entry.Listing, target);
         if (!result.Succeeded)
         {
@@ -1531,9 +1607,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         if (currentDecision?.ShouldUpdate == true && entry.Status.StartsWith("Submitted", StringComparison.Ordinal))
         {
             var target = currentDecision.TargetPrice!.Value;
-            if (!retainerListings.TryReadListing(entry.Listing.Slot, out var current) || current is null ||
-                current.RetainerId != entry.Listing.RetainerId || current.ItemId != entry.Listing.ItemId ||
-                current.CurrentPrice != target)
+            if (SlotThatTookThePrice(entry.Listing, target) is not { } slot)
             {
                 if (timeProvider.GetUtcNow() < verificationDeadline)
                 {
@@ -1553,6 +1627,13 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                 }
                 MoveToNextListing();
                 return;
+            }
+            if (slot != entry.Listing.Slot)
+            {
+                // The open row was this stack's twin. Leave the slot it was matched to for its own row.
+                processedSlots.Remove(entry.Listing.Slot);
+                processedSlots.Add(slot);
+                entry = entry with { Listing = entry.Listing with { Slot = slot } };
             }
             ReplaceCurrent(entry with { Status = $"Verified {target:N0} gil" });
             RememberSafePrice(
@@ -1577,6 +1658,22 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         }
 
         MoveToNextListing();
+    }
+
+    // The price editor shows item, quantity and price, never the slot, so of two identical
+    // stacks the one that was open may not be the one it was matched to. The write has
+    // arrived when either carries the new price.
+    private short? SlotThatTookThePrice(RetainerListing listing, uint target)
+    {
+        bool Took(short slot) => retainerListings.TryReadListing(slot, out var now) && now is not null &&
+            now.RetainerId == listing.RetainerId && now.ItemId == listing.ItemId && now.CurrentPrice == target;
+        if (Took(listing.Slot))
+            return listing.Slot;
+        foreach (var twin in listingsBeforeCommit)
+            if (twin.Slot != listing.Slot && twin.ItemId == listing.ItemId && twin.IsHighQuality == listing.IsHighQuality &&
+                twin.Quantity == listing.Quantity && twin.CurrentPrice == listing.CurrentPrice && Took(twin.Slot))
+                return twin.Slot;
+        return null;
     }
 
     private void MoveToNextListing()
@@ -1973,7 +2070,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             return;
         var listing = queue[currentIndex].Listing;
         var failures = CountListingFailure(listing);
-        if (failures < 2 || !SkipProblemListing(listing))
+        if (failures < 2 || !SkipProblemListing(listing, byPosition: !currentRowMapped))
             return;
         log.Add(AutomationLogLevel.Error,
             $"SKIPPING {listing.ItemName} on {listing.RetainerName}: {reason} It failed {failures} times; " +
@@ -1986,7 +2083,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     private void NoteListingWriteFailure(RetainerListing listing, string reason)
     {
         var failures = CountListingFailure(listing);
-        if (failures < 2 || !SkipProblemListing(listing))
+        if (failures < 2 || !SkipProblemListing(listing, byPosition: false))
             return;
         lastWriteFailure = $"{listing.ItemName} on {listing.RetainerName}: {reason}";
         log.Add(AutomationLogLevel.Error,
@@ -2006,14 +2103,17 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         skippedProblemListings.TryGetValue((listing.RetainerId, listing.Slot), out var skip) &&
         skip.Item == listing.ItemId && timeProvider.GetUtcNow() < skip.Until;
 
+    private bool IsSkipped(RetainerListing listing, bool byPosition) => IsSkippedProblemListing(listing) &&
+        skippedProblemListings[(listing.RetainerId, listing.Slot)].ByPosition == byPosition;
+
     // Sets a failing row aside; false when it already is. Its failure count starts
     // over, so once the skip lapses a single passing failure does not park it again.
-    private bool SkipProblemListing(RetainerListing listing)
+    private bool SkipProblemListing(RetainerListing listing, bool byPosition)
     {
         if (IsSkippedProblemListing(listing))
             return false;
         skippedProblemListings[(listing.RetainerId, listing.Slot)] =
-            (listing.ItemId, timeProvider.GetUtcNow() + ProblemListingSkipDuration);
+            (listing.ItemId, timeProvider.GetUtcNow() + ProblemListingSkipDuration, byPosition);
         listingFailureCounts.Remove((listing.RetainerId, listing.Slot, listing.ItemId));
         return true;
     }

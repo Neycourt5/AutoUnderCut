@@ -12,7 +12,9 @@ public interface IProcurementPlannerService
     /// The same filters and limits, so a trip is only ever sent for stock that would
     /// then be bought. <see cref="ProcurementPlanRequest.Markets"/> is not used.
     /// </summary>
-    ProcurementPlan BuildRememberedPlan(ProcurementPlanRequest request, IReadOnlyList<RememberedMarket> markets);
+    /// <param name="explain">Off when nobody will read why a lot was left out; the plan is the same.</param>
+    ProcurementPlan BuildRememberedPlan(
+        ProcurementPlanRequest request, IReadOnlyList<RememberedMarket> markets, bool explain = true);
 }
 
 /// <summary>
@@ -106,7 +108,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     }
 
     public ProcurementPlan BuildRememberedPlan(
-        ProcurementPlanRequest request, IReadOnlyList<RememberedMarket> markets)
+        ProcurementPlanRequest request, IReadOnlyList<RememberedMarket> markets, bool explain = true)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(markets);
@@ -123,6 +125,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         {
             NonPreferredGilBudget = request.NonPreferredGilBudget,
             NonPreferredSaleSlots = request.NonPreferredSaleSlots,
+            Explain = explain,
         };
         foreach (var market in markets)
         {
@@ -300,9 +303,10 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         // is the same wasted purchase as a twenty-unit lot of anything else.
         if (tiered.ExpectedProfitPerSaleSlot < context.Gates.MinimumProfitPerSaleSlot)
         {
-            context.Rejected.Add(Describe(tiered, false,
-                $"insufficient slot value ({tiered.ExpectedProfitPerSaleSlot:N0} gil, " +
-                $"{context.Gates.MinimumProfitPerSaleSlot:N0} required)"));
+            if (context.Explain)
+                context.Rejected.Add(Describe(tiered, false,
+                    $"insufficient slot value ({tiered.ExpectedProfitPerSaleSlot:N0} gil, " +
+                    $"{context.Gates.MinimumProfitPerSaleSlot:N0} required)"));
             return;
         }
         // No score is stored here. What a stack is worth depends on the inventory it
@@ -386,6 +390,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         bool useWeeklyShare, IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), int>? trialCaps)
     {
         var policy = context.Policy;
+        var explain = context.Explain;
         var itemSlots = owned.GroupBy(x => x.ItemId).ToDictionary(x => x.Key, x => x.Sum(y => y.SaleSlots));
         var tierSlots = new Dictionary<PortfolioTier, int>(ownedSlots);
         var heldUnits = new Dictionary<(uint, bool), ulong>(context.OwnedUnits);
@@ -403,7 +408,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         var budgetBlocked = false;
 
         var opportunisticCapital = budget * context.Gates.OpportunisticMaximumPercent / 100m;
-        var remaining = context.Candidates.ToList();
+        var remaining = context.Candidates.Select(x => new Lot(x, context.Rules[x.ItemId])).ToList();
+        // How often each item was picked in this pass: what its lots were last scored at.
+        var picksOfItem = new Dictionary<uint, int>();
         // Stacks added by this pass, per market, so a trial cap can say "give this
         // market one fewer slot" without depending on which listing was picked.
         var addedByKey = new Dictionary<(uint, bool), int>();
@@ -416,21 +423,31 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         while (listingsAdded < limits.SaleSlots && orders.Count < limits.InventorySlots && remaining.Count > 0)
         {
             ProcurementOrder? best = null;
-            var survivors = new List<ProcurementOrder>(remaining.Count);
+            var kept = 0;
 
-            foreach (var pending in remaining)
+            for (var i = 0; i < remaining.Count; i++)
             {
-                var key = (pending.ItemId, pending.IsHighQuality);
+                var entry = remaining[i];
+                var rule = entry.Rule;
+                var key = entry.Key;
+                // What a lot is worth depends on the stock of its own item and nothing
+                // else, so it is only worked out again after that item was picked. Doing
+                // it for every lot on every pick took a visible part of a frame.
+                var version = picksOfItem.GetValueOrDefault(key.ItemId);
+                var isNew = entry.Version != version;
                 var held = heldUnits.GetValueOrDefault(key);
-                var rule = context.Rules[pending.ItemId];
-                var candidate = pending with
+                if (isNew)
                 {
-                    OwnedUnitsBefore = held,
-                    Listings = ListingsAdded(rule, pending, boughtUnits.GetValueOrDefault(key)),
-                };
-                candidate = candidate with { AllocationScore = ScoreOf(candidate, policy) };
-                var cost = candidate.CapitalAtRisk;
-                var coverageDays = policy.CoverageDaysFor(candidate.Tier);
+                    entry.Version = version;
+                    var scored = entry.Order with
+                    {
+                        OwnedUnitsBefore = held,
+                        Listings = ListingsAdded(rule, entry.Order, boughtUnits.GetValueOrDefault(key)),
+                    };
+                    entry.Order = scored with { AllocationScore = ScoreOf(scored, policy) };
+                }
+                var candidate = entry.Order;
+                var cost = entry.Cost;
 
                 // Counts stock already listed, so a retainer full of trinkets
                 // actively blocks buying more of them.
@@ -438,49 +455,56 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     tierSlots.GetValueOrDefault(PortfolioTier.Opportunistic) + ConcentrationSlots(candidate) >
                     opening.OpportunisticCap)
                 {
-                    notes.Add(Describe(candidate, false,
-                        $"opportunistic portfolio cap reached ({tierSlots.GetValueOrDefault(PortfolioTier.Opportunistic)}" +
-                        $"/{opening.OpportunisticCap} slots)"));
+                    if (explain)
+                        notes.Add(Describe(candidate, false,
+                            $"opportunistic portfolio cap reached ({tierSlots.GetValueOrDefault(PortfolioTier.Opportunistic)}" +
+                            $"/{opening.OpportunisticCap} slots)"));
                     continue;
                 }
                 if (candidate.Tier == PortfolioTier.Opportunistic && opportunisticSpent + cost > opportunisticCapital)
                 {
-                    notes.Add(Describe(candidate, false, "opportunistic capital cap reached"));
+                    if (explain) notes.Add(Describe(candidate, false, "opportunistic capital cap reached"));
                     continue;
                 }
-                if (trialCaps is not null && trialCaps.TryGetValue(key, out var trialCap) &&
-                    addedByKey.GetValueOrDefault(key) >= trialCap)
+                // The limits on one item, unchanged until it is picked again.
+                if (isNew)
                 {
-                    notes.Add(Describe(candidate with { OwnedUnitsBefore = held }, false,
-                        "held back so cheaper stock could use the gil"));
-                    continue;
-                }
-                var maximumSlots = EffectiveMaximumSlots(policy, rule, candidate);
-                if (itemSlots.GetValueOrDefault(candidate.ItemId) >= maximumSlots)
-                {
-                    notes.Add(Describe(candidate, false,
-                        $"already holding {itemSlots.GetValueOrDefault(candidate.ItemId)} of {maximumSlots} sale slots for this item"));
-                    continue;
-                }
-                if (coverageDays > 0)
-                {
-                    if (!InventoryCoveragePolicy.CanAdd(held, candidate.Quantity, candidate.SalesPerDay,
-                            candidate.CaptureShare, coverageDays, policy.CoverageOvershootDays))
+                    if (trialCaps is not null && trialCaps.TryGetValue(key, out var trialCap) &&
+                        addedByKey.GetValueOrDefault(key) >= trialCap)
                     {
-                        var have = InventoryCoveragePolicy.CoverageDays(held, candidate.OwnSalesPerDay);
-                        notes.Add(Describe(candidate with { OwnedUnitsBefore = held }, false,
-                            candidate.SalesPerDay <= 0
-                                ? "no reliable sales velocity to size a position against"
-                                : $"demand coverage reached ({have:N1}d held, {coverageDays:N1}d target)"));
+                        if (explain) notes.Add(Describe(candidate, false, "held back so cheaper stock could use the gil"));
                         continue;
                     }
-                }
-                else if (useWeeklyShare &&
-                         boughtUnits.GetValueOrDefault(key) + candidate.Quantity >
-                         context.WeeklyShareLimits.GetValueOrDefault(key))
-                {
-                    notes.Add(Describe(candidate, false, "weekly market-share limit reached for this item"));
-                    continue;
+                    var maximumSlots = EffectiveMaximumSlots(policy, rule, candidate);
+                    if (itemSlots.GetValueOrDefault(candidate.ItemId) >= maximumSlots)
+                    {
+                        if (explain)
+                            notes.Add(Describe(candidate, false,
+                                $"already holding {itemSlots.GetValueOrDefault(candidate.ItemId)} of {maximumSlots} sale slots for this item"));
+                        continue;
+                    }
+                    var coverageDays = policy.CoverageDaysFor(candidate.Tier);
+                    if (coverageDays > 0)
+                    {
+                        if (!InventoryCoveragePolicy.CanAdd(held, candidate.Quantity, candidate.SalesPerDay,
+                                candidate.CaptureShare, coverageDays, policy.CoverageOvershootDays))
+                        {
+                            if (explain)
+                                notes.Add(Describe(candidate, false,
+                                    candidate.SalesPerDay <= 0
+                                        ? "no reliable sales velocity to size a position against"
+                                        : $"demand coverage reached ({InventoryCoveragePolicy.CoverageDays(held, candidate.OwnSalesPerDay):N1}d held, " +
+                                          $"{coverageDays:N1}d target)"));
+                            continue;
+                        }
+                    }
+                    else if (useWeeklyShare &&
+                             boughtUnits.GetValueOrDefault(key) + candidate.Quantity >
+                             context.WeeklyShareLimits.GetValueOrDefault(key))
+                    {
+                        if (explain) notes.Add(Describe(candidate, false, "weekly market-share limit reached for this item"));
+                        continue;
+                    }
                 }
                 if (!rule.PreferredStock &&
                     ((context.NonPreferredGilBudget is { } otherBudget && nonPreferredSpent + cost > otherBudget) ||
@@ -488,7 +512,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                 {
                     if (context.NonPreferredGilBudget is { } constrainedBudget && nonPreferredSpent + cost > constrainedBudget)
                         budgetBlocked = true;
-                    notes.Add(Describe(candidate, false, "non-preferred spare-stock allowance reached; remaining capacity is for preferred stock"));
+                    if (explain)
+                        notes.Add(Describe(candidate, false,
+                            "non-preferred spare-stock allowance reached; remaining capacity is for preferred stock"));
                     continue;
                 }
                 if (spent + cost > budget)
@@ -496,26 +522,25 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     // Spending only grows in this pass. A trial starts afresh, so
                     // there is no need to reconsider or log this rejection on every pick.
                     budgetBlocked = true;
-                    notes.Add(Describe(candidate with { OwnedUnitsBefore = held }, false,
-                        "remaining budget does not cover this stack"));
+                    if (explain) notes.Add(Describe(candidate, false, "remaining budget does not cover this stack"));
                     continue;
                 }
 
-                survivors.Add(candidate);
+                remaining[kept++] = entry;
                 if (best is null || IsBetter(candidate, best, Priority))
                     best = candidate;
             }
+            remaining.RemoveRange(kept, remaining.Count - kept);
 
             if (best is null)
-            {
-                remaining = [];
                 break;
-            }
 
             var chosen = best;
             orders.Add(chosen);
-            notes.Add(Describe(chosen, true, SelectionReason(chosen, policy.CoverageDaysFor(chosen.Tier))));
+            if (explain)
+                notes.Add(Describe(chosen, true, SelectionReason(chosen, policy.CoverageDaysFor(chosen.Tier))));
             var chosenKey = (chosen.ItemId, chosen.IsHighQuality);
+            picksOfItem[chosen.ItemId] = picksOfItem.GetValueOrDefault(chosen.ItemId) + 1;
             // Counted in the retainer listings the lot will fill, the unit owned
             // stock and the per-item limit are both measured in.
             itemSlots[chosen.ItemId] = itemSlots.GetValueOrDefault(chosen.ItemId) + ConcentrationSlots(chosen);
@@ -534,18 +559,17 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             profit += chosen.ExpectedProfit;
             objective += chosen.AllocationScore;
 
-            // Survivors were scored against the inventory of this iteration; they are
-            // re-scored on the next one. Only the chosen listing leaves the pool.
-            remaining = survivors.Where(x => !SameListing(x, chosen)).ToList();
+            // Only the chosen listing leaves the pool.
+            remaining.RemoveAll(x => SameListing(x.Order, chosen));
         }
 
-        foreach (var leftover in remaining)
-        {
-            var final = leftover with
-            { OwnedUnitsBefore = heldUnits.GetValueOrDefault((leftover.ItemId, leftover.IsHighQuality)) };
-            final = final with { AllocationScore = ScoreOf(final, policy) };
-            notes.Add(Describe(final, false, "no free sale slot remains"));
-        }
+        if (explain)
+            foreach (var leftover in remaining)
+            {
+                var final = leftover.Order with { OwnedUnitsBefore = heldUnits.GetValueOrDefault(leftover.Key) };
+                final = final with { AllocationScore = ScoreOf(final, policy) };
+                notes.Add(Describe(final, false, "no free sale slot remains"));
+            }
 
         return new(orders, notes, spent, profit, objective, tierSlots, budgetBlocked);
     }
@@ -653,6 +677,16 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         return x.Orders.Count > y.Orders.Count;
     }
 
+    /// <summary>A lot still in the running, as it was last scored.</summary>
+    private sealed class Lot(ProcurementOrder order, ProcurementRule rule)
+    {
+        public ProcurementOrder Order = order;
+        public int Version = -1;
+        public readonly ProcurementRule Rule = rule;
+        public readonly (uint ItemId, bool IsHighQuality) Key = (order.ItemId, order.IsHighQuality);
+        public readonly ulong Cost = order.CapitalAtRisk;
+    }
+
     /// <summary>One complete candidate basket and what it is worth.</summary>
     private sealed record AllocationOutcome(
         IReadOnlyList<ProcurementOrder> Orders,
@@ -755,6 +789,8 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         public IReadOnlyDictionary<uint, ProcurementRule> Rules { get; } = rules;
         public uint? NonPreferredGilBudget { get; init; }
         public int? NonPreferredSaleSlots { get; init; }
+        /// <summary>Whether to keep the reason for every lot left out.</summary>
+        public bool Explain { get; init; } = true;
         public List<ProcurementOrder> Candidates { get; } = [];
         public List<PortfolioDecision> Rejected { get; } = [];
         public Dictionary<(uint, bool), ulong> WeeklyShareLimits { get; } = [];

@@ -565,7 +565,8 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
         return true;
     }
 
-    public bool TryAutoListPurchase(ProcurementLedger ledger, Func<uint, bool>? mayListItem, out PendingAutoListing? pending)
+    public bool TryAutoListPurchase(
+        ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, decimal?>? worthOfListing, out PendingAutoListing? pending)
     {
         pending = null;
         var manager = InventoryManager.Instance();
@@ -595,6 +596,7 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
             InventoryType.Inventory3,
             InventoryType.Inventory4,
         };
+        (InventoryType Type, ushort Slot, uint Quantity, ProcurementLedgerEntry Entry, decimal Worth)? best = null;
         foreach (var type in inventoryTypes)
         {
             var inventory = manager->GetInventoryContainer(type);
@@ -606,8 +608,7 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
                 var isHighQuality = item != null &&
                                     (item->Flags & InventoryItem.ItemFlags.HighQuality) != 0;
                 if (item == null || item->ItemId == 0 || item->Quantity <= 0 ||
-                    !ledger.TryGetPending(item->ItemId, isHighQuality, out var entry) || entry is null ||
-                    mayListItem?.Invoke(entry.ItemId) == false)
+                    !ledger.TryGetPending(item->ItemId, isHighQuality, out var entry) || entry is null)
                     continue;
                 if (entry.RequireFullStacks && item->Quantity < entry.TargetStackSize)
                     continue;
@@ -622,14 +623,21 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
                     !MarketPriceSafety.IsSafeAutomaticUnitPrice(entry.ItemName, entry.TargetSalePrice, quantity))
                     continue;
 
-                manager->MoveToRetainerMarket(type, sourceSlot, InventoryType.RetainerMarket,
-                    (ushort)destinationSlot, quantity, entry.TargetSalePrice);
-                pending = new(entry.ItemId, entry.ItemName, quantity, entry.TargetSalePrice, destinationSlot,
-                    entry.IsHighQuality);
-                return true;
+                // Bags are in no useful order, and a free slot is worth more under one
+                // stack than another. The first of equals wins, as before.
+                var worth = worthOfListing is null ? 0m : worthOfListing(entry, quantity);
+                if (worth is { } value && (best is null || value > best.Value.Worth))
+                    best = (type, sourceSlot, quantity, entry, value);
             }
         }
-        return false;
+        if (best is not { } chosen)
+            return false;
+
+        manager->MoveToRetainerMarket(chosen.Type, chosen.Slot, InventoryType.RetainerMarket,
+            (ushort)destinationSlot, chosen.Quantity, chosen.Entry.TargetSalePrice);
+        pending = new(chosen.Entry.ItemId, chosen.Entry.ItemName, chosen.Quantity, chosen.Entry.TargetSalePrice,
+            destinationSlot, chosen.Entry.IsHighQuality);
+        return true;
     }
 
     public IReadOnlyList<BagListingCandidate> ReadBagListingCandidates()

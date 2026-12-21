@@ -68,8 +68,10 @@ public interface IRetainerListingService
     void CancelBankDialog();
     bool CloseRetainerMenu();
     bool AdvanceTalk();
-    // mayListItem refuses an item that already fills its share of the retainers.
-    bool TryAutoListPurchase(ProcurementLedger ledger, Func<uint, bool>? mayListItem, out PendingAutoListing? pending);
+    // Puts the queued stack worth most to a sale slot into the next free one.
+    // worthOfListing answers null for an item that already fills its share of the retainers.
+    bool TryAutoListPurchase(
+        ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, decimal?>? worthOfListing, out PendingAutoListing? pending);
     IReadOnlyList<BagListingCandidate> ReadBagListingCandidates();
     bool TryListBagItem(
         BagListingCandidate candidate,

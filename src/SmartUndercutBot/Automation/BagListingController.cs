@@ -389,7 +389,9 @@ public sealed class BagListingController : IDisposable
             plannedPrices[(stock.ItemId, stock.IsHighQuality)] = target.Value;
             ledger.QueueExistingStock(stock.ItemId, stock.ItemName, stock.ListableQuantity, target.Value,
                 size, stock.IsHighQuality, stock.ReservedQuantity,
-                ResaleStockPolicy.IsCuratedConsumable(stock.ItemName), stacks);
+                ResaleStockPolicy.IsCuratedConsumable(stock.ItemName), stacks,
+                market is null ? 0m : SalesVelocityPolicy.DailyUnits(market, stock.IsHighQuality) *
+                    procurement.CaptureShareFor(stock.ItemId, stock.IsHighQuality));
             queuedStacks += stacks;
             log.Add(AutomationLogLevel.Information,
                 $"BAG STOCK QUEUED {stock.ItemName}: up to {stacks} stack(s) of {size} at {target.Value:N0} gil; keeping {stock.ReservedQuantity:N0} in bags.");
