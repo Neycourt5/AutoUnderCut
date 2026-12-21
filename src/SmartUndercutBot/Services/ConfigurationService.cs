@@ -4,7 +4,12 @@ namespace SmartUndercutBot.Services;
 
 public sealed class ConfigurationService
 {
+    // Dragging a slider reports a change every frame, and the file holds every rule.
+    private static readonly TimeSpan EditSettleTime = TimeSpan.FromSeconds(1);
+
     private readonly IDalamudPluginInterface pluginInterface;
+    private readonly SettingsFileGuard file;
+    private DateTimeOffset? saveDueAt;
 
     public ConfigurationService(IDalamudPluginInterface pluginInterface)
     {
@@ -18,50 +23,64 @@ public sealed class ConfigurationService
         {
             // Handled below: an unreadable file is preserved, never silently replaced.
         }
-        PreserveSettingsFile(loaded is not null);
+        file = new SettingsFileGuard(pluginInterface.ConfigFile.FullName);
+        file.AfterLoad(loaded is not null);
         Current = loaded ?? new Configuration();
         var oldVersion = Current.Version;
         Current.Normalize();
-        if (Current.Version != oldVersion)
+        if (Current.Version != oldVersion && !file.IsUnreadable)
             pluginInterface.SavePluginConfig(Current);
     }
 
     public Configuration Current { get; }
 
-    /// <summary>Set when an existing settings file could not be loaded; the copy kept is named here.</summary>
-    public string? UnreadableSettingsCopy { get; private set; }
+    /// <summary>
+    /// An existing settings file could not be loaded. Defaults are in memory, nothing
+    /// is saved, and automation stays blocked until the file is restored or replaced.
+    /// </summary>
+    public bool SettingsUnreadable => file.IsUnreadable;
+
+    /// <summary>The dated copy kept of an unreadable settings file, when one could be made.</summary>
+    public string? UnreadableSettingsCopy => file.UnreadableCopy;
 
     public void Save()
     {
+        saveDueAt = null;
         Current.Normalize();
-        pluginInterface.SavePluginConfig(Current);
+        // Defaults saved over an unreadable file load happily next time, and the
+        // start after that replaces the good backup with them.
+        if (!file.IsUnreadable)
+            pluginInterface.SavePluginConfig(Current);
     }
 
     /// <summary>
-    /// The settings file holds every buying rule and every tracked cost floor. A file
-    /// that exists but did not load is not a new install: keep a dated copy before
-    /// defaults are saved over it. A file that did load is copied to <c>.bak</c> once
-    /// per start, so a bad edit or a damaged write can always be rolled back.
+    /// Apply an edit now and write it once the edits pause, so dragging a value does
+    /// not rewrite the whole settings file every frame.
     /// </summary>
-    private void PreserveSettingsFile(bool loaded)
+    public void SaveSoon()
     {
-        try
-        {
-            var file = pluginInterface.ConfigFile;
-            if (!file.Exists || file.Length == 0)
-                return;
-            if (loaded)
-            {
-                File.Copy(file.FullName, file.FullName + ".bak", overwrite: true);
-                return;
-            }
-            var copy = $"{file.FullName}.unreadable-{DateTime.Now:yyyyMMdd-HHmmss}";
-            File.Copy(file.FullName, copy, overwrite: false);
-            UnreadableSettingsCopy = copy;
-        }
-        catch (Exception)
-        {
-            // Best effort: a copy that cannot be made must not stop the plugin loading.
-        }
+        Current.Normalize();
+        saveDueAt = DateTimeOffset.UtcNow + EditSettleTime;
+    }
+
+    /// <summary>Called every frame: writes a settled edit.</summary>
+    public void Update()
+    {
+        if (saveDueAt is { } due && DateTimeOffset.UtcNow >= due)
+            Save();
+    }
+
+    /// <summary>Write an edit that has not settled yet. Used on shutdown.</summary>
+    public void Flush()
+    {
+        if (saveDueAt is not null)
+            Save();
+    }
+
+    /// <summary>Give up on the unreadable file and keep the settings now in memory.</summary>
+    public void ReplaceUnreadableSettings()
+    {
+        file.AcceptReplacement();
+        Save();
     }
 }

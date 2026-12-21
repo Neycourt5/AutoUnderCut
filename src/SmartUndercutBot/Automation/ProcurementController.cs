@@ -92,7 +92,6 @@ public sealed partial class ProcurementController : IDisposable
     private DateTimeOffset resumeStoppedRouteAt = DateTimeOffset.MaxValue;
     private int worldIndex;
     private int orderIndex;
-    private int inventoryBefore;
     private int lastScannedFreeSaleSlots = -1;
     private uint lastScannedBudget;
     private ProcurementRunMode runAfterScan;
@@ -159,6 +158,17 @@ public sealed partial class ProcurementController : IDisposable
     private readonly Func<PriceMemory>? priceMemory;
     private PortfolioAllocationSummary? portfolioSummary;
     private DateTimeOffset portfolioSummaryAt;
+    // Tracked position costs belong to one character's stock.
+    private readonly Func<ulong>? characterId;
+    // The last purchase handed to the game whose outcome is still open. It survives
+    // a stop, a disconnect and a plugin reload, so a stack that arrives afterwards is
+    // recorded at its real cost, and nothing new starts until it is settled.
+    private PendingPurchase? pendingPurchase;
+    private DateTimeOffset pendingPurchaseExpiresAt = DateTimeOffset.MaxValue;
+    // How long to keep looking for it once nothing is waiting on it any more.
+    private static readonly TimeSpan PendingPurchaseWatch = TimeSpan.FromMinutes(2);
+    // After a reload longer than this, bag and gil counts no longer say anything.
+    private static readonly TimeSpan PendingPurchaseMaximumAge = TimeSpan.FromMinutes(15);
 
     public ProcurementController(
         IFramework framework,
@@ -177,8 +187,10 @@ public sealed partial class ProcurementController : IDisposable
         AutomationLog log,
         TimeProvider? timeProvider = null,
         MarketDiscoveryService? discovery = null,
-        Func<PriceMemory>? priceMemory = null)
+        Func<PriceMemory>? priceMemory = null,
+        Func<ulong>? characterId = null)
     {
+        this.characterId = characterId;
         this.discovery = discovery;
         this.priceMemory = priceMemory;
         this.framework = framework;
@@ -199,6 +211,7 @@ public sealed partial class ProcurementController : IDisposable
         nextAutomaticScan = this.timeProvider.GetUtcNow().AddMinutes(configuration.Current.ProcurementIntervalMinutes);
         nextLiveStockHunt = this.timeProvider.GetUtcNow();
         lastDealHuntAt = this.timeProvider.GetUtcNow();
+        ResumePendingPurchase();
         framework.Update += OnFrameworkUpdate;
     }
 
@@ -306,6 +319,8 @@ public sealed partial class ProcurementController : IDisposable
         State = ProcurementState.Idle;
         detail = "Waiting for the retainer check and bag refill before shopping.";
     }
+    /// <summary>A purchase whose outcome is unknown. Nothing new starts until it is settled.</summary>
+    public PendingPurchase? UnconfirmedPurchase => State == ProcurementState.WaitingForPurchase ? null : pendingPurchase;
     public bool IsActive => State is not (ProcurementState.Idle or ProcurementState.PlanReady or ProcurementState.Completed or ProcurementState.Halted or ProcurementState.Faulted);
     public bool IsGuidedReviewPending => State == ProcurementState.AwaitingManualReview;
     public string CurrentGuidedWorld => IsGuidedReviewPending ? WorldName : string.Empty;
@@ -395,7 +410,7 @@ public sealed partial class ProcurementController : IDisposable
 
     private void StartScan(ProcurementRunMode mode)
     {
-        if (IsActive || IsStartBlocked?.Invoke() == true)
+        if (IsActive || IsStartBlocked?.Invoke() == true || WaitsForPendingPurchase())
             return;
         stockHuntScanning = false;
         priorityShopping = mode == ProcurementRunMode.AutomaticPurchase && configuration.Current.PriorityShoppingEnabled;
@@ -510,6 +525,9 @@ public sealed partial class ProcurementController : IDisposable
 
     private void Tick()
     {
+        if (pendingPurchase is not null && State != ProcurementState.WaitingForPurchase)
+            WatchPendingPurchase();
+
         if (State == ProcurementState.ScanningUniversalis)
         {
             PollScan();
@@ -531,7 +549,13 @@ public sealed partial class ProcurementController : IDisposable
         // Other steps must wait for a loaded character before touching game UI.
         if (!playerState.IsLoaded && State is not (ProcurementState.WaitingForWorld or ProcurementState.WaitingForHomeWorld))
         {
-            CheckTimeout("The character did not finish loading before the route timed out.");
+            // A connection lost between the request and the item arriving proves
+            // nothing either way, so it must not end in a stop that retries itself.
+            if (State == ProcurementState.WaitingForPurchase && timeProvider.GetUtcNow() >= deadline)
+                Halt($"PURCHASE OUTCOME UNKNOWN for {currentOrder?.ItemName ?? "the last order"}: the character disconnected " +
+                     "before it could be confirmed. Procurement stopped to prevent a duplicate buy; check your bags, then press Start.");
+            else
+                CheckTimeout("The character did not finish loading before the route timed out.");
             return;
         }
 
@@ -726,7 +750,7 @@ public sealed partial class ProcurementController : IDisposable
 
     private void StartLiveStockHunt()
     {
-        if (IsActive || IsStartBlocked?.Invoke() == true)
+        if (IsActive || IsStartBlocked?.Invoke() == true || WaitsForPendingPurchase())
             return;
         priorityShopping = false;
         if (!configuration.Current.AllowAutomaticPurchases)
@@ -826,6 +850,8 @@ public sealed partial class ProcurementController : IDisposable
 
     private void BeginExecution(ProcurementRunMode mode, bool preserveTrip = false)
     {
+        if (WaitsForPendingPurchase())
+            return;
         // The live tour reaches this after its scan, so returning silently would
         // leave the route dangling mid-state. Stop explicitly and retry later.
         if (IsStartBlocked?.Invoke() == true)
@@ -1597,9 +1623,27 @@ public sealed partial class ProcurementController : IDisposable
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: non-preferred spare-stock allowance is full; remaining gil and space are for preferred stock.");
             return;
         }
-        positionUnitsBeforePurchase = (ulong)CollectOwnedStock().Where(x => x.ItemId == live.ItemId)
-            .Sum(x => (long)x.Quantity);
-        inventoryBefore = market.GetInventoryCount(live.ItemId, live.IsHighQuality);
+        pendingPurchase = new()
+        {
+            ItemId = live.ItemId,
+            ItemName = currentOrder.ItemName,
+            IsHighQuality = live.IsHighQuality,
+            Quantity = live.Quantity,
+            UnitPrice = live.PricePerUnit,
+            BuyerTax = live.TotalTax,
+            World = WorldName,
+            ListingId = live.ListingId,
+            RetainerId = live.RetainerId,
+            TargetSalePrice = currentOrder.TargetSalePrice,
+            SalesPerDay = currentOrder.SalesPerDay,
+            CaptureShare = currentOrder.CaptureShare,
+            Tier = currentOrder.Tier,
+            UnitsBefore = market.GetInventoryCount(live.ItemId, live.IsHighQuality),
+            GilBefore = market.Gil,
+            PositionUnitsBefore = (ulong)HeldUnits(live.ItemId),
+            SubmittedAt = timeProvider.GetUtcNow(),
+        };
+        pendingPurchaseExpiresAt = DateTimeOffset.MaxValue;
         currentLiveListing = live;
         // Once submission begins, an exception cannot prove that the game did
         // not receive the request. Enter verification before crossing that boundary.
@@ -1607,6 +1651,7 @@ public sealed partial class ProcurementController : IDisposable
         Wait(ProcurementState.WaitingForPurchase, $"Waiting for {currentOrder.ItemName} to arrive in inventory.", 30);
         if (!market.SubmitPurchase(live))
         {
+            pendingPurchase = null;
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the live purchase request was rejected.");
             return;
         }
@@ -1614,16 +1659,16 @@ public sealed partial class ProcurementController : IDisposable
 
     private void PollPurchase()
     {
-        if (currentOrder is null || currentLiveListing is null)
+        if (currentOrder is null || currentLiveListing is null || pendingPurchase is not { } submitted)
         {
             Halt("PURCHASE OUTCOME UNKNOWN: purchase state was lost. Check inventory before restarting.");
             return;
         }
-        var count = market.GetInventoryCount(currentLiveListing.ItemId, currentLiveListing.IsHighQuality);
-        if (count < inventoryBefore + currentLiveListing.Quantity)
+        if (!submitted.HasArrived(market.GetInventoryCount(submitted.ItemId, submitted.IsHighQuality)))
         {
             if (market.PurchaseError is > 0 and var error)
             {
+                pendingPurchase = null;
                 SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: server rejected the purchase (error {error}).");
                 return;
             }
@@ -1641,45 +1686,11 @@ public sealed partial class ProcurementController : IDisposable
             return;
         }
 
-        var actual = currentOrder with
-        {
-            ListingId = currentLiveListing.ListingId,
-            RetainerId = currentLiveListing.RetainerId,
-            PricePerUnit = currentLiveListing.PricePerUnit,
-            Quantity = currentLiveListing.Quantity,
-        };
-        var buyRule = configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == actual.ItemId);
-        var pricingRule = configuration.Current.PerItemRules.TryGetValue(actual.ItemId, out var existingRule)
-            ? existingRule
-            : configuration.Current.GlobalRule.Clone();
-        // Use the server-provided buyer tax from the exact live listing. Store
-        // the rounded-up landed unit cost so repricing cannot sell below what
-        // this particular stack actually cost.
-        var purchaseCost = GetPurchaseCost(currentLiveListing);
-        var landedCostPerUnit = (uint)Math.Min(
-            PricingStrategyService.MaximumListingPrice,
-            (purchaseCost + actual.Quantity - 1) / actual.Quantity);
-        // Preserve manual floors. The automatic floor is recomputed independently.
-        // Unknown old quantities cannot safely justify lowering a legacy basis.
-        PositionCostPolicy.RecordPurchase(pricingRule, positionUnitsBeforePurchase,
-            actual.Quantity, purchaseCost,
-            repricing.LastKnownFreeSaleSlots.HasValue, configuration.Current.Fees);
-        actual = actual with
-        {
-            LandedCost = purchaseCost,
-            ExpectedProfit = (uint)Math.Clamp((decimal)configuration.Current.Fees.NetProceeds(actual.TargetSalePrice, actual.Quantity)
-                - purchaseCost, 0m, uint.MaxValue),
-            TargetSalePrice = Math.Max(actual.TargetSalePrice,
-                PositionCostPolicy.MinimumListingPrice(pricingRule, configuration.Current.Fees)),
-        };
-        // Listed in the size its buyers take, not the size it was bought in.
-        var stackSize = buyRule is null ? 99 : ResaleStockPolicy.ListingQuantity(buyRule, buyRule.ItemName, actual.TargetSalePrice);
-        ledger.RecordPurchase(actual, stackSize);
-        // Owned stock just changed, so the next cap check must not use the cache.
-        portfolioSummary = null;
-        configuration.Current.PerItemRules[actual.ItemId] = pricingRule;
+        pendingPurchase = null;
+        var actual = RecordConfirmedPurchase(currentOrder, submitted);
+        var purchaseCost = submitted.Cost;
+        var landedCostPerUnit = (purchaseCost + actual.Quantity - 1) / actual.Quantity;
         var sweep = CanSweepBargains(actual);
-        configuration.Save();
         gilSpent += (uint)Math.Min(purchaseCost, uint.MaxValue - gilSpent);
         confirmedPurchases++;
         // Bulk part-stack buys can legitimately take longer than 20 minutes. The
@@ -1709,6 +1720,103 @@ public sealed partial class ProcurementController : IDisposable
         if (!reuse && sessionPurchases > 1)
             EndListingSession(ListingSessionEndReason(actual, sweep));
         AdvanceOrder(repeatBargain: sweep, reuseSession: reuse);
+    }
+
+    /// <summary>
+    /// Everything that has to be remembered about stock that is now ours, whichever
+    /// way it was confirmed: what it cost, the floor that protects that cost, and the
+    /// queue that lists it. Uses the buyer tax from the exact listing bought.
+    /// </summary>
+    private ProcurementOrder RecordConfirmedPurchase(ProcurementOrder order, PendingPurchase bought)
+    {
+        var config = configuration.Current;
+        var buyRule = config.ProcurementRules.FirstOrDefault(x => x.ItemId == bought.ItemId);
+        var pricingRule = config.PerItemRules.TryGetValue(bought.ItemId, out var existingRule)
+            ? existingRule
+            : config.GlobalRule.Clone();
+        ClaimPositionCosts();
+        // Preserve manual floors. The automatic floor is recomputed independently.
+        // Unknown old quantities cannot safely justify lowering a legacy basis.
+        PositionCostPolicy.RecordPurchase(pricingRule, bought.PositionUnitsBefore,
+            bought.Quantity, bought.Cost, repricing.LastKnownFreeSaleSlots.HasValue && OwnsPositionCosts, config.Fees);
+        var actual = order with
+        {
+            ListingId = bought.ListingId,
+            RetainerId = bought.RetainerId,
+            PricePerUnit = bought.UnitPrice,
+            Quantity = bought.Quantity,
+            LandedCost = bought.Cost,
+            ExpectedProfit = (uint)Math.Clamp((decimal)config.Fees.NetProceeds(order.TargetSalePrice, bought.Quantity)
+                - bought.Cost, 0m, uint.MaxValue),
+            TargetSalePrice = Math.Max(order.TargetSalePrice,
+                PositionCostPolicy.MinimumListingPrice(pricingRule, config.Fees)),
+        };
+        // Listed in the size its buyers take, not the size it was bought in.
+        var stackSize = buyRule is null ? 99 : ResaleStockPolicy.ListingQuantity(buyRule, buyRule.ItemName, actual.TargetSalePrice);
+        ledger.RecordPurchase(actual, stackSize);
+        // Owned stock just changed, so the next cap check must not use the cache.
+        portfolioSummary = null;
+        config.PerItemRules[actual.ItemId] = pricingRule;
+        configuration.Save();
+        return actual;
+    }
+
+    /// <summary>
+    /// Keep looking for a purchase that was submitted before the route stopped.
+    ///
+    /// Only ever confirms: the request is never repeated and the route is never
+    /// restarted from here. If it does not show up while the character is loaded, it
+    /// is reported and dropped, because an old count proves less with every minute.
+    /// </summary>
+    private void WatchPendingPurchase()
+    {
+        if (pendingPurchase is not { } pending || !playerState.IsLoaded || !retainerListings.IsPlayerInventoryReady)
+            return;
+        var now = timeProvider.GetUtcNow();
+        if (pendingPurchaseExpiresAt == DateTimeOffset.MaxValue)
+            pendingPurchaseExpiresAt = now + PendingPurchaseWatch;
+        if (pending.IsProvenBy(market.GetInventoryCount(pending.ItemId, pending.IsHighQuality), market.Gil))
+        {
+            pendingPurchase = null;
+            RecordConfirmedPurchase(new(pending.ItemId, pending.ItemName, pending.ListingId, pending.RetainerId,
+                pending.World, 0, pending.UnitPrice, pending.Quantity, pending.IsHighQuality, pending.TargetSalePrice,
+                pending.UnitPrice, 0, 1, pending.SalesPerDay, Tier: pending.Tier, CaptureShare: pending.CaptureShare), pending);
+            log.Add(AutomationLogLevel.Information,
+                $"PURCHASED {pending.ItemName} x{pending.Quantity} on {pending.World} at {pending.UnitPrice:N0} gil each; " +
+                "confirmed after shopping had stopped. Its cost is tracked, and nothing was bought twice.");
+            if (State is ProcurementState.Halted && detail.StartsWith("PURCHASE OUTCOME UNKNOWN", StringComparison.Ordinal))
+                detail = $"The {pending.ItemName} purchase did arrive and its cost is recorded. Press Start to resume.";
+            return;
+        }
+        if (now < pendingPurchaseExpiresAt)
+            return;
+        pendingPurchase = null;
+        log.Add(AutomationLogLevel.Warning,
+            $"PURCHASE NOT CONFIRMED: {pending.ItemName} x{pending.Quantity} for {pending.Cost:N0} gil on {pending.World} never " +
+            "showed up. If you do find it in your bags, its cost is not tracked, so check its price before listing it.");
+    }
+
+    private bool WaitsForPendingPurchase()
+    {
+        if (pendingPurchase is not { } pending)
+            return false;
+        detail = $"Checking whether the last purchase ({pending.ItemName} x{pending.Quantity}) arrived before shopping again.";
+        return true;
+    }
+
+    /// <summary>Pick up a purchase that was still open when the plugin was last unloaded.</summary>
+    private void ResumePendingPurchase()
+    {
+        if (configuration.Current.UnconfirmedPurchase is not { } saved)
+            return;
+        configuration.Current.UnconfirmedPurchase = null;
+        configuration.Save();
+        if (timeProvider.GetUtcNow() - saved.SubmittedAt <= PendingPurchaseMaximumAge)
+            pendingPurchase = saved;
+        else
+            log.Add(AutomationLogLevel.Warning,
+                $"PURCHASE NOT CONFIRMED: {saved.ItemName} x{saved.Quantity} for {saved.Cost:N0} gil was still open when the " +
+                "plugin closed. If it is in your bags, its cost is not tracked, so check its price before listing it.");
     }
 
     /// <summary>
@@ -1827,9 +1935,6 @@ public sealed partial class ProcurementController : IDisposable
         return Math.Max(order.RequiredRoiPercent, PortfolioPolicy.RequiredRoiPercent(
             policy, rule is { PreferredStock: true } or { Consumable: true }, order.SalesPerDay, referenceValuePerSlot));
     }
-
-    private ulong positionUnitsBeforePurchase;
-
 
     private bool RetryListingRequest(string itemName)
     {
@@ -2111,7 +2216,8 @@ public sealed partial class ProcurementController : IDisposable
     {
         if (IsStartBlocked?.Invoke() == true || !configuration.Current.AllowAutomaticPurchases ||
             !configuration.Current.AutomaticProcurementEnabled || !retainerListings.IsRetainerListOpen ||
-            repricing.IsActive || repricing.RequiresManualRestart || !playerState.IsLoaded)
+            repricing.IsActive || repricing.RequiresManualRestart || !playerState.IsLoaded ||
+            WaitsForPendingPurchase())
             return;
 
         // Never buy against the fallback UI target before an actual retainer pass has
@@ -2334,18 +2440,19 @@ public sealed partial class ProcurementController : IDisposable
     private void ReconcilePositionCosts()
     {
         var config = configuration.Current;
-        if (!repricing.LastKnownFreeSaleSlots.HasValue || !config.ProcessAllRetainers)
+        // Bags that have not loaded, or another character's, look like sold stock.
+        if (!repricing.LastKnownFreeSaleSlots.HasValue || !config.ProcessAllRetainers ||
+            !retainerListings.IsPlayerInventoryReady || !OwnsPositionCosts)
             return;
-        var held = CollectOwnedStock()
-            .GroupBy(x => x.ItemId)
-            .ToDictionary(x => x.Key, x => (ulong)x.Sum(y => (long)y.Quantity));
+        ClaimPositionCosts();
+        var held = CollectHeldUnits();
         var changed = false;
         foreach (var (itemId, rule) in config.PerItemRules)
         {
             var tracked = rule.CostBasisUnits;
             if (tracked == 0)
                 continue;
-            var units = held.GetValueOrDefault(itemId);
+            var units = (ulong)held.GetValueOrDefault(itemId);
             if (units >= tracked)
                 continue;
             PositionCostPolicy.RecordSale(rule, (uint)(tracked - units));
@@ -2364,8 +2471,38 @@ public sealed partial class ProcurementController : IDisposable
             configuration.Save();
     }
 
-    // Personal sell-through collection is deferred. Inventory differences cannot
-    // identify confirmed sales; keep the experimental observer isolated from runtime.
+    /// <summary>
+    /// Units of every item held for trade, listed or in the bags, whatever its rule
+    /// says now. <see cref="CollectOwnedStock"/> leaves out lines that are switched
+    /// off or being sold off, and judging cost by it forgot what that stock had cost
+    /// the moment its rule was unticked. Personal reserves are not for sale and stay
+    /// out of the traded cost, as they always have.
+    /// </summary>
+    private Dictionary<uint, long> CollectHeldUnits()
+    {
+        var config = configuration.Current;
+        var bags = retainerListings.ReadBagListingCandidates()
+            .GroupBy(x => (x.ItemId, x.IsHighQuality))
+            .Select(x => (x.Key.ItemId, Quantity: Math.Max(0L, x.Sum(y => (long)y.Quantity) - ResaleStockPolicy.BagReserve(
+                config.ProcurementRules.FirstOrDefault(r => r.ItemId == x.Key.ItemId), x.First().ItemName,
+                (uint)Math.Max(0, config.BagListingReservePerItem)))));
+        return repricing.ListedStock.Select(x => (x.ItemId, Quantity: (long)x.Quantity)).Concat(bags)
+            .GroupBy(x => x.ItemId)
+            .ToDictionary(x => x.Key, x => x.Sum(y => y.Quantity));
+    }
+
+    private long HeldUnits(uint itemId) => CollectHeldUnits().GetValueOrDefault(itemId);
+
+    // The tracked costs are one set for the whole settings file. Another character's
+    // empty bags must neither clear them nor pull their average down.
+    private bool OwnsPositionCosts => configuration.Current.PositionCostCharacter == 0 ||
+        characterId?.Invoke() is null or 0 || configuration.Current.PositionCostCharacter == characterId();
+
+    private void ClaimPositionCosts()
+    {
+        if (configuration.Current.PositionCostCharacter == 0 && characterId?.Invoke() is > 0 and var id)
+            configuration.Current.PositionCostCharacter = id;
+    }
 
     /// <summary>
     /// Tier a holding we already own. Profit is sunk on owned stock, so only the
@@ -2653,8 +2790,15 @@ public sealed partial class ProcurementController : IDisposable
     public void Dispose()
     {
         framework.Update -= OnFrameworkUpdate;
+        if (pendingPurchase is not null)
+        {
+            configuration.Current.UnconfirmedPurchase = pendingPurchase;
+            configuration.Save();
+            pendingPurchase = null;
+        }
         cancellation?.Cancel();
         cancellation?.Dispose();
+        cancellation = null;
         if (activeRunMode != ProcurementRunMode.None)
             lifestream.Abort();
         vnavmesh.Stop();

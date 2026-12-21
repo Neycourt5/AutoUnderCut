@@ -1,0 +1,92 @@
+using SmartUndercutBot.Services;
+using Xunit;
+
+namespace SmartUndercutBot.Core.Tests;
+
+/// <summary>
+/// The settings file holds every buying rule and tracked cost floor. One that will
+/// not load must survive any number of restarts, together with its last good backup.
+/// </summary>
+public sealed class SettingsAndCleanupTests : IDisposable
+{
+    private readonly string directory = Directory.CreateTempSubdirectory("sub-settings-").FullName;
+    private string SettingsFile => Path.Combine(directory, "SmartUndercutBot.json");
+
+    [Fact]
+    public void AnUnreadableFileKeepsItsBackupAndItsBlockAcrossRestarts()
+    {
+        File.WriteAllText(SettingsFile, "good settings");
+        Load(readable: true);
+        Assert.Equal("good settings", File.ReadAllText(SettingsFile + ".bak"));
+
+        File.WriteAllText(SettingsFile, "{ damaged");
+        for (var restart = 0; restart < 3; restart++)
+        {
+            var guard = Load(readable: false, restart);
+            Assert.True(guard.IsUnreadable);
+            // The service saves only when the guard allows it; saving defaults here is
+            // what used to make the next start look healthy and lose the backup.
+            if (!guard.IsUnreadable)
+                File.WriteAllText(SettingsFile, "defaults");
+        }
+
+        Assert.Equal("{ damaged", File.ReadAllText(SettingsFile));
+        Assert.Equal("good settings", File.ReadAllText(SettingsFile + ".bak"));
+    }
+
+    [Fact]
+    public void AnUnreadableFileIsKeptAsADatedCopy()
+    {
+        File.WriteAllText(SettingsFile, "{ damaged");
+        var guard = Load(readable: false);
+        Assert.Equal("{ damaged", File.ReadAllText(guard.UnreadableCopy!));
+    }
+
+    [Fact]
+    public void AFirstStartWithoutAFileIsNotADamagedOne()
+    {
+        var guard = Load(readable: false);
+        Assert.False(guard.IsUnreadable);
+        Assert.Empty(Directory.GetFiles(directory));
+    }
+
+    [Fact]
+    public void ChoosingDefaultsUnblocksButLeavesTheOldFilesOnDisk()
+    {
+        File.WriteAllText(SettingsFile, "good settings");
+        Load(readable: true);
+        File.WriteAllText(SettingsFile, "{ damaged");
+        var guard = Load(readable: false);
+        guard.AcceptReplacement();
+
+        Assert.False(guard.IsUnreadable);
+        Assert.True(File.Exists(guard.UnreadableCopy));
+        Assert.Equal("good settings", File.ReadAllText(SettingsFile + ".bak"));
+    }
+
+    [Fact]
+    public void CleanupRunsEveryStepNewestFirstEvenWhenOneFails()
+    {
+        var order = new List<string>();
+        var failures = new List<string>();
+        var cleanup = new CleanupStack();
+        cleanup.Add("first", () => order.Add("first"));
+        cleanup.Add("broken", () => throw new InvalidOperationException("boom"));
+        cleanup.Add("last", () => order.Add("last"));
+
+        cleanup.Run((name, _) => failures.Add(name));
+        cleanup.Run((name, _) => failures.Add(name));
+
+        Assert.Equal(["last", "first"], order);
+        Assert.Equal(["broken"], failures);
+    }
+
+    private SettingsFileGuard Load(bool readable, int restart = 0)
+    {
+        var guard = new SettingsFileGuard(SettingsFile, () => new DateTime(2026, 1, 1).AddMinutes(restart));
+        guard.AfterLoad(readable);
+        return guard;
+    }
+
+    public void Dispose() => Directory.Delete(directory, recursive: true);
+}

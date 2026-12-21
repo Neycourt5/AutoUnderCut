@@ -223,6 +223,13 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public Dictionary<string, SellThroughObservation> SellThrough { get; set; } = [];
     public Dictionary<uint, PricingRule> PerItemRules { get; set; } = [];
+    /// <summary>The character whose stock the tracked costs in <see cref="PerItemRules"/> describe.</summary>
+    public ulong PositionCostCharacter { get; set; }
+    /// <summary>
+    /// A purchase the game had not confirmed when the plugin was unloaded. Checked once
+    /// at the next start, so a stack that did arrive still gets its real cost.
+    /// </summary>
+    public PendingPurchase? UnconfirmedPurchase { get; set; }
 
     public PricingRule GetEffectiveRule(uint itemId) =>
         PerItemRules.TryGetValue(itemId, out var rule) ? rule.Clone() : GlobalRule.Clone();

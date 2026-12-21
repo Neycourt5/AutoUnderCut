@@ -99,8 +99,11 @@ public sealed partial class DashboardWindow : Window
             ImGui.EndTabItem();
         }
         ImGui.EndTabBar();
-        if (configurationDirty)
-            SaveConfiguration();
+        if (!configurationDirty)
+            return;
+        // Edits apply at once and are written when they pause, not once per frame.
+        configurationDirty = false;
+        configuration.SaveSoon();
     }
 
     private void DrawRunControls()
@@ -111,12 +114,9 @@ public sealed partial class DashboardWindow : Window
             : running ? new Vector4(0.35f, 0.85f, 0.65f, 1f) : new Vector4(0.75f, 0.75f, 0.75f, 1f),
             attention ? "Paused - check the message below"
                 : running ? "All automation: ON" : "All automation: OFF");
-        if (configuration.UnreadableSettingsCopy is { } unreadable)
-            ImGui.TextColored(new Vector4(1f, 0.35f, 0.35f, 1f),
-                "Your settings file could not be loaded, so automation will not start: defaults have no cost floors " +
-                $"and would undercut stock below cost. The original was kept as {unreadable}. Restore it (or SmartUndercutBot.json.bak) " +
-                "with the game closed, then reload the plugin.");
-        ImGui.BeginDisabled(stockAutomation.StartIssue is not null || configuration.UnreadableSettingsCopy is not null);
+        if (configuration.SettingsUnreadable)
+            DrawUnreadableSettings();
+        ImGui.BeginDisabled(stockAutomation.StartIssue is not null || configuration.SettingsUnreadable);
         if (ImGui.Button("Start all automation"))
             stockAutomation.Start();
         ImGui.EndDisabled();
@@ -125,6 +125,23 @@ public sealed partial class DashboardWindow : Window
             stockAutomation.Stop();
         if (!stockAutomation.IsBusy && stockAutomation.StartIssue is { } issue)
             ImGui.TextWrapped(issue);
+    }
+
+    private void DrawUnreadableSettings()
+    {
+        ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(1f, 0.35f, 0.35f, 1f));
+        ImGui.TextWrapped("Your settings file could not be loaded, so automation will not start: the defaults know nothing about " +
+            "what your stock cost and would sell it below cost. Nothing is saved until you decide. To get your settings back, " +
+            "close the game, copy SmartUndercutBot.json.bak over SmartUndercutBot.json, then start the game again." +
+            (configuration.UnreadableSettingsCopy is { } copy ? $" The unreadable file was kept as {copy}." : string.Empty));
+        ImGui.PopStyleColor();
+        var confirmed = ImGui.GetIO().KeyCtrl;
+        ImGui.BeginDisabled(!confirmed);
+        if (ImGui.Button("Give up on the old settings and start from defaults"))
+            configuration.ReplaceUnreadableSettings();
+        ImGui.EndDisabled();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip("Hold Ctrl and click. Item rules, limits and tracked costs start from scratch.\nThe unreadable file and the last good backup stay on disk.");
     }
 
     private void DrawHome()

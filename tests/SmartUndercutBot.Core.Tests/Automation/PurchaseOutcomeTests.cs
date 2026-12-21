@@ -1,0 +1,179 @@
+using SmartUndercutBot.Automation;
+using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
+using Xunit;
+using Route = SmartUndercutBot.Core.Tests.Automation.ProcurementControllerTests.Route;
+
+namespace SmartUndercutBot.Core.Tests.Automation;
+
+/// <summary>
+/// A purchase request leaves the plugin a few seconds before the game confirms it.
+/// Whatever interrupts those seconds, the purchase is never repeated and its cost is
+/// never lost.
+/// </summary>
+public sealed class PurchaseOutcomeTests
+{
+    private const uint Cost = 1_000 * 99 + 4_950;
+
+    [Fact]
+    public void ADisconnectWhileAPurchaseIsPendingStaysStopped()
+    {
+        using var run = new Route();
+        run.Config.Current.EnableStockAutomation();
+        run.ReachPurchase();
+        run.Game.IsLoaded = false;
+        run.Tick(40);
+        Assert.Contains("OUTCOME UNKNOWN", run.Controller.Status.Detail);
+        Assert.True(run.Controller.RequiresManualRestart);
+
+        run.Game.IsLoaded = run.Game.BellOpen = true;
+        for (var i = 0; i < 20; i++) run.Tick(600);
+        Assert.Equal(ProcurementState.Halted, run.Controller.State);
+        Assert.Equal(1, run.Game.Purchases);
+    }
+
+    [Fact]
+    public void AStackThatArrivesAfterAStopIsRecordedAtItsRealCost()
+    {
+        using var run = new Route();
+        run.ReachPurchase();
+        run.Controller.Halt();
+        Arrive(run);
+        run.Tick(1);
+
+        Assert.Equal(1_050u, run.Config.Current.PerItemRules[1].CostBasis);
+        Assert.Equal(99u, run.Config.Current.PerItemRules[1].CostBasisUnits);
+        Assert.Equal(99u, run.Ledger.Snapshot().Single().PendingQuantity);
+        Assert.Equal(ProcurementState.Halted, run.Controller.State);
+        Assert.Equal(1, run.Game.Purchases);
+    }
+
+    [Fact]
+    public void AStackThatArrivesAfterADisconnectIsRecordedButDoesNotRestartShopping()
+    {
+        using var run = new Route();
+        run.Config.Current.EnableStockAutomation();
+        run.ReachPurchase();
+        run.Game.IsLoaded = false;
+        run.Tick(40);
+        Arrive(run);
+        run.Game.IsLoaded = run.Game.BellOpen = true;
+        run.Tick(1);
+
+        Assert.Equal(1_050u, run.Config.Current.PerItemRules[1].CostBasis);
+        Assert.Contains("did arrive", run.Controller.Status.Detail);
+        run.Tick(3_600);
+        Assert.True(run.Controller.RequiresManualRestart);
+        Assert.Equal(1, run.Game.Purchases);
+    }
+
+    [Fact]
+    public void StockMovedIntoTheBagsAfterAStopIsNotMistakenForThePurchase()
+    {
+        using var run = new Route();
+        run.ReachPurchase();
+        run.Controller.Halt();
+        run.Game.Inventory += 99; // the same item from a retainer: no gil left the wallet
+        for (var i = 0; i < 5; i++) run.Tick(60);
+
+        Assert.False(run.Config.Current.PerItemRules.ContainsKey(1));
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("PURCHASE NOT CONFIRMED"));
+    }
+
+    [Fact]
+    public void NothingNewIsBoughtUntilThePurchaseIsSettled()
+    {
+        using var run = new Route();
+        run.ReachPurchase();
+        run.Controller.Halt();
+        run.Controller.ResumeAutomatic();
+        run.Controller.RunNow();
+        Assert.False(run.Controller.IsActive);
+        Assert.Contains("last purchase", run.Controller.Status.Detail);
+
+        run.Tick();
+        run.Tick(121); // never arrived: reported, dropped, and shopping may start again
+        run.Controller.RunNow();
+        Assert.True(run.Controller.IsActive);
+    }
+
+    [Fact]
+    public void AReloadRightAfterAPurchaseStillFindsIt()
+    {
+        using var run = new Route();
+        run.ReachPurchase();
+        run.Controller.Dispose();
+        Assert.NotNull(run.Config.Current.UnconfirmedPurchase);
+        Arrive(run);
+
+        using var reloaded = Reload(run);
+        run.Tick(5);
+        Assert.Equal(1_050u, run.Config.Current.PerItemRules[1].CostBasis);
+        Assert.Null(run.Config.Current.UnconfirmedPurchase);
+        Assert.Equal(1, run.Game.Purchases);
+        Assert.False(reloaded.IsActive);
+    }
+
+    [Fact]
+    public void AnOldOpenPurchaseIsReportedRatherThanGuessedAt()
+    {
+        using var run = new Route();
+        run.ReachPurchase();
+        run.Controller.Dispose();
+        Arrive(run);
+        run.Tick(3_600);
+        using var reloaded = Reload(run);
+        run.Tick(5);
+
+        Assert.False(run.Config.Current.PerItemRules.ContainsKey(1));
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("PURCHASE NOT CONFIRMED"));
+    }
+
+    [Theory]
+    [InlineData("disabled")]
+    [InlineData("sell off")]
+    public void SwitchingALineOffKeepsTheCostOfTheStockStillInTheBags(string change)
+    {
+        using var run = new Route();
+        run.Game.Inventory = 300;
+        run.Config.Current.PerItemRules[1] = new() { CostBasis = 1_500, CostBasisUnits = 200, AcquisitionFloor = 1_579 };
+        run.Config.Current.ProcurementRules.Add(new() { ItemId = 2, ItemName = "Something else" });
+        var rule = run.Config.Current.ProcurementRules.Single(x => x.ItemId == 1);
+        if (change == "disabled") rule.Enabled = false; else rule.LiquidateOnly = true;
+        run.Controller.RunNow();
+
+        Assert.Equal(1_500u, run.Config.Current.PerItemRules[1].CostBasis);
+        Assert.Equal(200u, run.Config.Current.PerItemRules[1].CostBasisUnits);
+    }
+
+    [Fact]
+    public void StockThatReallyLeftStillRetiresItsCost()
+    {
+        using var run = new Route();
+        run.Config.Current.PerItemRules[1] = new() { CostBasis = 1_500, CostBasisUnits = 200 };
+        run.Controller.RunNow();
+        Assert.Equal(0u, run.Config.Current.PerItemRules[1].CostBasis);
+    }
+
+    [Fact]
+    public void AnotherCharactersEmptyBagsDoNotClearTheTrackedCosts()
+    {
+        using var run = new Route();
+        run.Config.Current.PerItemRules[1] = new() { CostBasis = 1_500, CostBasisUnits = 200 };
+        run.Config.Current.PositionCostCharacter = 7;
+        run.Controller.Dispose();
+        using var other = Reload(run, character: 8);
+        other.RunNow();
+        Assert.Equal(1_500u, run.Config.Current.PerItemRules[1].CostBasis);
+    }
+
+    private static void Arrive(Route run)
+    {
+        run.Game.Inventory += 99;
+        run.Game.Gil -= Cost;
+    }
+
+    private static ProcurementController Reload(Route run, ulong character = 7) => new(
+        run.Game, run.Game, run.Game, run.Game, run.Game, new ProcurementPlannerService(), run.Game, run.Game,
+        run.Game, run.Game, run.Ledger, run.Repricing, run.Config, run.Log, run.Game.Clock, characterId: () => character);
+}

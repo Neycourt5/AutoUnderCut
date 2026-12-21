@@ -1,4 +1,65 @@
-# Current: Phase 2, the user's nine decisions (v1.0.0.77)
+# Current: independent review, realized profit and trip economics (v1.0.0.78)
+
+Started 2026-12-21 on branch `feat/realized-profit-and-trip-economics`. The user asked for an independent engineering and economic review of v1.0.0.77, the worthwhile improvements implemented and tested, and a release. Rules for this pass: preserve the financial safeguards and approved trading rules; anything that would relax one ships switched off, with its evidence; keep logs, prices paid, character and retainer names out of the repository; never run live game actions during development.
+
+## Baseline
+
+- v1.0.0.77 at 49eab01: 629 of 629 tests pass, Release build has 0 warnings and 0 errors.
+- The newest session logs come from v1.0.0.73. v74 to v77 have never run in game, so sale tracking, price memory, targeted trips, the 9-listing cap and the v45/v46 migrations are all unproven live. "Before" in every comparison means v77 code, not v73 logs.
+
+## What the evidence says
+
+Historical (v73 session logs, aggregates only):
+
+- Retainer gil collected matches the asking prices exactly at a 3% seller fee and at no other whole percentage. The plugin assumed 5% throughout: `TryReadSellerFeePercent` has never read a value.
+- Repricing was paused for 59 to 91% of the time by eight full circuits of 61 to 134 minutes, 9 to 12 of them spent on the home scan alone.
+- A listing at the front was undercut about once an hour and sold about once a day; a listing behind sold about half as often (small samples).
+- Realized profit per item cannot be recovered from those logs. No sale carries its cost, and offline sales leave no line at all. Only cash totals can be reported.
+
+Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
+
+- The six core lines have no listing that clears 20% net right now. The margin bars are not what limits profit; the narrow list of traded lines is.
+- The resale anchor on the main planning path is close to unbiased (median error +0.1% over three days). It needs a guard on thin boards, not a redesign.
+- Current seller fees by city: Limsa, Gridania and Ul'dah 5%, Ishgard and Tuliyollal 3%, Kugane, Crystarium and Old Sharlayan 0%.
+- Seeded dyes and materia buy lots of at most 20 units, yet a lot must earn 25,000 gil. For cheap units both cannot be true.
+
+## Ranked findings
+
+| # | Finding | Impact | Confidence | Status |
+|---|---|---|---|---|
+| 1 | Realized profit does not exist anywhere: no sale is matched to its cost, no trip is judged against its forecast | High | Certain | open |
+| 2 | The trip gate counts stock the planner refuses (coverage, lots, slots, rules), so a trip can repeat for up to 24 h and buy nothing | High | Certain in code | open |
+| 3 | Stock over the 9-listing cap still counts as filling free slots, so nothing else is bought for them | High | Certain in code | open |
+| 4 | Seller fee assumed at 5% when 3% was charged: floors about 2% too high, returns understated | High | Exact match | open |
+| 5 | Home is read twice per trip, for every line, whatever the trip is for | High | Logs and code | open |
+| 6 | A disconnect while a purchase is pending resumes shopping by itself; a stop right after a submit loses the record | Safety | Certain in code | open |
+| 7 | Disabling or retiring a line erases the cost of stock still in the bags | Safety | Certain in code | open |
+| 8 | An unreadable settings file is overwritten with defaults, and the next start replaces the good backup | Safety | Certain in code | open |
+| 9 | Lines that sell badly never lower their assumed 30% share, so the weakest lines stay oversized | Medium | Certain in code | open |
+| 10 | Dye and materia lot size contradicts the 25,000 gil lot minimum | Medium | Certain in code | open |
+| 11 | Lots are counted where listings are meant (slot limit, tier and spare-stock limits) | Medium | Certain in code | open |
+| 12 | Refused world transfers, dead boards and failures away from home each idle for ten minutes | Medium | Logs and code | open |
+| 13 | Rows already bought, or gone from a board, keep attracting trips | Medium | Certain in code | open |
+| 14 | A lost price write is not retried until the next pass (18 seen in the logs) | Medium | Logs | open |
+| 15 | Whole-bag scans every frame, disk flushes per repriced row, a config save per drag frame | Medium | Certain in code | open |
+| 16 | Discovered lines the player removes come back; sizes edited by hand are overwritten | Medium | Certain in code | open |
+| 17 | The dashboard presents estimated wealth change as income, and describes behavior that no longer exists | Medium | Certain in code | open |
+
+## Work checklist
+
+- [ ] A. Safety: findings 6, 7, 8, plus an exception-safe plugin start and stop.
+- [ ] B. Trade ledger: purchases, sales matched to cost, trips, listing age, measured seller fee per town (1, 4).
+- [ ] C. Trips: one Core policy shared by the gate and the route, home leg limited to the trip's lines, quick recovery (2, 5, 12, 13).
+- [ ] D. Buying: slot accounting, cap-aware bag stock, lot sizes, thin boards, learned share (3, 9, 10, 11).
+- [ ] E. Repricing: one bounded write retry (14).
+- [ ] F. Optional strategies, off by default, each with evidence.
+- [ ] G. Simulator: v77 Core against the new Core on identical synthetic markets, several seeds.
+- [ ] H. Performance (15) and discovery edits (16).
+- [ ] I. Dashboard around realized profit (17).
+- [ ] J. Validation: full suite, migration on a copy of the live settings, independent review of this change.
+- [ ] K. Release per AGENTS.md.
+
+# Completed: Phase 2, the user's nine decisions (v1.0.0.77)
 
 On 2026-11-01 the user answered the decision list from the review with "All recommendations". Each decision is implemented as recommended in the review report; the shipped values are listed below.
 

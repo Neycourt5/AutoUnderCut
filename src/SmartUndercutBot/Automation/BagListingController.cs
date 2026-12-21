@@ -99,6 +99,9 @@ public sealed class BagListingController : IDisposable
         framework.Update += OnFrameworkUpdate;
     }
 
+    /// <summary>Set while nothing may be listed at all, such as after an unreadable settings file.</summary>
+    public Func<bool>? IsStartBlocked { get; set; }
+
     public BagListingStatus Status { get; private set; } = new(BagListingState.Idle,
         "Only curated HQ raid consumables are eligible for automatic listing.");
     public IReadOnlyList<BagListingCandidate> Candidates => candidates;
@@ -140,7 +143,7 @@ public sealed class BagListingController : IDisposable
 
     public void PrepareAutomaticRun()
     {
-        if (IsBusy)
+        if (IsBusy || IsStartBlocked?.Invoke() == true)
             return;
         if (!retainerListings.IsRetainerListOpen)
         {
@@ -210,7 +213,7 @@ public sealed class BagListingController : IDisposable
 
     public bool List(BagListingCandidate candidate, uint quantity, uint unitPrice)
     {
-        if (IsBusy || automation.IsActive || procurement.IsActive)
+        if (IsBusy || automation.IsActive || procurement.IsActive || IsStartBlocked?.Invoke() == true)
             return false;
         if (!retainerListings.TryListBagItem(candidate, quantity, unitPrice, out pending, out var message) ||
             pending is null)

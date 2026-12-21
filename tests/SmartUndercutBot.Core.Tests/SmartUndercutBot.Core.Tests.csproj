@@ -13,6 +13,8 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Exercise the production state machine without loading native game code. -->
+    <Compile Include="../../src/SmartUndercutBot/Services/SettingsFileGuard.cs" Link="Production/SettingsFileGuard.cs" />
+    <Compile Include="../../src/SmartUndercutBot/Services/CleanupStack.cs" Link="Production/CleanupStack.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/PortfolioCacheService.cs" Link="Production/PortfolioCacheService.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/WealthHistoryService.cs" Link="Production/WealthHistoryService.cs" />
     <Compile Include="../../src/SmartUndercutBot/Automation/AutomationController.cs" Link="Production/AutomationController.cs" />

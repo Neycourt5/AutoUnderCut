@@ -29,6 +29,9 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] private static IChatGui ChatGui { get; set; } = null!;
 
     private readonly WindowSystem windowSystem = new("SmartUndercutBot");
+    // Every finished start-up step registers how to undo itself. A constructor that
+    // throws half way, and a shutdown step that fails, both still undo the rest.
+    private readonly CleanupStack cleanup = new();
     private readonly ConfigurationService configuration;
     private readonly MarketDataService marketData;
     private readonly MarketPurchaseService marketPurchase;
@@ -49,38 +52,154 @@ public sealed class Plugin : IDalamudPlugin
 
     public Plugin()
     {
-        configuration = new ConfigurationService(PluginInterface);
-        var automationLog = new AutomationLog(PluginLog,
-            Path.Combine(PluginInterface.ConfigDirectory.FullName, "logs"));
-        automationLog.Add(AutomationLogLevel.Information,
-            $"Session log: {automationLog.SessionFilePath ?? "disabled"}");
-        if (configuration.UnreadableSettingsCopy is { } unreadable)
-            automationLog.Add(AutomationLogLevel.Error,
-                $"The settings file could not be loaded, so defaults are in use. The original was kept as {unreadable}.");
-        priceMemory = new PriceMemoryService(PluginInterface.ConfigDirectory.FullName,
-            () => PlayerState.IsLoaded ? PlayerState.ContentId : 0, automationLog);
-        var procurementLedger = new ProcurementLedger();
-        marketData = new MarketDataService(MarketBoard, configuration);
-        var retainerListings = new RetainerListingService(ClientState, ObjectTable, GameGui, DataManager);
-        var pricingStrategy = new PricingStrategyService();
-        automation = new AutomationController(
-            Framework,
-            retainerListings,
-            marketData,
-            pricingStrategy,
-            new PortfolioValuationService(),
-            configuration,
-            procurementLedger,
-            automationLog,
-            portfolioCache: new PortfolioCacheService(PluginInterface.ConfigDirectory.FullName,
+        try
+        {
+            configuration = new ConfigurationService(PluginInterface);
+            cleanup.Add("settings", configuration.Flush);
+            var automationLog = new AutomationLog(PluginLog,
+                Path.Combine(PluginInterface.ConfigDirectory.FullName, "logs"));
+            automationLog.Add(AutomationLogLevel.Information,
+                $"Session log: {automationLog.SessionFilePath ?? "disabled"}");
+            if (configuration.SettingsUnreadable)
+                automationLog.Add(AutomationLogLevel.Error,
+                    "The settings file could not be loaded, so defaults are in use and nothing is saved over it. " +
+                    $"The original was kept{(configuration.UnreadableSettingsCopy is { } copy ? $" as {copy}" : string.Empty)}.");
+            priceMemory = cleanup.Track(new PriceMemoryService(PluginInterface.ConfigDirectory.FullName,
                 () => PlayerState.IsLoaded ? PlayerState.ContentId : 0, automationLog));
-        universalis = new UniversalisService(PlayerState, DataManager, automationLog);
-        marketStatistics = new SaddlebagStatisticsProvider(
-            () => configuration.Current.MarketDiscoveryEnabled,
-            () => configuration.Current.MarketDiscoveryRegion,
-            automationLog);
-        marketDiscovery = new MarketDiscoveryService(
-            marketStatistics, universalis.LookupItem, configuration, automationLog);
+            var procurementLedger = new ProcurementLedger();
+            marketData = cleanup.Track(new MarketDataService(MarketBoard, configuration));
+            var retainerListings = new RetainerListingService(ClientState, ObjectTable, GameGui, DataManager);
+            var pricingStrategy = new PricingStrategyService();
+            automation = cleanup.Track(new AutomationController(
+                Framework,
+                retainerListings,
+                marketData,
+                pricingStrategy,
+                new PortfolioValuationService(),
+                configuration,
+                procurementLedger,
+                automationLog,
+                portfolioCache: new PortfolioCacheService(PluginInterface.ConfigDirectory.FullName,
+                    () => PlayerState.IsLoaded ? PlayerState.ContentId : 0, automationLog)));
+            universalis = cleanup.Track(new UniversalisService(PlayerState, DataManager, automationLog));
+            marketStatistics = cleanup.Track(new SaddlebagStatisticsProvider(
+                () => configuration.Current.MarketDiscoveryEnabled,
+                () => configuration.Current.MarketDiscoveryRegion,
+                automationLog));
+            marketDiscovery = new MarketDiscoveryService(
+                marketStatistics, universalis.LookupItem, configuration, automationLog);
+            SeedRules(automationLog);
+            taskbarAttention = cleanup.Track(new TaskbarAttentionService());
+            marketPurchase = cleanup.Track(new MarketPurchaseService(
+                ObjectTable, GameGui, DataManager, automationLog, MarketBoard, Interop));
+            procurement = cleanup.Track(new ProcurementController(
+                Framework,
+                PlayerState,
+                CommandManager,
+                retainerListings,
+                universalis,
+                new ProcurementPlannerService(),
+                marketPurchase,
+                new VnavmeshService(PluginInterface),
+                new LifestreamService(PluginInterface),
+                taskbarAttention,
+                procurementLedger,
+                automation,
+                configuration,
+                automationLog,
+                discovery: marketDiscovery,
+                priceMemory: () => priceMemory.Memory,
+                characterId: () => PlayerState.IsLoaded ? PlayerState.ContentId : 0));
+            bagListing = cleanup.Track(new BagListingController(
+                Framework,
+                CommandManager,
+                PlayerState,
+                retainerListings,
+                universalis,
+                pricingStrategy,
+                configuration,
+                procurementLedger,
+                automation,
+                procurement,
+                automationLog));
+            // Defaults carry no cost floors: running on them after a settings file failed
+            // to load would undercut purchased stock below cost. Nothing starts until the
+            // user has restored that file or chosen to replace it.
+            automation.IsStartBlocked = () => procurement.IsActive || bagListing.IsBusy || configuration.SettingsUnreadable;
+            procurement.IsStartBlocked = () => automation.IsActive || bagListing.IsBusy || bagListing.IsAutomaticRunDue ||
+                                               configuration.SettingsUnreadable;
+            bagListing.IsStartBlocked = () => configuration.SettingsUnreadable;
+            stockAutomation = new StockAutomationController(configuration, automation, procurement, bagListing);
+            automation.ReadBagPortfolio = () => EstimateBagPortfolio(retainerListings);
+            automation.CanRefreshPortfolioInventory = () => PlayerState.IsLoaded && !bagListing.IsBusy;
+            wealthHistory = cleanup.Track(new WealthHistoryService(Framework, automation.PortfolioSnapshot, automationLog,
+                PluginInterface.ConfigDirectory.FullName,
+                characterId: () => PlayerState.IsLoaded ? PlayerState.ContentId : 0,
+                canRecord: () => retainerListings.IsPlayerInventoryReady && !automation.IsActive && !bagListing.IsBusy));
+            marketScan = cleanup.Track(new MarketScanService(
+                new MarketScanSource(universalis, marketStatistics),
+                configuration,
+                () => priceMemory.Memory,
+                HomeWorldName,
+                () => automation.KnownRetainerNames,
+                () => retainerListings.OwnedRetainerIds,
+                universalis.LookupItem,
+                universalis.ResolveWorldName,
+                automationLog,
+                offerLines: marketDiscovery.Offer));
+            retainerSales = cleanup.Track(new RetainerSaleService(
+                ChatGui,
+                configuration,
+                () => priceMemory.Memory,
+                () => automation.KnownListings.Select(x => (x.ItemId, x.IsHighQuality, x.Quantity, x.AskingUnitPrice)),
+                universalis.LookupItem,
+                automationLog));
+            retainerSales.SaleRecorded += OnSaleRecorded;
+            cleanup.Add("sale events", () => retainerSales.SaleRecorded -= OnSaleRecorded);
+            Framework.Update += OnFrameworkUpdate;
+            cleanup.Add("framework update", () => Framework.Update -= OnFrameworkUpdate);
+            dashboard = new DashboardWindow(
+                configuration, automation, procurement, bagListing, universalis, procurementLedger, marketData,
+                automationLog, stockAutomation, wealthHistory, priceMemory, marketScan);
+            guidedProcurement = new GuidedProcurementWindow(procurement);
+            automation.RetainerInterfaceOpened += OnRetainerInterfaceOpened;
+            cleanup.Add("retainer window event", () => automation.RetainerInterfaceOpened -= OnRetainerInterfaceOpened);
+            procurement.GuidedReviewRequested += OnGuidedReviewRequested;
+            cleanup.Add("guided review event", () => procurement.GuidedReviewRequested -= OnGuidedReviewRequested);
+
+            windowSystem.AddWindow(dashboard);
+            windowSystem.AddWindow(guidedProcurement);
+            cleanup.Add("windows", windowSystem.RemoveAllWindows);
+            PluginInterface.UiBuilder.Draw += windowSystem.Draw;
+            cleanup.Add("window drawing", () => PluginInterface.UiBuilder.Draw -= windowSystem.Draw);
+            PluginInterface.UiBuilder.OpenMainUi += ToggleDashboard;
+            cleanup.Add("main window button", () => PluginInterface.UiBuilder.OpenMainUi -= ToggleDashboard);
+            PluginInterface.UiBuilder.OpenConfigUi += ToggleDashboard;
+            cleanup.Add("settings button", () => PluginInterface.UiBuilder.OpenConfigUi -= ToggleDashboard);
+            CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
+            {
+                HelpMessage = "Open Smart Undercutter. /sub start keeps retainers stocked; /sub stop stops all automation; /sub guided opens a manual deal route.",
+            });
+            cleanup.Add("chat command", () => CommandManager.RemoveHandler(CommandName));
+            PluginLog.Information("Smart Undercutter initialized.");
+        }
+        catch
+        {
+            // Dalamud does not call Dispose on a plugin whose constructor threw.
+            Cleanup();
+            throw;
+        }
+    }
+
+    private void Cleanup() => cleanup.Run((step, ex) =>
+        PluginLog.Warning(ex, "Smart Undercutter could not undo '{Step}' cleanly.", step));
+
+    /// <summary>
+    /// Add the rules this plugin ships with, once each. Lines the user changed or
+    /// made buyable on purpose are never overwritten.
+    /// </summary>
+    private void SeedRules(AutomationLog automationLog)
+    {
         if (configuration.Current.ProcurementRules.Count == 0)
         {
             configuration.Current.ProcurementRules.AddRange(universalis.CreateFavoriteRules());
@@ -180,88 +299,6 @@ public sealed class Plugin : IDalamudPlugin
             configuration.Current.ClearedLegacyMinimumsReported = true;
             configuration.Save();
         }
-        taskbarAttention = new TaskbarAttentionService();
-        marketPurchase = new MarketPurchaseService(ObjectTable, GameGui, DataManager, automationLog, MarketBoard, Interop);
-        procurement = new ProcurementController(
-            Framework,
-            PlayerState,
-            CommandManager,
-            retainerListings,
-            universalis,
-            new ProcurementPlannerService(),
-            marketPurchase,
-            new VnavmeshService(PluginInterface),
-            new LifestreamService(PluginInterface),
-            taskbarAttention,
-            procurementLedger,
-            automation,
-            configuration,
-            automationLog,
-            discovery: marketDiscovery,
-            priceMemory: () => priceMemory.Memory);
-        bagListing = new BagListingController(
-            Framework,
-            CommandManager,
-            PlayerState,
-            retainerListings,
-            universalis,
-            pricingStrategy,
-            configuration,
-            procurementLedger,
-            automation,
-            procurement,
-            automationLog);
-        // Defaults carry no cost floors: running on them after a settings file failed to
-        // load would undercut purchased stock below cost. Nothing starts until the
-        // user has looked at the kept copy.
-        automation.IsStartBlocked = () => procurement.IsActive || bagListing.IsBusy ||
-                                          configuration.UnreadableSettingsCopy is not null;
-        procurement.IsStartBlocked = () => automation.IsActive || bagListing.IsBusy || bagListing.IsAutomaticRunDue ||
-                                           configuration.UnreadableSettingsCopy is not null;
-        stockAutomation = new StockAutomationController(configuration, automation, procurement, bagListing);
-        automation.ReadBagPortfolio = () => EstimateBagPortfolio(retainerListings);
-        automation.CanRefreshPortfolioInventory = () => PlayerState.IsLoaded && !bagListing.IsBusy;
-        wealthHistory = new WealthHistoryService(Framework, automation.PortfolioSnapshot, automationLog,
-            PluginInterface.ConfigDirectory.FullName,
-            characterId: () => PlayerState.IsLoaded ? PlayerState.ContentId : 0,
-            canRecord: () => retainerListings.IsPlayerInventoryReady && !automation.IsActive && !bagListing.IsBusy);
-        marketScan = new MarketScanService(
-            new MarketScanSource(universalis, marketStatistics),
-            configuration,
-            () => priceMemory.Memory,
-            HomeWorldName,
-            () => automation.KnownRetainerNames,
-            () => retainerListings.OwnedRetainerIds,
-            universalis.LookupItem,
-            universalis.ResolveWorldName,
-            automationLog,
-            offerLines: marketDiscovery.Offer);
-        retainerSales = new RetainerSaleService(
-            ChatGui,
-            configuration,
-            () => priceMemory.Memory,
-            () => automation.KnownListings.Select(x => (x.ItemId, x.IsHighQuality, x.Quantity, x.AskingUnitPrice)),
-            universalis.LookupItem,
-            automationLog);
-        retainerSales.SaleRecorded += OnSaleRecorded;
-        Framework.Update += OnFrameworkUpdate;
-        dashboard = new DashboardWindow(
-            configuration, automation, procurement, bagListing, universalis, procurementLedger, marketData,
-            automationLog, stockAutomation, wealthHistory, priceMemory, marketScan);
-        guidedProcurement = new GuidedProcurementWindow(procurement);
-        automation.RetainerInterfaceOpened += OnRetainerInterfaceOpened;
-        procurement.GuidedReviewRequested += OnGuidedReviewRequested;
-
-        windowSystem.AddWindow(dashboard);
-        windowSystem.AddWindow(guidedProcurement);
-        PluginInterface.UiBuilder.Draw += windowSystem.Draw;
-        PluginInterface.UiBuilder.OpenMainUi += ToggleDashboard;
-        PluginInterface.UiBuilder.OpenConfigUi += ToggleDashboard;
-        CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
-        {
-            HelpMessage = "Open Smart Undercutter. /sub start keeps retainers stocked; /sub stop stops all automation; /sub guided opens a manual deal route.",
-        });
-        PluginLog.Information("Smart Undercutter initialized.");
     }
 
     private IReadOnlyList<PortfolioBagStockEstimate> EstimateBagPortfolio(IRetainerListingService retainers)
@@ -321,6 +358,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         try
         {
+            configuration.Update();
             priceMemory.Update();
             // The measured capture share counts only time the sale tracker heard.
             if (configuration.Current.SaleTrackingEnabled && PlayerState.IsLoaded)
@@ -356,28 +394,5 @@ public sealed class Plugin : IDalamudPlugin
 
     private void ToggleDashboard() => dashboard.Toggle();
 
-    public void Dispose()
-    {
-        automation.RetainerInterfaceOpened -= OnRetainerInterfaceOpened;
-        procurement.GuidedReviewRequested -= OnGuidedReviewRequested;
-        Framework.Update -= OnFrameworkUpdate;
-        retainerSales.SaleRecorded -= OnSaleRecorded;
-        retainerSales.Dispose();
-        marketScan.Dispose();
-        priceMemory.Dispose();
-        wealthHistory.Dispose();
-        procurement.Dispose();
-        marketPurchase.Dispose();
-        taskbarAttention.Dispose();
-        bagListing.Dispose();
-        automation.Dispose();
-        universalis.Dispose();
-        marketStatistics.Dispose();
-        marketData.Dispose();
-        CommandManager.RemoveHandler(CommandName);
-        PluginInterface.UiBuilder.Draw -= windowSystem.Draw;
-        PluginInterface.UiBuilder.OpenMainUi -= ToggleDashboard;
-        PluginInterface.UiBuilder.OpenConfigUi -= ToggleDashboard;
-        windowSystem.RemoveAllWindows();
-    }
+    public void Dispose() => Cleanup();
 }
