@@ -6,7 +6,8 @@ namespace SmartUndercutBot.Core.Models;
 /// It outlives the route that made it. A stop, a disconnect or a plugin reload in
 /// the seconds between the request and the item arriving says nothing about whether
 /// the game took the gil, so the record is kept only to confirm that purchase later
-/// - never to send it again.
+/// - never to send it again. It is saved before the request goes out, so a crash of the
+/// game does not lose it either.
 /// </summary>
 public sealed class PendingPurchase
 {
@@ -31,6 +32,8 @@ public sealed class PendingPurchase
     public DateTimeOffset SubmittedAt { get; set; }
     /// <summary>The shopping trip it was made on, for the trade ledger.</summary>
     public long TripId { get; set; }
+    /// <summary>Whose bags and gil can prove it. Zero when not known.</summary>
+    public ulong CharacterId { get; set; }
 
     /// <summary>Everything the purchase takes from the wallet, buyer tax included.</summary>
     public ulong Cost => (ulong)UnitPrice * Quantity + BuyerTax;

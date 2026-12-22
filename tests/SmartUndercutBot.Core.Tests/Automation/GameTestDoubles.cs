@@ -92,7 +92,13 @@ namespace SmartUndercutBot.Services
     public sealed class ConfigurationService
     {
         public Configuration Current { get; } = new();
-        public void Save() => Current.Normalize();
+        /// <summary>The open purchase as the file has it, which is all a crash of the game leaves.</summary>
+        public PendingPurchase? SavedPurchase { get; private set; }
+        public void Save()
+        {
+            Current.Normalize();
+            SavedPurchase = Current.UnconfirmedPurchase;
+        }
     }
     public enum AutomationLogLevel { Debug, Information, Warning, Error }
     public sealed class AutomationLog

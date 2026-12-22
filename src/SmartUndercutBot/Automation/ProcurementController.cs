@@ -1833,7 +1833,7 @@ public sealed partial class ProcurementController : IDisposable
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: non-preferred spare-stock allowance is full; remaining gil and space are for preferred stock.");
             return;
         }
-        pendingPurchase = new()
+        TrackPurchase(new()
         {
             ItemId = live.ItemId,
             ItemName = currentOrder.ItemName,
@@ -1853,7 +1853,8 @@ public sealed partial class ProcurementController : IDisposable
             PositionUnitsBefore = (ulong)HeldUnits(live.ItemId),
             SubmittedAt = timeProvider.GetUtcNow(),
             TripId = tripId,
-        };
+            CharacterId = characterId?.Invoke() ?? 0,
+        });
         pendingPurchaseExpiresAt = DateTimeOffset.MaxValue;
         currentLiveListing = live;
         // Once submission begins, an exception cannot prove that the game did
@@ -1862,7 +1863,7 @@ public sealed partial class ProcurementController : IDisposable
         Wait(ProcurementState.WaitingForPurchase, $"Waiting for {currentOrder.ItemName} to arrive in inventory.", 30);
         if (!market.SubmitPurchase(live))
         {
-            pendingPurchase = null;
+            TrackPurchase(null);
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the live purchase request was rejected.");
             return;
         }
@@ -1879,7 +1880,7 @@ public sealed partial class ProcurementController : IDisposable
         {
             if (market.PurchaseError is > 0 and var error)
             {
-                pendingPurchase = null;
+                TrackPurchase(null);
                 TakeAnotherListing(submitted, error);
                 return;
             }
@@ -1897,7 +1898,7 @@ public sealed partial class ProcurementController : IDisposable
             return;
         }
 
-        pendingPurchase = null;
+        TrackPurchase(null, save: false);
         var actual = RecordConfirmedPurchase(currentOrder, submitted);
         var purchaseCost = submitted.Cost;
         var landedCostPerUnit = (purchaseCost + actual.Quantity - 1) / actual.Quantity;
@@ -1987,11 +1988,15 @@ public sealed partial class ProcurementController : IDisposable
         if (pendingPurchase is not { } pending || !playerState.IsLoaded || !retainerListings.IsPlayerInventoryReady)
             return;
         var now = timeProvider.GetUtcNow();
+        // Another character's bags and gil say nothing about it, whatever they hold.
+        var someoneElse = pending.CharacterId != 0 && characterId?.Invoke() is > 0 and var current && current != pending.CharacterId;
+        if (someoneElse && now - pending.SubmittedAt <= PendingPurchaseMaximumAge)
+            return;
         if (pendingPurchaseExpiresAt == DateTimeOffset.MaxValue)
-            pendingPurchaseExpiresAt = now + PendingPurchaseWatch;
-        if (pending.IsProvenBy(market.GetInventoryCount(pending.ItemId, pending.IsHighQuality), market.Gil))
+            pendingPurchaseExpiresAt = someoneElse ? now : now + PendingPurchaseWatch;
+        if (!someoneElse && pending.IsProvenBy(market.GetInventoryCount(pending.ItemId, pending.IsHighQuality), market.Gil))
         {
-            pendingPurchase = null;
+            TrackPurchase(null, save: false);
             RecordConfirmedPurchase(new(pending.ItemId, pending.ItemName, pending.ListingId, pending.RetainerId,
                 pending.World, 0, pending.UnitPrice, pending.Quantity, pending.IsHighQuality, pending.TargetSalePrice,
                 pending.UnitPrice, 0, 1, pending.SalesPerDay, Tier: pending.Tier, CaptureShare: pending.CaptureShare), pending);
@@ -2004,7 +2009,7 @@ public sealed partial class ProcurementController : IDisposable
         }
         if (now < pendingPurchaseExpiresAt)
             return;
-        pendingPurchase = null;
+        TrackPurchase(null);
         log.Add(AutomationLogLevel.Warning,
             $"PURCHASE NOT CONFIRMED: {pending.ItemName} x{pending.Quantity} for {pending.Cost:N0} gil on {pending.World} never " +
             "showed up. If you do find it in your bags, its cost is not tracked, so check its price before listing it.");
@@ -2018,19 +2023,33 @@ public sealed partial class ProcurementController : IDisposable
         return true;
     }
 
-    /// <summary>Pick up a purchase that was still open when the plugin was last unloaded.</summary>
+    /// <summary>
+    /// The open purchase is in the settings file before its request goes out and until it is
+    /// settled. Written only on unloading, it was lost when the game crashed while waiting,
+    /// and the stack sat in the bags with nobody knowing what it cost.
+    /// </summary>
+    /// <param name="save">Off where the very next step writes the settings anyway.</param>
+    private void TrackPurchase(PendingPurchase? purchase, bool save = true)
+    {
+        configuration.Current.UnconfirmedPurchase = pendingPurchase = purchase;
+        if (save)
+            configuration.Save();
+    }
+
+    /// <summary>Pick up a purchase that was still open when the plugin or the game last closed.</summary>
     private void ResumePendingPurchase()
     {
         if (configuration.Current.UnconfirmedPurchase is not { } saved)
             return;
-        configuration.Current.UnconfirmedPurchase = null;
-        configuration.Save();
         if (timeProvider.GetUtcNow() - saved.SubmittedAt <= PendingPurchaseMaximumAge)
+        {
             pendingPurchase = saved;
-        else
-            log.Add(AutomationLogLevel.Warning,
-                $"PURCHASE NOT CONFIRMED: {saved.ItemName} x{saved.Quantity} for {saved.Cost:N0} gil was still open when the " +
-                "plugin closed. If it is in your bags, its cost is not tracked, so check its price before listing it.");
+            return;
+        }
+        TrackPurchase(null);
+        log.Add(AutomationLogLevel.Warning,
+            $"PURCHASE NOT CONFIRMED: {saved.ItemName} x{saved.Quantity} for {saved.Cost:N0} gil was still open when the " +
+            "plugin closed. If it is in your bags, its cost is not tracked, so check its price before listing it.");
     }
 
     /// <summary>
@@ -3043,12 +3062,7 @@ public sealed partial class ProcurementController : IDisposable
         framework.Update -= OnFrameworkUpdate;
         SaveRememberedBargains();
         EndTripRecord("Cut off: the plugin was closed during the trip.");
-        if (pendingPurchase is not null)
-        {
-            configuration.Current.UnconfirmedPurchase = pendingPurchase;
-            configuration.Save();
-            pendingPurchase = null;
-        }
+        // An open purchase is in the settings already; the next start looks for it.
         cancellation?.Cancel();
         cancellation?.Dispose();
         cancellation = null;

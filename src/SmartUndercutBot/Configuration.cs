@@ -246,8 +246,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>The character whose stock the tracked costs in <see cref="PerItemRules"/> describe.</summary>
     public ulong PositionCostCharacter { get; set; }
     /// <summary>
-    /// A purchase the game had not confirmed when the plugin was unloaded. Checked once
-    /// at the next start, so a stack that did arrive still gets its real cost.
+    /// The purchase the game has not confirmed yet, from before it is asked for until it is
+    /// settled. Still there after a reload or a crash, it is looked for at the next start,
+    /// so a stack that did arrive gets its real cost.
     /// </summary>
     public PendingPurchase? UnconfirmedPurchase { get; set; }
 

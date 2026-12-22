@@ -2128,8 +2128,10 @@ public sealed class ProcurementControllerTests
         public int DialogsConfirmed { get; private set; }
         private LivePurchaseListing? awaitingConfirmation;
         public List<ulong> BoughtListingIds { get; } = [];
+        public bool RefusesPurchaseRequests { get; set; }
         public bool SubmitPurchase(LivePurchaseListing listing)
         {
+            if (RefusesPurchaseRequests) return false;
             Purchases++;
             Bought.Add((World, listing.ItemId, listing.Quantity));
             BoughtListingIds.Add(listing.ListingId);

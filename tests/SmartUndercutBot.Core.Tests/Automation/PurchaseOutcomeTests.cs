@@ -115,6 +115,84 @@ public sealed class PurchaseOutcomeTests
     }
 
     [Fact]
+    public void ACrashWhileAPurchaseIsOpenDoesNotLoseIt()
+    {
+        using var run = new Route();
+        run.ReachPurchase();
+        // The game is gone before anything else could be written.
+        var onDisk = run.Config.SavedPurchase;
+        Assert.Equal((1u, 99u), (onDisk!.ItemId, onDisk.Quantity));
+
+        using var after = new Route();
+        after.Controller.Dispose();
+        after.Config.Current.UnconfirmedPurchase = onDisk;
+        using var restarted = Reload(after);
+        after.Tick(5);
+        // Not settled yet, so a second crash would not lose it either.
+        after.Config.Save();
+        Assert.NotNull(after.Config.SavedPurchase);
+        Arrive(after);
+        after.Tick(5);
+        Assert.Equal(1_050u, after.Config.Current.PerItemRules[1].CostBasis);
+        Assert.Null(after.Config.SavedPurchase);
+        Assert.Equal(0, after.Game.Purchases);
+    }
+
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData("refused")]
+    [InlineData("rejected")]
+    public void ASettledPurchaseIsNotLookedForAgain(string outcome)
+    {
+        using var run = new Route();
+        if (outcome == "rejected") run.Game.RefusesPurchaseRequests = true;
+        run.ReachPurchase();
+        if (outcome == "confirmed") Arrive(run);
+        if (outcome == "refused") run.Game.PurchaseError = 1;
+        run.Tick();
+        Assert.Null(run.Config.SavedPurchase);
+        Assert.Equal(outcome == "confirmed", run.Config.Current.PerItemRules.ContainsKey(1));
+    }
+
+    [Fact]
+    public void AnotherCharactersBagsNeverProveAPurchase()
+    {
+        using var run = new Route();
+        run.Controller.Dispose();
+        run.Config.Current.UnconfirmedPurchase = new()
+        {
+            ItemId = 1, ItemName = "Popcorn", IsHighQuality = true, Quantity = 99, UnitPrice = 1_000, BuyerTax = 4_950,
+            GilBefore = run.Game.Gil, SubmittedAt = run.Game.Clock.GetUtcNow(), CharacterId = 7,
+        };
+        Arrive(run);
+        using (Reload(run, character: 8))
+        {
+            run.Tick(5);
+            Assert.False(run.Config.Current.PerItemRules.ContainsKey(1));
+            Assert.NotNull(run.Config.Current.UnconfirmedPurchase);
+        }
+        // Back on the one that bought it.
+        using (Reload(run))
+        {
+            run.Tick(5);
+            Assert.Equal(1_050u, run.Config.Current.PerItemRules[1].CostBasis);
+        }
+
+        // Nobody comes back: after a quarter of an hour it is reported, and never counted.
+        run.Config.Current.PerItemRules.Clear();
+        run.Config.Current.UnconfirmedPurchase = new()
+        {
+            ItemId = 1, ItemName = "Popcorn", IsHighQuality = true, Quantity = 1, UnitPrice = 1, GilBefore = run.Game.Gil + 1,
+            SubmittedAt = run.Game.Clock.GetUtcNow(), CharacterId = 7,
+        };
+        using var other = Reload(run, character: 8);
+        run.Tick(16 * 60);
+        Assert.False(run.Config.Current.PerItemRules.ContainsKey(1));
+        Assert.Null(run.Config.SavedPurchase);
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("PURCHASE NOT CONFIRMED"));
+    }
+
+    [Fact]
     public void AnOldOpenPurchaseIsReportedRatherThanGuessedAt()
     {
         using var run = new Route();
