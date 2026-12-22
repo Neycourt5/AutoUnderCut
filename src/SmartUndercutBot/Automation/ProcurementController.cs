@@ -496,7 +496,7 @@ public sealed partial class ProcurementController : IDisposable
             universalis.ResolveDataCenter(configuration.Current.ProcurementDataCenter));
         if (string.IsNullOrWhiteSpace(dataCenter))
         {
-            HaltForRetry("Could not determine a Universalis data center. Set it in the Procurement tab.");
+            HaltForRetry("There is no data center to search. Set one under Settings > Trips, \"Where guided routes look\".");
             return;
         }
         // Sell-only stock is never bought, so asking Universalis about it only makes
@@ -508,7 +508,7 @@ public sealed partial class ProcurementController : IDisposable
             .ToArray();
         if (buyRules.Length == 0)
         {
-            HaltForRetry("No buyable procurement items are configured. Add the favorite defaults in the Procurement tab.");
+            HaltForRetry("No item is set to be bought. Choose at least one under Settings > Items.");
             return;
         }
         if (!TryGetHomeWorld(out planningHomeWorld))

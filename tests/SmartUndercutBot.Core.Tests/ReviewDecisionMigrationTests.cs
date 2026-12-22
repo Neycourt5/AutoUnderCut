@@ -72,6 +72,38 @@ public sealed class ReviewDecisionMigrationTests
         Assert.Equal(0.3m, config.EconomicPolicy.CaptureShare);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatWasChosenInTheVersionBeforeSurvivesTheUpgrade(bool on)
+    {
+        // As version 1.0.0.79 saves it. Its own settings step has run and must not run again.
+        var config = new Configuration
+        {
+            Version = 47, CrossRegionShoppingEnabled = on, UnattendedRecoveryEnabled = on, MatchSaleSlotsToRetainers = on,
+            CrossRegionRetryHours = 12, UnattendedRecoveryAttempts = 3, ProcurementTargetSaleSlots = 60,
+            ProcurementFastMoverRoiPercent = 22m, ProcurementPreferredCoverageDays = 5m, MarketScanIntervalMinutes = 30,
+            ProcurementRules =
+            [
+                new() { ItemId = 41767, ItemName = "Craftsman's Command Materia XI", TargetStackSize = 20 },
+                new() { ItemId = 49240, ItemName = "Caramel Popcorn", TargetStackSize = 99, ListingStackSize = 50, Consumable = true },
+            ],
+            PerItemRules = new() { [49240] = new() { CostBasis = 2_142, CostBasisUnits = 2_929, AcquisitionFloor = 2_256 } },
+        };
+        config.Normalize();
+
+        Assert.Equal(new Configuration().Version, config.Version);
+        Assert.Equal((on, on, on), (config.CrossRegionShoppingEnabled, config.UnattendedRecoveryEnabled, config.MatchSaleSlotsToRetainers));
+        Assert.Equal((12, 3), (config.CrossRegionRetryHours, config.UnattendedRecoveryAttempts));
+        Assert.Equal((22m, 5m), (config.ProcurementFastMoverRoiPercent, config.ProcurementPreferredCoverageDays));
+        // The two steps that are new here did run.
+        Assert.Equal(10, config.MarketScanIntervalMinutes);
+        Assert.Equal((99, true), (config.ProcurementRules[0].TargetStackSize, config.ProcurementRules[0].ListByValue));
+        Assert.Equal((99, 50, false), (config.ProcurementRules[1].TargetStackSize, config.ProcurementRules[1].ListingStackSize, config.ProcurementRules[1].ListByValue));
+        var popcorn = config.PerItemRules[49240];
+        Assert.Equal((true, 2_142u, 2_929u), (popcorn.FollowsGeneralRule, popcorn.CostBasis, popcorn.CostBasisUnits));
+    }
+
     [Fact]
     public void ASellOffDyeThePlayerWantedToKeepIsNotReplacedByABuyingRule()
     {

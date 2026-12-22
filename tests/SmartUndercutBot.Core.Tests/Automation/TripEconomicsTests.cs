@@ -57,6 +57,19 @@ public sealed class TripEconomicsTests
         Assert.Empty(run.Controller.TripTargets());
     }
 
+    [Theory]
+    [InlineData(true, 4)]
+    [InlineData(false, 2)]
+    public void ATripIsPlannedForTheSlotsOfEveryRetainerCounted(bool everyRetainer, int lots)
+    {
+        using var run = Remembering([.. Enumerable.Repeat(("Gilgamesh", 1_000u, 99u), 6)]);
+        run.Config.Current.ProcurementTargetSaleSlots = 2;
+        run.Config.Current.MatchSaleSlotsToRetainers = everyRetainer;
+        run.Repricing.LastKnownSaleSlotCapacity = 40;
+        run.Repricing.LastKnownFreeSaleSlots = 4;
+        Assert.Equal(lots, run.Controller.TripTargets().Sum(x => x.Lots));
+    }
+
     [Fact]
     public void AMarketBoughtOutOnTheLastTripIsNotVisitedAgain()
     {

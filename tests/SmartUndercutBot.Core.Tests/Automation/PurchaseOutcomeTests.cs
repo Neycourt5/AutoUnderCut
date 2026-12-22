@@ -121,6 +121,28 @@ public sealed class PurchaseOutcomeTests
     }
 
     [Fact]
+    public void AStackThatComesAfterItsListingWasSkippedStillCountsAndIsNotBoughtAgain()
+    {
+        using var run = new Route();
+        run.ReachPurchase();
+        run.Tick(31);
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("PURCHASE NOT COMPLETED"));
+        Assert.Equal(0u, run.Controller.Status.GilSpent);
+        // The trip is still on that world when the answer comes after all.
+        Arrive(run);
+        run.Tick(2);
+
+        Assert.Contains(run.Log.Messages, x => x.Contains("confirmed late"));
+        Assert.Equal(Cost, run.Controller.Status.GilSpent);
+        Assert.Equal((1_050u, 99u), (run.Config.Current.PerItemRules[1].CostBasis, run.Config.Current.PerItemRules[1].CostBasisUnits));
+        Assert.Equal(99u, run.Ledger.Snapshot().Single().PendingQuantity);
+        Assert.Null(run.Config.Current.UnconfirmedPurchase);
+        for (var i = 0; i < 40; i++) run.Tick(5);
+        Assert.Equal(1, run.Game.Purchases);
+        Assert.DoesNotContain(run.Log.Messages, x => x.StartsWith("PURCHASE NOT CONFIRMED"));
+    }
+
+    [Fact]
     public void AReloadRightAfterAPurchaseStillFindsIt()
     {
         using var run = new Route();

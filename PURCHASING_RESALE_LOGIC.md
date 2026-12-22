@@ -1,6 +1,6 @@
 # How it buys and sells
 
-The rules as of version 1.0.0.78, settings version 48. The code is the authority; the file
+The rules as of version 1.0.0.80, settings version 49. The code is the authority; the file
 names are given so each rule can be checked there. Earlier versions of this document are in the
 Git history.
 
@@ -23,7 +23,7 @@ pauses while the character is away on a trip.
 | Source | What it gives | How often | Used for |
 |---|---|---|---|
 | Live market board | Listings and recent sales | Every check, every trip | Every price and every purchase |
-| Universalis, other worlds | Cheapest listings of each line | 10 min† | Where to travel |
+| Universalis, other worlds | Cheapest listings of each line, one request per region | 10 min† | Where to travel |
 | Universalis, home world | Listings and a week of sales | 30 min† | Resale price before a trip, sizes, stock levels |
 | Universalis, tax rates | The fee of each retainer city | At start, then daily | Advice about the city |
 | Saddlebag Exchange | What sold at home in a week | Daily† | Finding new lines |
@@ -103,7 +103,8 @@ listings** sell: units sold at home a day, times your share of that market.
 | Opportunistic | Everything else | 0.6 | At most 10%† of slots and gil |
 
 Once every sale slot is covered, at most 20%† of the gil goes into spare stock that is not
-preferred.
+preferred. There are 20 sale slots for each retainer the last full check visited, unless you set
+a number yourself†.
 
 **End of the season** (`ConsumableSeasonPolicy`). If a date is set, food and potions are only held
 for the days that are left, and none are bought in the last three.
@@ -150,6 +151,11 @@ again with those prices. The log says `STAYING HOME` or `ROUTE CHANGED`.
 **On the way**, worlds are compared first and bought from afterwards, data center by data center,
 the home one last. A world that cannot be reached or read is left alone for an hour.
 
+**The other region** (`WorldDirectory`, `ProcurementController.Regions.cs`). Worlds of North America
+and Europe can visit each other, so both are read, planned and bought on like any others†. A trip
+finishes one region before it crosses to the other. If two visits there in a row do not start, that
+region is left out for 6 hours†, and prices remembered from it count for nothing until then.
+
 ## 8. Buying
 
 `ProcurementController.PollListings`, `MarketPurchaseService`. The board is read again on arrival.
@@ -167,10 +173,15 @@ Right before each purchase all of this is checked on the live listing:
 **After it is sent**, the item has to arrive in the bags within 30 seconds.
 
 - Refused by the server: the listing is crossed out and the next one is tried, three times at most.
-- Not confirmed: buying stops, and nothing is sent again. For two more minutes it watches whether
-  the item does arrive, and records its cost if so.
-- Every purchase is written to the settings file before it is sent. One left open by a restart or a
-  crash is looked for in the same way, on the character that made it.
+- No answer, and neither the gil nor the bags have changed: the request did not go through. That
+  listing is left out and the trip goes on. A second one ends the trip.
+- No answer, and something did change: nothing more is bought on that trip.
+- Nothing is ever sent twice. The purchase stays open for two more minutes, or until the character
+  leaves that world with gil and bags unchanged. If the item does arrive, its cost is recorded.
+- More than 5† unanswered purchases in a row end shopping, once the character is home. If the
+  connection drops while a purchase is open, shopping ends at once. Both wait for Start.
+- Every purchase is written to the settings file before it is sent, and not sent if that fails. One
+  left open by a restart or a crash is looked for in the same way, on the character that made it.
 
 Several lots from one read of the board are bought in a row, for 90 seconds or 25 lots at most. A
 trip that buys nothing for 20 minutes goes home.
@@ -261,15 +272,25 @@ the high quality sells for.
 
 | What happened | What it does |
 |---|---|
-| Purchase not confirmed | Stops until you press Start |
-| New listing or price not confirmed | Reads the list again, then stops if it still does not match |
+| Purchase not answered | Leaves the listing out or goes home, as in section 8 |
+| New listing not confirmed | Counts it as listed, so it cannot go up twice, and starts a fresh check |
+| Price or gil request not answered | Starts a fresh check, which sees whether it was done |
+| An error in a check, the bell list closed | Returns to the bell and starts a fresh check, after 4 to 60 seconds |
+| Listing from the bags broke off | A full check after 5 minutes, up to 30 when it keeps happening |
+| Five fresh starts† without one finished check | Stops until you press Start |
 | A menu closed, a board did not answer | Tries again with growing pauses, then moves on |
 | Two searches in a row without an answer | Leaves that world |
 | World cannot be reached | Skips it, comes back to it at the end, then avoids it for an hour |
 | Stopped on another world | Tries to get home: after 30 seconds, one minute, two minutes and so on |
 | Lifestream or vnavmesh missing | No trips. Prices and listings go on |
+| Character moved, or logged out | The checks stop. It never logs in by itself |
 | Settings cannot be read | Nothing runs, the file is kept, and the backup is not overwritten |
+| Settings cannot be saved | No trips and no purchases. The rest goes on, and saving is tried again |
 | Stop pressed | Everything ends, travel included, and stays off after a restart |
+
+Fresh starts belong to **Settings > Automation > Recover on its own**†. With it off, each of them
+stops and waits for you instead. A fresh check reads every listing, price and gil balance again and
+trusts nothing from before.
 
 ## 14. The log
 
@@ -279,7 +300,10 @@ One file for each session in `pluginConfigs/SmartUndercutBot/logs`. Useful words
 |---|---|
 | `TARGETED TRIP`, `SURVEY`, `FULL CIRCUIT`, `STAYING HOME`, `ROUTE CHANGED` | Trip decisions and why |
 | `SKIPPED BUY` | A planned purchase that was not made, with the reason |
-| `PURCHASED`, `LISTING LOST`, `PURCHASE OUTCOME UNKNOWN` | What became of a purchase |
+| `PURCHASED`, `LISTING LOST`, `PURCHASE NOT COMPLETED`, `PURCHASE OUTCOME UNKNOWN` | What became of a purchase |
+| `UNATTENDED RECOVERY` | A fresh start after a problem, and which one |
+| `CROSS-REGION TRAVEL UNAVAILABLE` | The other region is left out for a while |
+| `SETTINGS NOT SAVED` | The settings file cannot be written |
 | `MARKET READ` | One read of a live board: rows, pages, time |
 | `BELOW COST`, `BACK ABOVE COST` | Stock whose market fell below its cost |
 | `RETAINER SALE`, `SELLER FEE` | Sales and the fee they showed |

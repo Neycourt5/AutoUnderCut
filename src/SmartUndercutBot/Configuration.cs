@@ -116,11 +116,11 @@ public sealed class Configuration : IPluginConfiguration
     public int MarketDiscoveryCacheHours { get; set; } = 24;
     public string MarketDiscoveryRegion { get; set; } = "NA";
     // The plugin's own price memory, refreshed without travelling: every traded
-    // line's cheapest North America listings on this interval (a small request per
-    // twenty items; a fifth of the bargains are gone within the hour), its home market
-    // every half hour, and a sales ranking of the home world once per discovery
-    // interval. Intelligence only - it changes where shopping looks first and what the
-    // Market tab shows, never what may be bought.
+    // line's cheapest listings in each region that is shopped on this interval (a small
+    // request per twenty items; a fifth of the bargains are gone within two hours), its
+    // home market every half hour, and a sales ranking of the home world once per
+    // discovery interval. Intelligence only - it changes where shopping looks first and
+    // what the dashboard suggests, never what may be bought.
     public bool MarketScanEnabled { get; set; } = true;
     public int MarketScanIntervalMinutes { get; set; } = 10;
     public int MarketDiscoveryScanHours { get; set; } = 24;
@@ -176,7 +176,7 @@ public sealed class Configuration : IPluginConfiguration
     // a few thousand gil more.
     public uint TargetedTripMinimumProfit { get; set; } = 25_000;
     // When a circuit is due, only the worlds without a recent price report are read.
-    // On, it goes back to reading all thirty-one.
+    // On, it goes back to reading all of them.
     public bool FullCircuitReadsEveryWorld { get; set; }
     // Data Center Travel between North America and Europe opened on 1 December
     // 2026. When on, the other region's data centers join the full circuit, the

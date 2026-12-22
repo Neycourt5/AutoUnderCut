@@ -225,6 +225,26 @@ public sealed class MarketScanServiceTests
     }
 
     [Fact]
+    public void BothRegionsAreReadAgainWhileTheHomeMarketIsStillFresh()
+    {
+        var regions = new List<string> { WorldDirectory.NorthAmerica, WorldDirectory.Europe };
+        var (scan, _, source, clock, _) = Create(regions: () => regions);
+        int Reads(string of) => source.Calls.Count(x => x.StartsWith(of));
+        void Scan() { scan.Update(); WaitFor(scan); }
+        Scan();
+        var (america, europe, home) = (Reads("region North-America"), Reads("region Europe"), Reads("world"));
+        Assert.True(america > 0 && europe == america);
+        clock.Advance(TimeSpan.FromMinutes(10));
+        Scan();
+        Assert.Equal((2 * america, 2 * europe, home), (Reads("region North-America"), Reads("region Europe"), Reads("world")));
+        // A region that is left out for a while is not asked about either.
+        regions.Remove(WorldDirectory.Europe);
+        clock.Advance(TimeSpan.FromMinutes(10));
+        Scan();
+        Assert.Equal((3 * america, 2 * europe), (Reads("region North-America"), Reads("region Europe")));
+    }
+
+    [Fact]
     public void WithoutARegionListOnlyTheHomeRegionIsPriced()
     {
         var (scan, _, source, _, _) = Create();

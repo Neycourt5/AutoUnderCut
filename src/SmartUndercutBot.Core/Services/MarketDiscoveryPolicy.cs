@@ -109,7 +109,7 @@ public static class MarketDiscoveryPolicy
     /// Food and medicine qualify with real daily volume, worth a retainer slot, and a
     /// clearly cheaper listing elsewhere. Unless the player asked for more, they are all
     /// that is ever added automatically; everything else the ranking finds stays a
-    /// suggestion on the Market tab. Every qualifying line is returned, best first, so a
+    /// suggestion on the Markets tab. Every qualifying line is returned, best first, so a
     /// line that still qualifies is never mistaken for one that stopped; the merge
     /// decides how many are added.
     /// </summary>
