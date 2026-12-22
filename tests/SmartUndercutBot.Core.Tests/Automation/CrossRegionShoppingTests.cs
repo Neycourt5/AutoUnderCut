@@ -53,19 +53,20 @@ public sealed class CrossRegionShoppingTests
     public void EuropeanTravelGoesThroughTheGatewayCallAsADataCenterTransfer()
     {
         // Lifestream's chat command only knows the home region's worlds. The
-        // gateway call takes any world, and has to be told the hop leaves the
-        // data center so it goes out through character selection.
+        // gateway call takes any world, and has to be told when the hop leaves the
+        // region so it goes out through character selection.
         using var run = Europe();
         Run(run);
 
         var european = run.Game.GatewayRequests
             .Where(x => WorldDirectory.Default.RegionOf(x.World) == WorldDirectory.Europe).ToList();
         Assert.Equal(16, european.Select(x => x.World).Distinct().Count());
-        // Into Europe, and between Chaos and Light: data center transfers.
+        // Into Europe: a transfer that logs the character out.
         Assert.True(european[0].CrossDataCenter);
-        Assert.Equal(2, european.Count(x => x.CrossDataCenter));
-        // Inside one European data center: an ordinary world visit.
-        Assert.Equal(14, european.Count(x => !x.CrossDataCenter));
+        // Between Chaos and Light, as inside either: an ordinary world visit. Patch 7.58
+        // ended transfers within a region, so asking for one would only strand the character.
+        Assert.Equal(15, european.Skip(1).Count(x => !x.CrossDataCenter));
+        Assert.Equal(16, european.Count);
         // Coming home from Europe is a data center transfer too.
         var home = run.Game.GatewayRequests.Last();
         Assert.Equal(("Siren", true), (home.World, home.CrossDataCenter));

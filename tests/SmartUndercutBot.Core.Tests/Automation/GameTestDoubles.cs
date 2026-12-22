@@ -41,6 +41,12 @@ namespace Dalamud.Plugin.Ipc
         T InvokeFunc(T1 a, T2 b, T3 c);
     }
 
+    public interface ICallGateSubscriber<T1, T2, T3, T4, T>
+    {
+        bool HasFunction { get; }
+        T InvokeFunc(T1 a, T2 b, T3 c, T4 d);
+    }
+
     public interface ICallGateSubscriber<T1, T2, T3, T4, T5, T6, T7, T>
     {
         bool HasAction { get; }
@@ -51,8 +57,17 @@ namespace Dalamud.Plugin.Ipc
 namespace Dalamud.Plugin
 {
     using Dalamud.Plugin.Ipc;
+    public interface IExposedPlugin
+    {
+        string InternalName { get; }
+        bool IsLoaded { get; }
+        bool IsDev { get; }
+        Version Version { get; }
+    }
     public interface IDalamudPluginInterface
     {
+        IEnumerable<IExposedPlugin> InstalledPlugins { get; }
+        ICallGateSubscriber<T1, T2, T3, T4, T> GetIpcSubscriber<T1, T2, T3, T4, T>(string name);
         ICallGateSubscriber<T> GetIpcSubscriber<T>(string name);
         ICallGateSubscriber<T1, T> GetIpcSubscriber<T1, T>(string name);
         ICallGateSubscriber<T1, T2, T3, T> GetIpcSubscriber<T1, T2, T3, T>(string name);

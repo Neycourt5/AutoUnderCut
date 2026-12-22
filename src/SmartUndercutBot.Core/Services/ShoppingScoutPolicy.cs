@@ -7,14 +7,14 @@ public static class ShoppingScoutPolicy
     /// <summary>
     /// One circuit, every away world, exactly once, one data center at a time.
     ///
-    /// A hop inside a data center is a short transfer; a hop between them goes out
-    /// through character selection and back. Finishing each data center before
-    /// moving on pays that three times per circuit instead of once every other
-    /// world. The character's own data center goes first because it costs no
-    /// transfer at all, the rest of its region follow in the order the cached hints
-    /// rate them, then any other region's data centers in the same order,
-    /// and the worlds inside each one are ordered the same way - so a trip that
-    /// ends early on bag space has still spent its stops where the value was.
+    /// Any world of a region is a short visit from the aetheryte; the other region is
+    /// reached through character selection. Finishing one before the other pays that
+    /// once on the way out and once on the way back. (Until patch 7.58 it was paid
+    /// between any two data centers, which is why they are still kept together.) The
+    /// character's own data center goes first, the rest of its region follow in the
+    /// order the cached hints rate them, then any other region's data centers in the
+    /// same order, and the worlds inside each one are ordered the same way - so a trip
+    /// that ends early on bag space has still spent its stops where the value was.
     /// </summary>
     public static IReadOnlyList<string> BuildRoute(IReadOnlyList<string> worlds, string home,
         IReadOnlyDictionary<string, decimal> scores,

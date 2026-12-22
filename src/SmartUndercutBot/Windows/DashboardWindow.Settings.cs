@@ -254,8 +254,11 @@ public sealed partial class DashboardWindow
                 "works too if it has a summoning bell.", "same as the market board",
                 static x => x.SummoningBellTravelCommand, static (x, v) => x.SummoningBellTravelCommand = v.Trim());
             ImGui.EndTable();
-            if (procurement.CrossRegionRetryAt is { } again)
-                Ui.State(Ui.Warning, $"Travel to the other region did not start twice in a row. It is tried again {Ui.When(again)}.");
+            if (procurement.CrossRegionOutdatedLifestream is { } old)
+                Ui.State(Ui.Warning, $"{procurement.OtherRegionName} waits for a newer Lifestream: visits there need {LifestreamSupport.VisitsOtherRegion}, " +
+                    $"and {old} is installed.");
+            else if (procurement.CrossRegionRetryAt is { } again)
+                Ui.State(Ui.Warning, $"Travel to {procurement.OtherRegionName} failed. It is tried again {Ui.When(again)}.");
         }
         if (Section("Tours and guided routes", "For the buttons on the Shopping tab."))
         {

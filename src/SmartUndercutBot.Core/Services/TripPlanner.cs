@@ -73,9 +73,9 @@ public static class TripPlanner
     // basket is planned again. It settles after a pass or two.
     private const int MaximumPasses = 4;
 
-    // Measured over the 264 hops and 3,779 item reads in the recorded September trips. The
-    // other region is reached the same way as another data center, through the character
-    // list, but nobody has timed it yet.
+    // Measured over the 264 hops and 3,779 item reads in the recorded September trips, when
+    // another data center was reached through the character list. Since patch 7.58 only the
+    // other region is, and nobody has timed that yet.
     private static readonly TimeSpan HopInsideDataCenter = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan HopBetweenDataCenters = TimeSpan.FromSeconds(136);
     private static readonly TimeSpan ItemRead = TimeSpan.FromSeconds(6);
@@ -180,8 +180,8 @@ public static class TripPlanner
     /// <summary>
     /// The order to buy in: finish the data center we are standing in, then the rest of its
     /// region, then the others by what they are worth, and the home one last because the way
-    /// back leads through it. Crossing between data centers takes three times as long as a
-    /// hop inside one, and buying strictly by profit crossed back and forth.
+    /// back leads through it. Crossing to the other region takes three times as long as a
+    /// visit inside one, and buying strictly by profit crossed back and forth.
     /// </summary>
     public static IReadOnlyList<string> BuyingOrder(
         IReadOnlyDictionary<string, decimal> profits, string current, string home, WorldDirectory directory)

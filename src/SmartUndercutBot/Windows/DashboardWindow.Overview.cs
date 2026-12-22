@@ -227,6 +227,13 @@ public sealed partial class DashboardWindow
         if (stockAutomation.NeedsAttention)
             notices.Add(new(Ui.Warning,
                 $"{Sentence(procurement.RequiresManualRestart ? procurement.Status.Detail : automation.Status.Detail)} Press Start to go on."));
+        // While the automation is off, the line next to the Start button says this already.
+        if (procurement.OutdatedLifestream is { } outdated && (configuration.Current.KeepsRetainersStocked || stockAutomation.IsBusy))
+            notices.Add(new(Ui.Warning, $"No trips until you update Lifestream in the plugin installer: version {outdated} cannot visit " +
+                "other worlds since patch 7.58. Prices and listings go on."));
+        else if (procurement.CrossRegionOutdatedLifestream is { } old)
+            notices.Add(new(Ui.Warning, $"{procurement.OtherRegionName} is left out of trips: visits there need Lifestream " +
+                $"{LifestreamSupport.VisitsOtherRegion} or newer, and {old} is installed. Update it in the plugin installer."));
         if (automation.LastWriteFailure is { } failure)
             notices.Add(new(Ui.Warning, $"The game refused a price change and that listing is left alone for now: {failure}", Tab.Activity));
         if (fees is { WeeklySaving: >= 10_000 })

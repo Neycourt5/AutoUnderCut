@@ -36,7 +36,11 @@ public sealed class WorldDirectory
 
     public IReadOnlyList<ShoppingDataCenter> DataCenters { get; }
 
-    /// <summary>The built-in table: North America and Europe as of Patch 7.x.</summary>
+    /// <summary>
+    /// The built-in table: North America and Europe by the data centers players know. The
+    /// game's own sheet has kept each region as one data center since patch 7.58, when every
+    /// world of a region became an ordinary world visit. Both groupings make the same trips.
+    /// </summary>
     public static WorldDirectory Default { get; } = new(
     [
         new("Aether", NorthAmerica,
@@ -88,15 +92,20 @@ public sealed class WorldDirectory
         .FirstOrDefault(w => w.Equals(world!.Trim(), StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// Whether travelling between two worlds leaves the data center, which is a trip
-    /// out through character selection rather than a visit from the aetheryte.
-    /// Unknown worlds are treated as the same data center: the short path fails
-    /// quickly and visibly, the long one logs the character out first.
+    /// Whether two worlds belong to different data centers here. This only groups and times
+    /// a route. What has to go out through the character screen is a change of region: see
+    /// <see cref="IsCrossRegion"/>. Unknown worlds count as the same data center.
     /// </summary>
     public bool IsCrossDataCenter(string? from, string? to) =>
         DataCenterOf(from) is { } source && DataCenterOf(to) is { } target &&
         !source.Name.Equals(target.Name, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Whether travelling between two worlds changes the region, which logs the character out
+    /// and goes through the character screen. Any other world is visited from an aetheryte.
+    /// Unknown worlds count as the same region: the short way fails quickly and visibly, the
+    /// long one logs the character out first.
+    /// </summary>
     public bool IsCrossRegion(string? from, string? to) =>
         RegionOf(from) is { } source && RegionOf(to) is { } target &&
         !source.Equals(target, StringComparison.OrdinalIgnoreCase);

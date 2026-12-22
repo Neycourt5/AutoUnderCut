@@ -319,6 +319,12 @@ public sealed partial class ProcurementController : IDisposable
 
     public string? ShoppingWaitReason => configuration.SaveProblem is not null
         ? "waiting until the settings file can be written, because every purchase is noted there first"
+        : !lifestream.IsAvailable ? "waiting for Lifestream, which is not running"
+        : OutdatedLifestream is { } version
+            ? $"waiting for a Lifestream update; {version} is too old for the current game"
+        // Without it the character reaches a world but not its market board, and at home
+        // stands a few steps from the bell for the rest of the night.
+        : !vnavmesh.IsReady ? "waiting for vnavmesh, which is not ready"
         : repricing.LastKnownFreeSaleSlots is null ? "waiting for a complete retainer check"
         : market.FreeInventorySlots <= configuration.Current.ProcurementInventoryReserve ? "waiting for free bag space"
         : HoldingForSaleSlots
@@ -332,6 +338,8 @@ public sealed partial class ProcurementController : IDisposable
         : ShoppingBudget == 0 ? "waiting for sale income or room in the buffer budget" : null;
     public string? TravelReadinessIssue => !lifestream.IsAvailable
         ? "Enable Lifestream to travel and return home."
+        : OutdatedLifestream is { } version
+        ? $"Update Lifestream in the plugin installer: version {version} cannot visit other worlds since patch 7.58."
         : lifestream.IsBusy ? "Wait for the current Lifestream journey to finish."
         : !vnavmesh.IsReady ? "Enable vnavmesh and wait for its navigation mesh to load." : null;
 
@@ -621,7 +629,7 @@ public sealed partial class ProcurementController : IDisposable
             return;
         }
 
-        // Cross-DC travel intentionally passes through character selection.
+        // Travel to another region intentionally passes through character selection.
         // Other steps must wait for a loaded character before touching game UI.
         if (!playerState.IsLoaded && State is not (ProcurementState.WaitingForWorld or ProcurementState.WaitingForHomeWorld))
         {
@@ -650,6 +658,8 @@ public sealed partial class ProcurementController : IDisposable
                     NoteRegionReached(WorldName);
                     Delay(ProcurementState.WaitingAfterWorldArrival, "Destination world loaded; allowing the character to settle.", 8_000);
                 }
+                else if (WaitsAtCharacterScreen(WorldName))
+                    break;
                 else if (playerState.IsLoaded && !lifestream.IsBusy && timeProvider.GetUtcNow() >= travelAbandonedAt)
                     // Lifestream has stopped and we are still standing on the world
                     // we left. A refused visit - a congested or full destination -
@@ -714,6 +724,8 @@ public sealed partial class ProcurementController : IDisposable
             case ProcurementState.WaitingForHomeWorld:
                 if (IsOnWorld(homeWorld) && !lifestream.IsBusy)
                     Delay(ProcurementState.WaitingAfterHomeArrival, "Home world loaded; allowing the character to settle.", 8_000);
+                else if (WaitsAtCharacterScreen(homeWorld))
+                    break;
                 else if (timeProvider.GetUtcNow() >= deadline)
                     CheckTimeout($"Timed out returning to {homeWorld}.");
                 else if (playerState.IsLoaded && !lifestream.IsBusy && timeProvider.GetUtcNow() >= travelAbandonedAt)
@@ -848,11 +860,8 @@ public sealed partial class ProcurementController : IDisposable
             HaltForRetry("The character is not fully loaded.");
             return;
         }
-        if (!lifestream.IsAvailable || lifestream.IsBusy)
-        {
-            HaltForRetry("Lifestream must be enabled and idle before starting a live tour.");
+        if (CannotTravel())
             return;
-        }
         if (repricing.LastKnownFreeSaleSlots is null)
         {
             HaltForRetry("The live all-world stock hunt needs a completed all-retainer bell pass first.");
@@ -985,11 +994,8 @@ public sealed partial class ProcurementController : IDisposable
         homeWorld = home;
         // A trip under way waits for Lifestream before its next hop anyway. Dropping the
         // compared plan because it was still settling threw the whole trip away.
-        if (!preserveTrip && (!lifestream.IsAvailable || lifestream.IsBusy))
-        {
-            HaltForRetry("Lifestream must be enabled and idle before starting a route.");
+        if (!preserveTrip && CannotTravel())
             return;
-        }
 
         // Purchased stock owns its landed-cost ledger entries. Drop an older bag-refill
         // queue first so the two sources cannot merge under the same item key.
@@ -1113,6 +1119,7 @@ public sealed partial class ProcurementController : IDisposable
         // Judged from home, not from where the character stands: a home-region world that
         // will not load while visiting Europe says nothing about Europe.
         travelCrossesRegion = !returningHome && worlds.IsCrossRegion(homeWorld, destination);
+        BeginJourney();
         if (!returningHome && !ProcurementTravelPolicy.CanShopOnWorld(destination))
         {
             if (stockHuntScanning)
@@ -1123,39 +1130,40 @@ public sealed partial class ProcurementController : IDisposable
             FinishShopping($"Shopping on {destination} is excluded; returning home.");
             return;
         }
-        if (!SendWorldTravel(destination, out var viaLimsa, out var crossesDataCenters))
+        if (!SendWorldTravel(destination, out var viaLimsa))
         {
             if (returningHome) FailDestination("The /li world-travel command was not accepted.");
             else SkipUnreachableWorld($"Lifestream could not visit {WorldName}; skipping that world.");
             return;
         }
         homeTravelAttempts = 1;
-        // A hop takes about 45 seconds inside a data center and two and a quarter
-        // minutes between them. Well past that it is not coming, and only going home
-        // is worth waiting longer for.
+        // A visit takes about 45 seconds from the aetheryte and two and a quarter minutes
+        // through the character screen. Well past that it is not coming, and only going
+        // home is worth waiting longer for.
         Wait(returningHome ? ProcurementState.WaitingForHomeWorld : ProcurementState.WaitingForWorld,
             $"Travelling to {destination} with Lifestream{(viaLimsa ? " via Limsa" : string.Empty)}" +
             (travelCrossesRegion ? $" ({worlds.RegionOf(destination)} data center travel)." : "."),
-            returningHome || travelCrossesRegion ? 600 : crossesDataCenters ? 480 : 240);
+            returningHome || travelCrossesRegion || throughCharacterScreen ? 600 : 240);
     }
 
-    private bool SendWorldTravel(string destination, out bool viaLimsa, out bool crossesDataCenters)
+    private bool SendWorldTravel(string destination, out bool viaLimsa)
     {
         // The public Lifestream IPC can acknowledge a world change without
         // beginning travel on some versions. The literal chat command is the
         // same path the user has confirmed works reliably.
         //
-        // A hop that leaves the data center goes out through character selection, and
-        // Lifestream has to be told so. That includes Europe: its chat command only knows
-        // the home region's worlds, but the gateway call takes any world and picks the
-        // data center from the lobby's own list.
+        // Since patch 7.58 every world of a region is visited from the aetheryte, and only
+        // another region goes out through the character screen. Lifestream has to be told
+        // which: asked for a transfer inside the region it logs out for something the game
+        // no longer offers. Its chat command only knows the home region's worlds, but the
+        // gateway call takes any world and finds its data center in the lobby's own list.
         var currentWorld = CurrentWorldName;
         var known = worlds.Contains(currentWorld) && worlds.Contains(destination);
-        crossesDataCenters = !known || worlds.IsCrossDataCenter(currentWorld, destination);
-        viaLimsa = known && lifestream.TryChangeWorldViaLimsa(destination, crossesDataCenters);
+        NoteTransfer(!known || worlds.IsCrossRegion(currentWorld, destination));
+        viaLimsa = known && lifestream.TryChangeWorldViaLimsa(destination, throughCharacterScreen);
         // Travel is under way. Give it a minute to actually begin before an idle
-        // Lifestream counts as a refusal; a cross-data-center hop runs as one busy
-        // task through character selection, so it never trips this.
+        // Lifestream counts as a refusal; a visit through the character screen runs as one
+        // busy task, so it never trips this.
         travelAbandonedAt = timeProvider.GetUtcNow().AddSeconds(60);
         return viaLimsa || commandManager.ProcessCommand($"/li {destination}");
     }
@@ -1165,7 +1173,7 @@ public sealed partial class ProcurementController : IDisposable
         homeTravelAttempts++;
         log.Add(AutomationLogLevel.Warning,
             $"The transfer to {homeWorld} did not begin; asking again (attempt {homeTravelAttempts}).");
-        if (!SendWorldTravel(homeWorld, out _, out _))
+        if (!SendWorldTravel(homeWorld, out _))
             detail = $"Lifestream did not accept the way back to {homeWorld}; asking again in a minute.";
     }
 
@@ -2656,12 +2664,12 @@ public sealed partial class ProcurementController : IDisposable
         if (repricing.LastKnownFreeSaleSlots is null ||
             ResaleStockPolicy.SpendableGil(market.Gil, configuration.Current.ProcurementTravelReserve, true, 0) == 0)
             return;
-        if (ShoppingWaitReason is not null)
-            return;
         // Nothing in memory is worth a trip and a full circuit is not due: the scan
         // itself would only conclude that, so it is not spent. A sale, new gil or
         // the next regional scan changes what memory knows.
-        if (TargetedTripWaitReason is not null)
+        var hold = ShoppingWaitReason ?? TargetedTripWaitReason;
+        NoteHold(hold);
+        if (hold is not null)
             return;
 
         // A stocked portfolio slows hunts rather than disabling them. Keep this
@@ -2703,6 +2711,24 @@ public sealed partial class ProcurementController : IDisposable
         nextAutomaticScan = timeProvider.GetUtcNow() + ShoppingInterval;
         manualTripRequested = false;
         StartScan(ProcurementRunMode.AutomaticPurchase);
+    }
+
+    // Why the last look for a trip ended without one, for the session log. The reasons carry
+    // figures that move with every sale, so only a different reason gets a new line.
+    private string? notedHold;
+    private string notedHoldKind = string.Empty;
+
+    private void NoteHold(string? hold)
+    {
+        if (hold == notedHold)
+            return;
+        notedHold = hold;
+        var kind = string.Concat((hold ?? string.Empty).Where(char.IsLetter));
+        if (kind == notedHoldKind)
+            return;
+        notedHoldKind = kind;
+        if (hold is not null)
+            log.Add(AutomationLogLevel.Information, $"NO TRIP YET: {hold.TrimEnd('.')}.");
     }
 
     private bool HasScoutableStock() => ResaleStockPolicy.SelectTourRules(

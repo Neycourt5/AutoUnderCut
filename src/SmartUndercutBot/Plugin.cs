@@ -64,7 +64,7 @@ public sealed class Plugin : IDalamudPlugin
                 Path.Combine(PluginInterface.ConfigDirectory.FullName, "logs"));
             cleanup.Add("session log", automationLog.Flush);
             automationLog.Add(AutomationLogLevel.Information,
-                $"Session log: {automationLog.SessionFilePath ?? "disabled"}");
+                $"Smart Undercutter {typeof(Plugin).Assembly.GetName().Version}. Session log: {automationLog.SessionFilePath ?? "disabled"}");
             if (configuration.SettingsUnreadable)
                 automationLog.Add(AutomationLogLevel.Error,
                     "The settings file could not be loaded, so defaults are in use and nothing is saved over it. " +
@@ -110,7 +110,7 @@ public sealed class Plugin : IDalamudPlugin
                 new ProcurementPlannerService(),
                 marketPurchase,
                 new VnavmeshService(PluginInterface),
-                new LifestreamService(PluginInterface),
+                new LifestreamService(PluginInterface, () => PlayerState.IsLoaded ? PlayerState.CharacterName : string.Empty),
                 taskbarAttention,
                 procurementLedger,
                 automation,

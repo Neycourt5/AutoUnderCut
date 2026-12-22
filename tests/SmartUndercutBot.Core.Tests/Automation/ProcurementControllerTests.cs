@@ -2020,7 +2020,7 @@ public sealed class ProcurementControllerTests
         public DateTimeOffset Now => clock.GetUtcNow();
         public ulong Character { get; set; } = 7;
         public Route(bool priority = false, IMarketStatisticsProvider? statistics = null, PriceMemory? memory = null,
-            int startOffsetSeconds = 0, string? ledgerDirectory = null)
+            int startOffsetSeconds = 0, string? ledgerDirectory = null, WorldDirectory? worlds = null)
         {
             if (ledgerDirectory is not null)
                 Books = new(ledgerDirectory, () => Game.IsLoaded ? Character : 0, Log, clock);
@@ -2068,7 +2068,8 @@ public sealed class ProcurementControllerTests
                 Discovery = new(statistics, Game.LookupItem, Config, Log, clock);
             Controller = new(Game, Game, Game, Game, Game, new ProcurementPlannerService(),
                 Game, Game, Game, Game, Ledger, Repricing, Config, Log, clock, Discovery,
-                memory is null ? null : () => memory, characterId: () => Game.IsLoaded ? Character : 0, tradeLedger: Books);
+                memory is null ? null : () => memory, characterId: () => Game.IsLoaded ? Character : 0, tradeLedger: Books,
+                worlds: worlds);
         }
         public void Tick(int seconds = 0) { clock.Advance(seconds); Game.Tick(); }
         public void Begin()
@@ -2146,8 +2147,9 @@ public sealed class ProcurementControllerTests
         public int Aborts { get; private set; }
         public List<string> Commands { get; } = [];
         public bool IsBusy { get; set; }
-        public bool IsAvailable => true;
-        public bool IsReady => true;
+        public bool IsAvailable { get; set; } = true;
+        public Version? InstalledVersion { get; set; }
+        public bool IsReady { get; set; } = true;
         public bool IsRunning => false;
         public bool IsMarketBoardOpen => BoardOpen;
         public bool ProcessCommand(string command)
@@ -2167,15 +2169,32 @@ public sealed class ProcurementControllerTests
         // Off by default, as on an install without it: travel falls back to /li.
         public bool GatewayTravel { get; set; }
         public List<(string From, string World, bool CrossDataCenter)> GatewayRequests { get; } = [];
+        // A visit through the character screen that does not come out on the other side,
+        // and an ordinary one that does not simply arrive.
+        public Action<string>? CharacterScreen { get; set; }
+        public Action<string>? OrdinaryVisit { get; set; }
+        public Func<string, bool>? BringHome { get; set; }
+        public List<string> BroughtHome { get; } = [];
+        public bool TryBringHome(string homeWorld)
+        {
+            BroughtHome.Add(homeWorld);
+            return BringHome?.Invoke(homeWorld) == true;
+        }
         public bool TryChangeWorldViaLimsa(string world, bool crossDataCenter)
         {
             if (!GatewayTravel) return false;
             GatewayRequests.Add((World, world, crossDataCenter));
+            if ((crossDataCenter ? CharacterScreen : OrdinaryVisit) is { } visit)
+            {
+                visit(world);
+                return true;
+            }
             if (AutomaticWorldArrival && !CongestedWorlds.Contains(world)) World = world;
             return true;
         }
         public List<string> HintScopes { get; } = [];
-        public void Abort() { Aborts++; IsBusy = false; }
+        public bool AbortEndsTravel { get; set; } = true;
+        public void Abort() { Aborts++; IsBusy &= !AbortEndsTravel; }
         public string ResolveDataCenter(string configured) => configured;
 
         // Stands in for the Lumina item sheet: only these ids exist, and only
@@ -2320,7 +2339,8 @@ public sealed class ProcurementControllerTests
         }
         public void CloseMarketBoard() => BoardOpen = false;
         public override void CloseRetainerList() => BellOpen = false;
-        public bool MoveTo(Vector3 destination, float tolerance = 3) => true;
+        public Func<bool>? Walk { get; set; }
+        public bool MoveTo(Vector3 destination, float tolerance = 3) => Walk?.Invoke() ?? true;
         public void Stop() { }
         public void StopFlashing() { }
         public void FlashUntilForeground() { }

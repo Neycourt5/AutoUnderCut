@@ -1,3 +1,31 @@
+# In progress: travel as patch 7.58 left it (v1.0.0.81)
+
+Started 2026-12-22. The user asked to check the first session log of v1.0.0.80. There is none yet, so what its first run will meet was checked instead: the current game, the plugins it travels with, and what happens when the longest journey goes wrong.
+
+## What had changed around the plugin
+
+- **Patch 7.58 (10 November 2026)** lets a character visit [every world of its region from the aetheryte](https://na.finalfantasyxiv.com/lodestone/topics/detail/50458eeb98ca9466c69b85074f5326be0b3f3a94), without logging out. Transfers between data centers of one region are gone. Only [the other region](https://na.finalfantasyxiv.com/lodestone/topics/detail/3e0f3cebb70090699b4e20503d5494d8e33e7df5) is still reached through the character screen.
+- The game's own world table now names one data center for all 32 worlds of North America and one for all 16 of Europe.
+- **Lifestream** works the game's travel windows, so it needs a version made for them: [2.6.0.13](https://github.com/NightmareXIV/Lifestream/releases) is the first for 7.58, 2.6.1.7 the first without the error on a first visit to the other region.
+
+## Findings and what was done
+
+- [x] A. With a Lifestream from before 7.58 every visit would fail, one world after the other, and nothing would say why. No trip starts below 2.6.0.13, and the other region is left out below 2.6.1.7. Start, the Overview tab and the Trips page name the installed version and the one that is needed. An unknown version, such as a development build, holds nothing back (`LifestreamSupport`).
+- [x] B. A journey to the other region that took longer than ten minutes was cancelled like any other visit. That leaves the character logged out, and nothing is repriced until somebody comes by. Now Lifestream may keep trying for 30 minutes. When it gives up or the time is over, it is asked to bring the character home and log in, five times at most. Then the trip goes on without that region, which is left out for six hours at once instead of after a second failure (`WaitsAtCharacterScreen`).
+- [x] C. That applies only to a journey the trip itself began. A lost connection on any other visit is still not answered with a login, and nothing happens after Stop.
+- [x] D. Visits asked for a data center transfer by comparing data centers. Now only a change of region does, whatever the world table says.
+- [x] E. A trip could leave while vnavmesh was not loaded. The character then reached the world but not its board, and at home not the bell. Trips now wait for both plugins, and so do the buttons. The way home never waits.
+- [x] F. The log says `NO TRIP YET` with the reason, once each time it changes, and names the Lifestream version at the start of a trip.
+
+No setting was added and settings stay at version 49. No buying, pricing or margin rule changed.
+
+## Validation
+
+- 1,065 of 1,065 tests, Release build with 0 warnings and 0 errors. 73 tests are new. One assertion changed because the game did: a visit from one European data center to the other is no longer a transfer.
+- 40 of the new tests are random half days on the real shopping controller (`TravelChaosTests`): visits that stall, end in another world or never end, lost connections, login queues, plugins that vanish, purchases without an answer or with a late one, and Stop at any moment. On every tick nothing may be bought twice, while logged out or after Stop, and no journey may begin after Stop. Afterwards buying and visits to Europe have to resume by themselves. Run once with 3,000 days: 467,822 visits, 204,466 of them across the ocean, and 430,968 purchases, no promise broken.
+- Ten deliberate breakages of the travel code were each caught by a test.
+- Not proven: nothing of this has run in the game. Lifestream's public source ends with the code of 2.6.0.13, so newer versions are known from their release notes only. Whether it can bring the character home while a world list is still open on the character screen is unknown. If it cannot, the trip stops after five attempts and says to log in.
+
 # Completed: independent review, realized profit and trip economics (v1.0.0.80)
 
 Started 2026-12-21 on branch `feat/realized-profit-and-trip-economics`. The user asked for an independent engineering and economic review of v1.0.0.77, the worthwhile improvements implemented and tested, and a release. Rules for this pass: preserve the financial safeguards and approved trading rules; anything that would relax one ships switched off, with its evidence; keep logs, prices paid, character and retainer names out of the repository; never run live game actions during development.
@@ -134,7 +162,9 @@ The game ran v1.0.0.73 last, so this list covers everything since. All of it is 
 - `MARKET READ` lines: whether price reads complete at the first try (the rewrite of v1.0.0.74 was inferred from logs).
 - Results > Items: whether the learned seller fee equals the one the retainer vocate shows, and whether booked sales match the retainers' sale history.
 - The first purchase: that it is on record at the price paid, and that the plan lists it in the sizes given on the Stock page.
-- The first trip to another data center, then the first one to Europe: arrival, the way back, and that the trip is still this character's.
+- `Travelling with Lifestream` at the start of a trip: which version it is. `NO TRIP YET`: whether the reason is right, and that it is not repeated.
+- The first visit to another data center of the region: since patch 7.58 it should not log the character out.
+- The first trip to Europe: how long each way takes, arrival, the way back, and that the trip is still this character's. If `STUCK AT THE CHARACTER SCREEN` appears, whether Lifestream brings the character home.
 - `RETAINER SALE raw` lines: whether the game's sale message has the layout the parser expects.
 - An unattended night: whether recovery gets back to the bell, and how often (`UNATTENDED RECOVERY`).
 - `GIL WITHOUT A PURCHASE` should never appear; if it does, a stack arrived later than the plugin waits.

@@ -1,6 +1,6 @@
 # How it buys and sells
 
-The rules as of version 1.0.0.80, settings version 49. The code is the authority; the file
+The rules as of version 1.0.0.81, settings version 49. The code is the authority; the file
 names are given so each rule can be checked there. Earlier versions of this document are in the
 Git history.
 
@@ -166,6 +166,18 @@ finishes one region before it crosses to the other. If two visits there in a row
 region is left out for 6 hours†, and prices remembered from it count for nothing until then.
 Square Enix opened this travel on 1 December 2026 and calls it temporary, without naming an end.
 
+**How the character gets there.** Since patch 7.58 (10 November 2026) every world of a region is
+visited from the aetheryte, without logging out. Only the other region is reached through the
+character screen. Any other visit that takes too long is cancelled and skipped, but cancelling this
+one would leave the character logged out. So Lifestream, which keeps trying while a region is full,
+gets 30 minutes. When it gives up or that time is over, it is asked to bring the character home and
+log in, five times at most. The trip then goes on without that region. Nothing of this happens after
+a lost connection or after Stop.
+
+**Lifestream's version** (`LifestreamSupport`). It works the game's own travel windows, so a patch
+that rebuilds one needs a newer Lifestream. Below 2.6.0.13 no trip starts. Below 2.6.1.7 the other
+region is left out. Start and the Overview tab say which version is missing.
+
 ## 8. Buying
 
 `ProcurementController.PollListings`, `MarketPurchaseService`. The board is read again on arrival.
@@ -295,8 +307,9 @@ the high quality sells for.
 | Two searches in a row without an answer | Leaves that world |
 | World cannot be reached | Skips it, comes back to it at the end, then avoids it for an hour |
 | Stopped on another world | Tries to get home: after 30 seconds, one minute, two minutes and so on |
-| Lifestream or vnavmesh missing | No trips. Prices and listings go on |
-| Character moved, or logged out | The checks stop. It never logs in by itself |
+| Lifestream or vnavmesh missing, or Lifestream too old | Start asks for it. If it happens later: no trips, but prices and listings go on |
+| Stuck at the character screen on the way to or from the other region | Asks Lifestream to bring the character home, five times at most, as in section 7. After that it waits for you to log in, and then goes home |
+| Character moved, or logged out | The checks stop. It does not log back in after a lost connection |
 | Another character logged in | The trip ends and shopping waits for Start. Nothing bought on it is listed out of the new character's bags, and the books of the two stay apart |
 | Settings cannot be read | Nothing runs, the file is kept, and the backup is not overwritten |
 | Settings cannot be saved | No trips and no purchases. The rest goes on, and saving is tried again |
@@ -318,6 +331,8 @@ One file for each session in `pluginConfigs/SmartUndercutBot/logs`. Useful words
 | `GIL WITHOUT A PURCHASE` | A trip on which more gil went than its purchases and travel explain |
 | `UNATTENDED RECOVERY` | A fresh start after a problem, and which one |
 | `CROSS-REGION TRAVEL UNAVAILABLE` | The other region is left out for a while |
+| `STUCK AT THE CHARACTER SCREEN` | A visit to or from the other region did not come out on the other side |
+| `NO TRIP YET` | Why no trip starts. Logged when the reason changes |
 | `SETTINGS NOT SAVED` | The settings file cannot be written |
 | `MARKET READ` | One read of a live board: rows, pages, time |
 | `BELOW COST`, `BACK ABOVE COST` | Stock whose market fell below its cost |

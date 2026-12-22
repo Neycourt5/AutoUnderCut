@@ -6,7 +6,8 @@ buy it, and lists it at home. Buying is opt-in, and every limit is yours to set.
 
 ## Quick start
 
-1. Install **Lifestream** and **vnavmesh**. They are only needed for shopping trips.
+1. Install **Lifestream** and **vnavmesh**, which do the travelling, and keep them up to date. Since
+   patch 7.58 trips need Lifestream 2.6.0.13 or newer, and visits to the other region 2.6.1.7.
 2. Open a summoning bell, so the retainer list is showing.
 3. Type `/sub` and look through **Settings > Money**: how much gil may be spent, how much is
    never touched, and the smallest margin and profit a purchase needs.
@@ -54,9 +55,11 @@ Start repeats this until you stop it:
   promise at least 25,000 gil, and should be back within 40 minutes.
 - If there is nothing worth a trip, it stays at the bell and keeps your prices up to date.
 - A longer circuit only visits worlds without a recent price report, at most every six hours.
-- North America and Europe can visit each other, so both are searched and shopped. If two visits
-  to the other region in a row do not start, it is left out for six hours. Square Enix calls this
-  travel temporary; when it ends, the plugin carries on with the home region.
+- North America and Europe can visit each other, so both are searched and shopped. The way there
+  logs the character out for a few minutes. If it gets stuck at the character screen, Lifestream is
+  asked to bring the character home. After that, or after two visits in a row that did not start,
+  the other region is left out for six hours. Square Enix calls this travel temporary; when it
+  ends, the plugin carries on with the home region.
 - **Buy the plan** and **Tour every world** on the Shopping tab travel whenever you press them.
   Oceania is never visited.
 
@@ -88,8 +91,9 @@ It is meant to be left alone, so it recovers from most trouble by itself:
 
 After five recoveries in a row without a finished check it stops and waits for you. The same
 goes for shopping, at home, after more than five purchases in a row without an answer. It also
-stops when you move the character or log out, and it never logs back in by itself. If you log in
-with another character, the trip of the first one ends there and shopping waits for **Start**.
+stops when you move the character or log out, and it does not log back in after a lost connection.
+If you log in with another character, the trip of the first one ends there and shopping waits for
+**Start**.
 
 ## The dashboard
 

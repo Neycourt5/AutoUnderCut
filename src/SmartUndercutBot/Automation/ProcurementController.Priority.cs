@@ -572,6 +572,8 @@ public sealed partial class ProcurementController
         repricing.Halt("Paused for home price checks and priority shopping.");
         ownsRetainerPause = true;
         market.CloseRetainerList();
+        log.Add(AutomationLogLevel.Debug,
+            $"Travelling with Lifestream {lifestream.InstalledVersion?.ToString() ?? "of an unknown version"}.");
         log.Add(AutomationLogLevel.Information,
             $"SHOPPING STRATEGY: {ShoppingStrategy} {FreeSaleSlots} open sale slots; " +
             $"{ShoppingBudget:N0} gil available for preferred deals, {NonPreferredSpendableGil():N0} for other stock.");
