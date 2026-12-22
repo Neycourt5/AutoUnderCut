@@ -122,14 +122,14 @@ within a day be bought at 12% instead of 20 to 35%.
 | Food and potions lose 40% on day four and stay there | 495,145 | 591,159 | +19% | 20 |
 | Demand for food and potions halves on day five, dyes and materia double | 626,093 | 723,167 | +16% | 20 |
 | Plenty of cheap stock that hardly anyone wants | 491,897 | 508,520 | +3% | 17 |
-| Starting over with 1.2 million gil | 581,593 | 707,190 | +22% | 20 |
+| Starting over with 1.2 million gil | 581,593 | 712,996 | +23% | 20 |
 | 60 million gil to put to work | 696,193 | 820,630 | +18% | 20 |
 | Every slot taken and bags full of spares | 705,725 | 825,026 | +17% | 20 |
 | Nothing on sale, five million gil | 643,406 | 783,531 | +22% | 20 |
 | Most of the money in popcorn | 687,371 | 820,676 | +19% | 20 |
 | Price reports eight times older than usual | 591,091 | 696,119 | +18% | 20 |
 | Every third world cannot be reached | 665,777 | 788,393 | +18% | 20 |
-| The slots full of stock that hardly sells | 518,736 | 584,429 | +13% | 18 |
+| The slots full of stock that hardly sells | 518,736 | 584,561 | +13% | 18 |
 | Buyers want a third of the usual quantity | 129,214 | 165,825 | +28% | 18 |
 | Stock elsewhere only comes in large lots | 971,216 | 1,112,820 | +15% | 19 |
 | The game runs six hours a day | 438,994 | 521,382 | +19% | 20 |
