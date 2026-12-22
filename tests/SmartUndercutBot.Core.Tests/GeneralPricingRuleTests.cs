@@ -57,6 +57,39 @@ public sealed class GeneralPricingRuleTests
     }
 
     [Fact]
+    public void AGeneralMinimumStillCoversWhatWasBoughtBeforeTheUpgrade()
+    {
+        // Version 46 clears the minimums old versions wrote into each item, and with them
+        // the general minimum that had been copied there.
+        var config = new Configuration { Version = 44 };
+        config.GlobalRule.MinimumPrice = 5_000;
+        config.PerItemRules[Potion] = config.GlobalRule.Clone();
+        config.PerItemRules[Dye] = config.GlobalRule.Clone();
+        config.PerItemRules[Dye].MinimumPrice = 7_000;
+        config.PerItemRules[Dye].UndercutAmount = 10;
+
+        config.Normalize();
+
+        Assert.Equal(5_000u, config.GetEffectiveRule(Potion).MinimumPrice);
+        config.GlobalRule.MinimumPrice = 6_000;
+        Assert.Equal(6_000u, config.GetEffectiveRule(Potion).MinimumPrice);
+        // One with pricing of its own keeps it. Its minimum can be put back by hand.
+        Assert.Equal((10u, 1u), (config.GetEffectiveRule(Dye).UndercutAmount, config.GetEffectiveRule(Dye).MinimumPrice));
+        config.RestoreLegacyMinimums();
+        Assert.Equal(7_000u, config.GetEffectiveRule(Dye).MinimumPrice);
+    }
+
+    [Fact]
+    public void AMinimumTypedAfterTheUpgradeIsNotTakenForAClearedOne()
+    {
+        var config = new Configuration { Version = 48 };
+        config.PerItemRules[Potion] = new PricingRule { MinimumPrice = 9_000 };
+        config.ClearedLegacyMinimums[Potion] = new() { MinimumPrice = 4_000 };
+        config.Normalize();
+        Assert.Equal(9_000u, config.GetEffectiveRule(Potion).MinimumPrice);
+    }
+
+    [Fact]
     public void UpgradingTurnsUnchangedCopiesIntoCostRecordsAndKeepsRealExceptions()
     {
         var config = new Configuration { Version = 48 };

@@ -37,6 +37,7 @@ public sealed partial class DashboardWindow : Window
     // Set to bring a tab to the front on the next frame: how one screen links to another.
     private Tab? openTab;
     private bool configurationDirty;
+    private bool backupInTheWay;
     private DateTimeOffset now = DateTimeOffset.UtcNow;
 
     public DashboardWindow(
@@ -230,10 +231,13 @@ public sealed partial class DashboardWindow : Window
             (configuration.UnreadableSettingsCopy is { } copy ? $" The unreadable file was kept as {copy}." : string.Empty), Ui.Critical);
         ImGui.BeginDisabled(!ImGui.GetIO().KeyCtrl);
         if (ImGui.Button("Give up on the old settings and start from defaults"))
-            configuration.ReplaceUnreadableSettings();
+            backupInTheWay = !configuration.ReplaceUnreadableSettings();
         ImGui.EndDisabled();
         Ui.Tip("Hold Ctrl and click. Item rules, limits and tracked costs start from scratch. " +
             "The unreadable file stays on disk, and so does the last good backup, as SmartUndercutBot.json.before-defaults with the date.");
+        if (backupInTheWay)
+            Ui.Wrapped("Nothing was changed: SmartUndercutBot.json.bak, your last good settings, could not be copied aside and would have been lost. " +
+                "Check that the disk is not full and that no other program has the file open, then try again.", Ui.Critical);
     }
 
     // ---- Figures --------------------------------------------------------------

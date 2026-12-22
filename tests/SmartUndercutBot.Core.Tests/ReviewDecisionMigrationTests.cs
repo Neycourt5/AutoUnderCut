@@ -73,6 +73,20 @@ public sealed class ReviewDecisionMigrationTests
     }
 
     [Fact]
+    public void ASellOffDyeThePlayerWantedToKeepIsNotReplacedByABuyingRule()
+    {
+        ProcurementRule Dye(uint id, bool enabled = true, bool? list = true, uint? reserve = 0) => new()
+        {
+            ItemId = id, ItemName = "Wide Spectrum #1 Dye", LiquidateOnly = true, Enabled = enabled, ListFromBags = list, BagReserveQuantity = reserve,
+        };
+        var config = LiveShaped();
+        config.ProcurementRules.AddRange([Dye(1), Dye(2, list: null, reserve: null), Dye(3, enabled: false), Dye(4, list: false), Dye(5, reserve: 60)]);
+        config.Normalize();
+        // The untouched ones make way for the rule that also buys, added at the next start.
+        Assert.Equal(new uint[] { 3, 4, 5 }, config.ProcurementRules.Where(x => x.LiquidateOnly).Select(x => x.ItemId).ToArray());
+    }
+
+    [Fact]
     public void ListingSizesAndTheFoodBarFollowTheDecidedLines()
     {
         var config = LiveShaped();

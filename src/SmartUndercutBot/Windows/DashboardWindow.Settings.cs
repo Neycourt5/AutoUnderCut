@@ -293,7 +293,7 @@ public sealed partial class DashboardWindow
         {
             Switch("Notice sales at once", "Reads the game's own message about each sale. Without it a sale is only noticed at the next check.",
                 static x => x.SaleTrackingEnabled, static (x, v) => x.SaleTrackingEnabled = v);
-            Switch("Refill the slot right away", "Brings the next check forward to within a minute, if there is stock to list.",
+            Switch("Refill the slot right away", "Brings the next check forward to within a minute.",
                 static x => x.RelistAfterSale, static (x, v) => x.RelistAfterSale = v);
             ImGui.EndTable();
         }

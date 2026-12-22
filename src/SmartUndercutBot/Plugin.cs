@@ -34,6 +34,8 @@ public sealed class Plugin : IDalamudPlugin
     // throws half way, and a shutdown step that fails, both still undo the rest.
     private readonly CleanupStack cleanup = new();
     private readonly ConfigurationService configuration;
+    private readonly AutomationLog automationLog;
+    private bool saveProblemReported;
     private readonly MarketDataService marketData;
     private readonly MarketPurchaseService marketPurchase;
     private readonly AutomationController automation;
@@ -58,7 +60,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             configuration = new ConfigurationService(PluginInterface);
             cleanup.Add("settings", configuration.Flush);
-            var automationLog = new AutomationLog(PluginLog,
+            automationLog = new AutomationLog(PluginLog,
                 Path.Combine(PluginInterface.ConfigDirectory.FullName, "logs"));
             cleanup.Add("session log", automationLog.Flush);
             automationLog.Add(AutomationLogLevel.Information,
@@ -94,7 +96,7 @@ public sealed class Plugin : IDalamudPlugin
                 automationLog));
             marketDiscovery = cleanup.Track(new MarketDiscoveryService(
                 marketStatistics, universalis.LookupItem, configuration, automationLog));
-            SeedRules(automationLog);
+            SeedRules();
             taskbarAttention = cleanup.Track(new TaskbarAttentionService());
             marketPurchase = cleanup.Track(new MarketPurchaseService(
                 ObjectTable, GameGui, DataManager, automationLog, MarketBoard, Interop));
@@ -217,7 +219,7 @@ public sealed class Plugin : IDalamudPlugin
     /// Add the rules this plugin ships with, once each. Lines the user changed or
     /// made buyable on purpose are never overwritten.
     /// </summary>
-    private void SeedRules(AutomationLog automationLog)
+    private void SeedRules()
     {
         if (configuration.Current.ProcurementRules.Count == 0)
         {
@@ -385,6 +387,7 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             configuration.Update();
+            ReportSaveProblem();
             priceMemory.Update();
             tradeLedger.Update(stockAutomation.IsRunning);
             marketScan.Update();
@@ -393,6 +396,19 @@ public sealed class Plugin : IDalamudPlugin
         {
             PluginLog.Warning(ex, "Price memory or market scan update failed.");
         }
+    }
+
+    private void ReportSaveProblem()
+    {
+        var problem = configuration.SaveProblem;
+        if (problem is not null == saveProblemReported)
+            return;
+        saveProblemReported = problem is not null;
+        if (problem is null)
+            automationLog.Add(AutomationLogLevel.Information, "The settings are being saved again.");
+        else
+            automationLog.Add(AutomationLogLevel.Error,
+                $"SETTINGS NOT SAVED: {problem} Shopping waits, and saving is tried again every half minute.");
     }
 
     // A sold slot is refilled at the next retainer check. Bring that check forward,

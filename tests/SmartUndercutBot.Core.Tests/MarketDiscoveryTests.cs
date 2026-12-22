@@ -109,6 +109,9 @@ public sealed class MarketDiscoveryTests
         Assert.True(rule.DiscoveredAutomatically);
         Assert.True(rule.RequireHighQuality);
         Assert.Equal(99, rule.TargetStackSize);
+        // Stew the player already carried is theirs, not stock.
+        Assert.True(rule.ReserveHeldUnits);
+        Assert.Equal(0u, rule.BagReserveQuantity);
     }
 
     [Fact]

@@ -844,8 +844,10 @@ public sealed class Configuration : IPluginConfiguration
         {
             // The seeder only knew "Wide-Spectrum", but the game writes "Wide
             // Spectrum #1 Dye", so both lines were filed as sell-off stock and never
-            // bought. Drop those seeded sell-off rules and re-seed the tradeable dyes.
-            ProcurementRules?.RemoveAll(x => x.LiquidateOnly && IsMassMarketDyeName(x.ItemName ?? string.Empty));
+            // bought. Drop those seeded sell-off rules and re-seed the tradeable dyes. One
+            // the user switched off, or told to keep some, says what they want with it.
+            ProcurementRules?.RemoveAll(x => x is { LiquidateOnly: true, Enabled: true } && x.ListFromBags != false &&
+                x.BagReserveQuantity is null or 0 && IsMassMarketDyeName(x.ItemName ?? string.Empty));
             BuyableDyeRulesSeeded = false;
             // Popoto Potage was dropped as an old default in v12 and made a favorite
             // again later; no existing configuration ever got its rule back.
@@ -927,8 +929,15 @@ public sealed class Configuration : IPluginConfiguration
             // then ignored later changes to it. Copies nobody changed follow it from now
             // on; what the stock cost stays with the item.
             GlobalRule ??= new PricingRule();
-            foreach (var rule in (PerItemRules ??= []).Values.Where(x => x is not null))
-                rule.FollowsGeneralRule = rule.PricesLike(GlobalRule);
+            foreach (var (itemId, rule) in (PerItemRules ??= []).Where(x => x.Value is not null))
+            {
+                // Version 46 took the minimums off the copies. The general one still holds
+                // for those, or it would no longer cover anything bought before.
+                var copy = rule.Clone();
+                if (rule is { MinimumPrice: <= 1, MinimumMarginPercent: <= 0 } && (ClearedLegacyMinimums ??= []).ContainsKey(itemId))
+                    (copy.MinimumPrice, copy.MinimumMarginPercent) = (GlobalRule.MinimumPrice, GlobalRule.MinimumMarginPercent);
+                rule.FollowsGeneralRule = copy.PricesLike(GlobalRule);
+            }
             Version = 49;
         }
         Version = Math.Max(Version, 49);

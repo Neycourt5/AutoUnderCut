@@ -315,8 +315,9 @@ public sealed partial class ProcurementController : IDisposable
     /// </summary>
     public bool HoldingForGil => ShoppingBudget < configuration.Current.ShoppingTripMinimumGil;
 
-    public string? ShoppingWaitReason => repricing.LastKnownFreeSaleSlots is null
-        ? "waiting for a complete retainer check"
+    public string? ShoppingWaitReason => configuration.SaveProblem is not null
+        ? "waiting until the settings file can be written, because every purchase is noted there first"
+        : repricing.LastKnownFreeSaleSlots is null ? "waiting for a complete retainer check"
         : market.FreeInventorySlots <= configuration.Current.ProcurementInventoryReserve ? "waiting for free bag space"
         : HoldingForSaleSlots
             ? $"holding for {configuration.Current.ShoppingTripMinimumFreeSaleSlots} free sale slots " +
@@ -2160,8 +2161,11 @@ public sealed partial class ProcurementController : IDisposable
     {
         configuration.Current.UnconfirmedPurchase = pendingPurchase = purchase;
         pendingPurchaseReported = false;
-        if (save)
-            configuration.Save();
+        if (!save || configuration.Save() || purchase is null)
+            return;
+        // Its request has not been sent and now will not be, so there is nothing to look for.
+        configuration.Current.UnconfirmedPurchase = pendingPurchase = null;
+        throw new IOException("The settings file cannot be written, and without it a purchase would not be on record. Nothing was bought.");
     }
 
     /// <summary>Pick up a purchase that was still open when the plugin or the game last closed.</summary>
@@ -3211,8 +3215,6 @@ public sealed partial class ProcurementController : IDisposable
     public void Dispose()
     {
         framework.Update -= OnFrameworkUpdate;
-        SaveRememberedBargains();
-        EndTripRecord("Cut off: the plugin was closed during the trip.");
         // An open purchase is in the settings already; the next start looks for it.
         cancellation?.Cancel();
         cancellation?.Dispose();
@@ -3221,5 +3223,7 @@ public sealed partial class ProcurementController : IDisposable
             lifestream.Abort();
         vnavmesh.Stop();
         taskbarAttention.StopFlashing();
+        SaveRememberedBargains();
+        EndTripRecord("Cut off: the plugin was closed during the trip.");
     }
 }

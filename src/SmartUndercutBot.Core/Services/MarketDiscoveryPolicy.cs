@@ -74,6 +74,9 @@ public static class MarketDiscoveryPolicy
                 AllowHighQuality = facts.CanBeHighQuality,
                 RequireHighQuality = highQuality,
                 ListFromBags = true,
+                // What the player already holds of it is not for sale.
+                ReserveHeldUnits = true,
+                BagReserveQuantity = 0,
                 HuntOnTour = true,
                 TourPriority = 3,
                 // A proposal is a candidate, never core stock. One flattering

@@ -15,8 +15,8 @@ Numbers marked † are settings, shown with their usual value.
 2. **Listing** (`BagListingController`): fill open sale slots from the bags.
 3. **Shopping** (`ProcurementController`): decide about a trip and make it.
 
-A sale message from the game brings the next check forward to about 30 seconds later, if there is
-stock to list. Everything pauses while the character is away on a trip.
+A sale message from the game brings the next check forward to about 30 seconds later. Everything
+pauses while the character is away on a trip.
 
 ## 2. What is known about prices
 

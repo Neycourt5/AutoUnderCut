@@ -96,7 +96,7 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - Real boards (two snapshots, all traded lines, the real planner): at a 0% seller fee the same rules find 80 to 85% more profit than at 5%. The city the retainers sell in matters more than any margin setting.
   - Real 90-day Siren history: stock bought at 12% and sold within a day would have lost money 10% of the time; stock bought at 20% and held a week 11%.
   - Tried and rejected: ignoring small undercutters for a while, a higher bar for slow sellers, weekday stock targets.
-- [x] H. Performance (15) and discovery edits (16). Logs, holdings and settings are written off the game thread; unchanged bags are not rebuilt. The dashboard takes about 0.1 ms and 4 KB a frame, against 0.16 ms and 27 KB for the old front page (measured offline).
+- [x] H. Performance (15) and discovery edits (16). Logs, holdings and books are written off the game thread, and dragged settings are saved once they rest; unchanged bags are not rebuilt. The dashboard takes about 0.1 ms and 4 KB a frame, against 0.16 ms and 27 KB for the old front page (measured offline).
 - [x] I. Dashboard around realized profit (17): Overview, Stock, Shopping, Markets, Results, Settings, Activity. Drawn and clicked through offline with invented data; not yet seen in the game.
 - [x] L. Merge of v1.0.0.79. What the two versions did differently, and what the merged code does:
   - Both used settings version 47. The published one keeps it; the two upgrade steps of this branch are 48 and 49.

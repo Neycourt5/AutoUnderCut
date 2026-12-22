@@ -162,6 +162,36 @@ public sealed class PurchaseOutcomeTests
         Assert.Equal(0, after.Game.Purchases);
     }
 
+    [Fact]
+    public void APurchaseThatCouldNotBeNotedDownFirstIsNeverSent()
+    {
+        using var run = new Route();
+        run.ReachListings();
+        run.Config.SaveProblem = "There is not enough space on the disk.";
+        run.Tick();
+        Assert.Equal(0, run.Game.Purchases);
+        // Nothing went out, so nothing is looked for or reported as lost.
+        Assert.Null(run.Config.Current.UnconfirmedPurchase);
+        Assert.Contains("settings file", run.Controller.ShoppingWaitReason);
+        run.Config.SaveProblem = null;
+        for (var i = 0; i < 5; i++) run.Tick(60);
+        Assert.DoesNotContain(run.Log.Messages, x => x.StartsWith("PURCHASE NOT CONFIRMED"));
+    }
+
+    [Fact]
+    public void AFullDiskDoesNotTurnAnArrivedStackIntoAnUnknownPurchase()
+    {
+        using var run = new Route();
+        run.ReachPurchase();
+        run.Config.SaveProblem = "There is not enough space on the disk.";
+        Arrive(run);
+        run.Tick();
+        Assert.Equal(1_050u, run.Config.Current.PerItemRules[1].CostBasis);
+        Assert.Equal(103_950u, run.Controller.Status.GilSpent);
+        Assert.Null(run.Config.Current.UnconfirmedPurchase);
+        Assert.DoesNotContain(run.Log.Messages, x => x.Contains("OUTCOME UNKNOWN"));
+    }
+
     [Theory]
     [InlineData("confirmed")]
     [InlineData("refused")]

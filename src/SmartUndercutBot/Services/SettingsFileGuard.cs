@@ -49,7 +49,8 @@ public sealed class SettingsFileGuard(string path, Func<DateTime>? localNow = nu
     /// memory. The dated copy is left where it is. The last good backup gets a dated copy
     /// too, because the next start replaces it with the settings used from now on.
     /// </summary>
-    public void AcceptReplacement()
+    /// <returns>False when that copy could not be made. Nothing has changed then.</returns>
+    public bool AcceptReplacement()
     {
         try
         {
@@ -58,9 +59,10 @@ public sealed class SettingsFileGuard(string path, Func<DateTime>? localNow = nu
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            // Best effort as well: the choice was the user's, and the backup is still there.
+            return false;
         }
         IsUnreadable = false;
+        return true;
     }
 
     private string Dated(string label) => $"{path}.{label}-{localNow?.Invoke() ?? DateTime.Now:yyyyMMdd-HHmmss}";

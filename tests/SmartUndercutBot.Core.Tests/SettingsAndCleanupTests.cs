@@ -80,6 +80,22 @@ public sealed class SettingsAndCleanupTests : IDisposable
     }
 
     [Fact]
+    public void DefaultsAreNotAcceptedWhileTheLastGoodSettingsWouldBeLost()
+    {
+        File.WriteAllText(SettingsFile, "good settings");
+        Load(readable: true);
+        File.WriteAllText(SettingsFile, "{ damaged");
+        var guard = Load(readable: false);
+        using (File.Open(SettingsFile + ".bak", FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.False(guard.AcceptReplacement());
+        Assert.True(guard.IsUnreadable);
+
+        Assert.True(guard.AcceptReplacement());
+        Assert.False(guard.IsUnreadable);
+        Assert.Equal("good settings", File.ReadAllText(Assert.Single(Directory.GetFiles(directory, "*before-defaults*"))));
+    }
+
+    [Fact]
     public void CleanupRunsEveryStepNewestFirstEvenWhenOneFails()
     {
         var order = new List<string>();

@@ -6,6 +6,7 @@ public sealed class ConfigurationService
 {
     // Dragging a slider reports a change every frame, and the file holds every rule.
     private static readonly TimeSpan EditSettleTime = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(30);
 
     private readonly IDalamudPluginInterface pluginInterface;
     private readonly SettingsFileGuard file;
@@ -28,8 +29,8 @@ public sealed class ConfigurationService
         Current = loaded ?? new Configuration();
         var oldVersion = Current.Version;
         Current.Normalize();
-        if (Current.Version != oldVersion && !file.IsUnreadable)
-            pluginInterface.SavePluginConfig(Current);
+        if (Current.Version != oldVersion)
+            Save();
     }
 
     public Configuration Current { get; }
@@ -43,14 +44,34 @@ public sealed class ConfigurationService
     /// <summary>The dated copy kept of an unreadable settings file, when one could be made.</summary>
     public string? UnreadableSettingsCopy => file.UnreadableCopy;
 
-    public void Save()
+    /// <summary>Why the settings could not be written, until they can be again.</summary>
+    public string? SaveProblem { get; private set; }
+
+    /// <summary>
+    /// False when the settings were not written. That is never an exception: a full disk
+    /// must not get in the way of whatever saves on its way out, a stop above all. It is
+    /// tried again every half minute. A purchase, which has to be on file first, asks.
+    /// </summary>
+    public bool Save()
     {
         saveDueAt = null;
         Current.Normalize();
         // Defaults saved over an unreadable file load happily next time, and the
         // start after that replaces the good backup with them.
-        if (!file.IsUnreadable)
+        if (file.IsUnreadable)
+            return false;
+        try
+        {
             pluginInterface.SavePluginConfig(Current);
+            SaveProblem = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            SaveProblem = ex.Message;
+            saveDueAt = DateTimeOffset.UtcNow + RetryAfter;
+            return false;
+        }
     }
 
     /// <summary>
@@ -78,9 +99,12 @@ public sealed class ConfigurationService
     }
 
     /// <summary>Give up on the unreadable file and keep the settings now in memory.</summary>
-    public void ReplaceUnreadableSettings()
+    /// <returns>False when the last good settings could not be put aside first.</returns>
+    public bool ReplaceUnreadableSettings()
     {
-        file.AcceptReplacement();
+        if (!file.AcceptReplacement())
+            return false;
         Save();
+        return true;
     }
 }
