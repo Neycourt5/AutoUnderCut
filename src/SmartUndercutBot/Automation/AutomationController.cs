@@ -500,6 +500,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         marketTask = null;
         currentMarket = null;
         currentDecision = null;
+        if (pendingAutoListing is { } unconfirmed)
+            WriteOffUnconfirmedListing(unconfirmed);
         pendingAutoListing = null;
         returnToAutoListingAfterCurrent = false;
         abortFillRunAtBell = false;
@@ -818,6 +820,22 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         SavePortfolio();
     }
 
+    /// <summary>
+    /// A pass that has seen every retainer on the bell also shows which ones are gone. The
+    /// stacks of a dismissed one would otherwise count towards the most an item may hold,
+    /// and towards the wealth shown, for good.
+    /// </summary>
+    private void ForgetDismissedRetainers()
+    {
+        if (!configuration.Current.ProcessAllRetainers || scannedStock.Count < retainerCount || scannedStock.ContainsKey(0))
+            return;
+        foreach (var id in portfolioRetainers.Keys.Where(x => !scannedStock.ContainsKey(x)).ToArray())
+            portfolioRetainers.Remove(id);
+        foreach (var key in portfolioListings.Keys.Where(x => !scannedStock.ContainsKey(x.RetainerId)).ToArray())
+            portfolioListings.Remove(key);
+        portfolioExpectedRetainers = retainerCount;
+    }
+
     private void LogSessionStart() => log.Add(AutomationLogLevel.Information,
         configuration.Current.AllowAutomaticWrites
             ? "Automation started with server-confirmed price writes armed."
@@ -1122,9 +1140,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         }
 
         var verified = pendingAutoListing;
+        pendingAutoListing = null;
         if (!MarketPriceSafety.IsSafeAutomaticUnitPrice(verified.ItemName, verified.UnitPrice, verified.Quantity))
         {
-            pendingAutoListing = null;
             AbortFreshAutoListing(
                 $"Rejected unsafe automatic listing price {verified.UnitPrice:N0} for {verified.ItemName}.");
             return;
@@ -1138,7 +1156,6 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             verified.MarketSlot);
         log.Add(AutomationLogLevel.Information,
             $"AUTO-LISTED {verified.ItemName} x{verified.Quantity} at validated {verified.UnitPrice:N0} gil on {retainerListings.ActiveRetainerName}.");
-        pendingAutoListing = null;
         consecutiveFillAborts = 0;
         freshlyRepricedAutoListingSlots.Add(verified.MarketSlot);
         Transition(AutomationState.ReadingListings,
@@ -2043,6 +2060,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             portfolioComplete = true;
             portfolioCompletedAt = timeProvider.GetUtcNow();
             portfolioFullBellRun |= configuration.Current.ProcessAllRetainers && !fillOnlyRun;
+            ForgetDismissedRetainers();
             SavePortfolio();
             var finalListingCount = fillOnlyRun ? fillListingCounts.Values.Sum() : listingsSeenAcrossRetainers;
             LastKnownFreeSaleSlots = Math.Max(0, retainerCount * 20 - finalListingCount);

@@ -1621,6 +1621,8 @@ public sealed partial class ProcurementController : IDisposable
             FinishShopping("Shopping stopped: all available retainer slots are reserved for purchased stock.");
             return;
         }
+        if (AwaitsAnswerToLastRequest())
+            return;
         // A validated same-item continuation keeps the loaded results. Anything else
         // starts a genuinely new search, so the exclusion set is rebuilt from what is
         // known to be consumed on this world.
@@ -1854,7 +1856,7 @@ public sealed partial class ProcurementController : IDisposable
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: non-preferred spare-stock allowance is full; remaining gil and space are for preferred stock.");
             return;
         }
-        if (!SettleOpenPurchase())
+        if (AwaitsAnswerToLastRequest())
             return;
         TrackPurchase(new()
         {
@@ -2069,22 +2071,30 @@ public sealed partial class ProcurementController : IDisposable
     }
 
     /// <summary>
-    /// Close the record of an unanswered purchase before the next request goes out: two open
-    /// ones could not be told apart in the bags. By now its answer is at least half a minute
-    /// overdue. If its gil has gone after all, nothing more is bought on this trip.
+    /// Whether an unanswered purchase holds up the next request on this world. Two open ones
+    /// could not be told apart in the bags: the late stack of the first would pass for the
+    /// second, and the second would then arrive with nobody expecting it, uncounted.
+    /// <see cref="WatchPendingPurchase"/> settles it, after two minutes at most; another
+    /// world settles it too. If its gil has gone after all, the trip ends.
     /// </summary>
-    private bool SettleOpenPurchase()
+    private bool AwaitsAnswerToLastRequest()
     {
         if (pendingPurchase is not { } open)
-            return true;
-        if (!open.MayBePaid(market.Gil) && !open.HasArrived(market.GetInventoryCount(open.ItemId, open.IsHighQuality)))
+            return false;
+        if (open.MayBePaid(market.Gil) || open.HasArrived(market.GetInventoryCount(open.ItemId, open.IsHighQuality)))
         {
-            TrackPurchase(null, save: false);
+            LeaveUnresolvedPurchase($"PURCHASE OUTCOME UNKNOWN for {open.ItemName} x{open.Quantity} on {open.World}: " +
+                "it went unanswered, and the bags or the wallet have changed since.");
             return true;
         }
-        LeaveUnresolvedPurchase($"PURCHASE OUTCOME UNKNOWN for {open.ItemName} x{open.Quantity} on {open.World}: " +
-            "it went unanswered, and the bags or the wallet have changed since.");
-        return false;
+        // The order is begun afresh afterwards, so it is judged by the board as it is then.
+        currentOrder = null;
+        currentLiveListing = null;
+        reusingListingSession = false;
+        nextActionAt = timeProvider.GetUtcNow().AddSeconds(2);
+        State = ProcurementState.WaitingForListings;
+        detail = $"Giving the last request ({open.ItemName} x{open.Quantity}) two minutes to be answered before buying more here.";
+        return true;
     }
 
     /// <summary>
@@ -3183,8 +3193,8 @@ public sealed partial class ProcurementController : IDisposable
         if (timeProvider.GetUtcNow() < resumeStoppedRouteAt || lifestream.IsBusy ||
             !playerState.IsLoaded)
             return;
-        // Finishing the way home completes a trip the user started, whether the
-        // scheduler or "shop now" sent it. A stop pressed by the user never gets here.
+        // Finishing the way home completes a trip that was already under way, whether
+        // the scheduler or the user sent it. A stop pressed by the user never gets here.
         if (retryReturnHome && (configuration.Current.AutomaticProcurementEnabled || manualTripRequested))
         {
             if (IsStartBlocked?.Invoke() == true)

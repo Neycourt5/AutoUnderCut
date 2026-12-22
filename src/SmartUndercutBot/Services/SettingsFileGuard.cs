@@ -25,11 +25,23 @@ public sealed class SettingsFileGuard(string path, Func<DateTime>? localNow = nu
         try
         {
             var file = new FileInfo(path);
-            if (!file.Exists || file.Length == 0)
+            if (!file.Exists)
+            {
+                // A first start, or settings reset in the plugin installer. The backup is
+                // replaced at the next start, so the last good settings get a dated copy.
+                if (File.Exists(BackupPath))
+                    File.Copy(BackupPath, Dated("before-defaults"), overwrite: false);
                 return;
+            }
             if (loaded)
             {
                 File.Copy(path, BackupPath, overwrite: true);
+                return;
+            }
+            if (file.Length == 0)
+            {
+                // Nothing in it to keep. Next to a backup it once held settings.
+                IsUnreadable = File.Exists(BackupPath);
                 return;
             }
             IsUnreadable = true;

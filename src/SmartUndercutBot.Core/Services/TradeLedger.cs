@@ -395,20 +395,48 @@ public sealed class TradeLedger
         DateTimeOffset now, List<LedgerSale> found, ref int confirmed)
     {
         state.Unpaid.RemoveAll(x => proven.Any(y => ReferenceEquals(x, y)));
+        ulong Paid(TrackedListing x) => SaleReconciler.Proceeds(x.UnitPrice, x.Quantity, fee);
+        var messages = MessagesFor(retainerId, towns).ToList();
+        var unannounced = new List<TrackedListing>();
         foreach (var listing in proven)
         {
-            var paid = SaleReconciler.Proceeds(listing.UnitPrice, listing.Quantity, fee);
-            if (MessagesFor(retainerId, towns).FirstOrDefault(x => x.ItemId == listing.ItemId && x.Quantity == listing.Quantity &&
-                    x.GilAfterFees == paid) is { } message)
+            var paid = Paid(listing);
+            if (messages.Find(x => x.ItemId == listing.ItemId && x.Quantity == listing.Quantity && x.GilAfterFees == paid) is { } message)
             {
+                messages.Remove(message);
                 data.OpenMessages.Remove(message);
                 confirmed++;
-                continue;
             }
+            else
+                unannounced.Add(listing);
+        }
+        // Prices changed after the last look, by a visit that broke off, fit the gil too when
+        // their sum is the same. The messages then name other amounts for the same stacks. Only
+        // those that can be about no other retainer count here: several sell the same lines.
+        if (unannounced.Count > 1)
+        {
+            var theirs = new List<OpenSaleMessage>();
+            foreach (var listing in unannounced)
+                if (messages.Find(x => x.RetainerId == retainerId && x.ItemId == listing.ItemId &&
+                        x.Quantity == listing.Quantity && x.IsHighQuality == listing.IsHighQuality) is { } message)
+                {
+                    messages.Remove(message);
+                    theirs.Add(message);
+                }
+            if (theirs.Count == unannounced.Count &&
+                theirs.Sum(x => (decimal)x.GilAfterFees) == unannounced.Sum(x => (decimal)Paid(x)))
+            {
+                theirs.ForEach(x => data.OpenMessages.Remove(x));
+                confirmed += theirs.Count;
+                unannounced.Clear();
+            }
+        }
+        foreach (var listing in unannounced)
+        {
             // Sold at some point since the last look at it. The middle of that gap is the least
             // biased guess at how long it took.
             var seen = listing.LastSeenAt ?? state.At;
-            found.Add(AddSale(now, listing.ItemId, listing.ItemName, listing.IsHighQuality, listing.Quantity, paid,
+            found.Add(AddSale(now, listing.ItemId, listing.ItemName, listing.IsHighQuality, listing.Quantity, Paid(listing),
                 SaleEvidence.RetainerGil, listing, fee, seen + (now - seen) / 2, messageSeen: false));
         }
         var reading = new SellerFeeReading(fee, now, now + FeeLife);

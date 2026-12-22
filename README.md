@@ -57,13 +57,15 @@ Start repeats this until you stop it:
 - North America and Europe can visit each other, so both are searched and shopped. If two visits
   to the other region in a row do not start, it is left out for six hours. Square Enix calls this
   travel temporary; when it ends, the plugin carries on with the home region.
-- **Shop now** always travels. Oceania is never visited.
+- **Buy the plan** and **Tour every world** on the Shopping tab travel whenever you press them.
+  Oceania is never visited.
 
 ### Listing sizes
 
 - Gemdraughts are sold in 99s, Popcorn and Potage in 50s, Nachos in 20s.
 - Dyes, materia and other goods are sized by worth: your stock is spread evenly over the sale
-  slots, between 50,000 and 400,000 gil a listing, and never in larger stacks than buyers take.
+  slots, between 50,000 and 400,000 gil a listing unless you set a worth yourself, and never in
+  larger stacks than buyers take.
 
 ### New lines
 
@@ -80,8 +82,9 @@ It is meant to be left alone, so it recovers from most trouble by itself:
 - If the game never confirms a new listing, the stack is counted as listed, so it cannot go up
   twice, and listing goes on after a full check.
 - If the game never answers a purchase and neither your gil nor your bags have changed, that
-  listing is left out and the trip goes on. After a second one, or if anything did change, it
-  buys nothing more on that trip and goes home.
+  listing is left out and the trip goes on. On that world it first waits two minutes, in case the
+  item is only late. After a second one, or if anything did change, it buys nothing more on that
+  trip and goes home.
 
 After five recoveries in a row without a finished check it stops and waits for you. The same
 goes for shopping, at home, after more than five purchases in a row without an answer. It also

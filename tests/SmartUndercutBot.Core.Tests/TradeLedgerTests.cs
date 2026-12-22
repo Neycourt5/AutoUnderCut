@@ -57,6 +57,24 @@ public sealed class TradeLedgerTests
     }
 
     [Fact]
+    public void StacksRepricedAfterACutOffVisitAreNotBookedTwiceWhenTheirSumStaysTheSame()
+    {
+        // Seen at 4,005 and 4,001, then set to 4,003 each just before the visit broke off. The
+        // retainer's gil fits the old prices as well as the new ones; the messages do not.
+        var books = Books();
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0, price: 4_005), Listing(1, price: 4_001)], Start, newVisit: true);
+        var each = SaleReconciler.Proceeds(4_003, 99, 5);
+        books.RecordSaleMessage(Message(Start.AddHours(1), 99, each));
+        books.RecordSaleMessage(Message(Start.AddHours(1).AddSeconds(5), 99, each));
+
+        var found = books.ObserveRetainer(RetainerA, Limsa, (uint)(2 * each), [], Start.AddHours(2), newVisit: true);
+
+        Assert.Equal((0, 2), (found.NewSales.Count, found.ConfirmedMessages));
+        var totals = books.Totals(Start.AddHours(3), 1);
+        Assert.Equal((2, 2 * each), (totals.Sales, totals.Revenue));
+    }
+
+    [Fact]
     public void StockOfUnknownCostIsIncomeButNeverProfit()
     {
         var books = Books();

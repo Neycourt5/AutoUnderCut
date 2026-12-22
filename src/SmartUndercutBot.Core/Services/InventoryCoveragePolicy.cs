@@ -42,13 +42,8 @@ public static class InventoryCoveragePolicy
     public static bool CanAdd(
         ulong ownedUnits, uint quantity, decimal salesPerDay, decimal coverageDays, decimal overshootDays)
     {
-        if (quantity == 0 || salesPerDay <= 0 || coverageDays <= 0)
-            return false;
-        var target = TargetUnits(salesPerDay, coverageDays);
-        if (target == 0 || ownedUnits >= target)
-            return false;
-        var ceiling = TargetUnits(salesPerDay, coverageDays + Math.Max(0m, overshootDays));
-        return ownedUnits + quantity <= Math.Max(target, ceiling);
+        var (target, ceiling) = LimitsAt(salesPerDay, coverageDays, overshootDays);
+        return new CoverageRoom(target, ceiling, 0).CanAdd(ownedUnits, quantity);
     }
 
     /// <summary>
@@ -61,8 +56,26 @@ public static class InventoryCoveragePolicy
     public static bool CanAdd(
         ulong ownedUnits, uint quantity, decimal marketSalesPerDay, decimal captureShare,
         decimal coverageDays, decimal overshootDays) =>
-        CanAdd(ownedUnits, quantity, marketSalesPerDay * Math.Clamp(captureShare, 0m, 1m), coverageDays, overshootDays) ||
-        ownedUnits == 0 && CanAdd(0, quantity, marketSalesPerDay, coverageDays, overshootDays);
+        RoomFor(marketSalesPerDay, captureShare, coverageDays, overshootDays).CanAdd(ownedUnits, quantity);
+
+    /// <summary>
+    /// How much of a market may be held, for asking about many lots of it: the limits are
+    /// worked out once and each question is a comparison.
+    /// </summary>
+    public static CoverageRoom RoomFor(
+        decimal marketSalesPerDay, decimal captureShare, decimal coverageDays, decimal overshootDays)
+    {
+        var own = LimitsAt(marketSalesPerDay * Math.Clamp(captureShare, 0m, 1m), coverageDays, overshootDays);
+        return new(own.Target, own.Ceiling, LimitsAt(marketSalesPerDay, coverageDays, overshootDays).Ceiling);
+    }
+
+    private static (ulong Target, ulong Ceiling) LimitsAt(decimal salesPerDay, decimal coverageDays, decimal overshootDays)
+    {
+        var target = TargetUnits(salesPerDay, coverageDays);
+        return target == 0
+            ? (0, 0)
+            : (target, Math.Max(target, TargetUnits(salesPerDay, coverageDays + Math.Max(0m, overshootDays))));
+    }
 
     /// <summary>
     /// The longest a first lot of a line that is not core stock may be expected to last.
@@ -85,4 +98,13 @@ public static class InventoryCoveragePolicy
         var slots = (int)Math.Min(int.MaxValue, (units + (ulong)stackSize - 1) / (ulong)stackSize);
         return Math.Clamp(slots, 0, Math.Max(0, emergencyMaximum));
     }
+}
+
+/// <param name="Target">Units held at which buying stops.</param>
+/// <param name="Ceiling">Units one last lot may carry the holding to.</param>
+/// <param name="FirstLot">The largest lot a position may be opened with.</param>
+public readonly record struct CoverageRoom(ulong Target, ulong Ceiling, ulong FirstLot)
+{
+    public bool CanAdd(ulong ownedUnits, uint quantity) => quantity > 0 &&
+        (ownedUnits < Target && ownedUnits + quantity <= Ceiling || ownedUnits == 0 && quantity <= FirstLot);
 }

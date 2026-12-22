@@ -51,6 +51,32 @@ public sealed class SettingsAndCleanupTests : IDisposable
     }
 
     [Fact]
+    public void AnEmptiedFileNextToAGoodBackupIsADamagedOne()
+    {
+        File.WriteAllText(SettingsFile, "good settings");
+        Load(readable: true);
+        File.WriteAllText(SettingsFile, string.Empty);
+        for (var restart = 0; restart < 3; restart++)
+            Assert.True(Load(readable: false, restart).IsUnreadable);
+        Assert.Equal("good settings", File.ReadAllText(SettingsFile + ".bak"));
+    }
+
+    [Fact]
+    public void SettingsResetInTheInstallerStartAfreshAndKeepTheLastGoodOnes()
+    {
+        File.WriteAllText(SettingsFile, "good settings");
+        Load(readable: true);
+        // The plugin installer deletes the file; it knows nothing of the backup.
+        File.Delete(SettingsFile);
+        Assert.False(Load(readable: false).IsUnreadable);
+        File.WriteAllText(SettingsFile, "defaults");
+        Load(readable: true, restart: 1);
+
+        Assert.Equal("defaults", File.ReadAllText(SettingsFile + ".bak"));
+        Assert.Equal("good settings", File.ReadAllText(Assert.Single(Directory.GetFiles(directory, "*before-defaults*"))));
+    }
+
+    [Fact]
     public void ChoosingDefaultsUnblocksButLeavesTheOldFilesOnDisk()
     {
         File.WriteAllText(SettingsFile, "good settings");

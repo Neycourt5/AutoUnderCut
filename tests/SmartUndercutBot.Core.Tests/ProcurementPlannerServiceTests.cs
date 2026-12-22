@@ -116,6 +116,33 @@ public sealed class ProcurementPlannerServiceTests
     }
 
     [Fact]
+    public void WithLittleGilTheLotsWorthMostForItAreFoundWhicheverOrderTheyWereChosenIn()
+    {
+        // Two lots at most are within reach. Best lot first and best lot for each sale slot both
+        // start from a poorer pair, and only the leading one used to be looked over for a better
+        // use of the gil. Here that was the wrong one: it earned 210,000 instead of 327,000.
+        var now = DateTimeOffset.UtcNow;
+        ProcurementMarketItem Market(uint id, uint sellsFor, uint sold, uint price, uint quantity) => new(id, $"Item {id}",
+            [new(id, id, 20, "Cactuar", 2, price, quantity, true)],
+            Enumerable.Range(1, 6).Select(i => new ProcurementSale(sellsFor, sold, true, now.AddHours(-20 * i))).ToArray());
+        ProcurementRule Rule(uint id, int size) => new()
+        {
+            ItemId = id, RequireHighQuality = true, PreferredStock = true, TargetStackSize = 99, MaximumSaleSlots = 9, ListingStackSize = size,
+        };
+
+        var plan = planner.BuildPlan(new(
+            [Market(1, 2_600, 200, 1_014, 99), Market(2, 3_400, 225, 1_734, 50), Market(3, 3_800, 250, 1_634, 99)],
+            [Rule(1, 99), Rule(2, 33), Rule(3, 20)], 360_000, 4, 60, 25m, 100,
+            Portfolio: PortfolioGates.Default with { MinimumProfitPerSaleSlot = 25_000 }, PortfolioCapacitySlots: 60, Now: now,
+            Economics: new(7m, 1.5m, 0.5m, 1m, CoreHighVolumeRoiPercent: 20, HighVolumeRoiPercent: 25, StandardRoiPercent: 25,
+                LowValueRoiPercent: 35, AbsoluteMinimumRoiPercent: 20, EmergencyMaximumSlotsPerItem: 9, BulkPreferredPurchases: true,
+                CaptureShare: 0.3m)));
+
+        Assert.Equal([1u, 3u], plan.Orders.Select(x => x.ItemId).Order());
+        Assert.InRange(plan.TotalCost, 1u, 360_000u);
+    }
+
+    [Fact]
     public void ALotThatOnlyTopsUpAListingIsBoughtBesidesThoseThatFillTheSlots()
     {
         // 60 units take a slot and 39 more fill it up. On its own the smaller lot is worth less

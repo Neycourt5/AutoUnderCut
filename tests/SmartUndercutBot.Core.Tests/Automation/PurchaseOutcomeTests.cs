@@ -143,6 +143,53 @@ public sealed class PurchaseOutcomeTests
     }
 
     [Fact]
+    public void ALateStackIsNotTakenForTheNextPurchaseOnThatWorld()
+    {
+        // Three equal lots on the board. The first request goes unanswered and its stack comes
+        // half a minute later than usual. With a second request open by then, that stack
+        // counted as the second one, and the second one then came in with nobody expecting it.
+        using var run = new Route();
+        run.Game.ExtraBuyListings = 2;
+        run.ReachPurchase();
+        run.Tick(31);
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("PURCHASE NOT COMPLETED"));
+        for (var i = 0; i < 20; i++) run.Tick(2);
+        Assert.Equal(1, run.Game.Purchases);
+        Assert.Contains("before buying more here", run.Controller.Status.Detail);
+
+        Arrive(run);
+        for (var i = 0; i < 40 && run.Game.Purchases < 2; i++) run.Tick(2);
+        Assert.Equal(2, run.Game.Purchases);
+        Assert.Equal(Cost, run.Controller.Status.GilSpent);
+        Arrive(run);
+        run.Tick(1);
+
+        Assert.Equal(2 * Cost, run.Controller.Status.GilSpent);
+        Assert.Equal(198, run.Ledger.Snapshot().Sum(x => x.PendingQuantity));
+        Assert.Equal((1_050u, 198u), (run.Config.Current.PerItemRules[1].CostBasis, run.Config.Current.PerItemRules[1].CostBasisUnits));
+        Assert.Equal(2, run.Game.BoughtListingIds.Distinct().Count());
+    }
+
+    [Fact]
+    public void AfterTwoMinutesWithoutAnAnswerTheNextLotOnThatWorldIsBought()
+    {
+        using var run = new Route();
+        run.Game.ExtraBuyListings = 2;
+        run.ReachPurchase();
+        run.Tick(31);
+        var skipped = run.Game.Clock.GetUtcNow();
+        for (var i = 0; i < 400 && run.Game.Purchases < 2; i++) run.Tick(1);
+
+        Assert.Equal(2, run.Game.Purchases);
+        Assert.InRange((run.Game.Clock.GetUtcNow() - skipped).TotalSeconds, 115, 180);
+        Assert.Equal(2, run.Game.BoughtListingIds.Distinct().Count());
+        Assert.DoesNotContain(run.Log.Messages, x => x.StartsWith("PURCHASE NOT CONFIRMED"));
+        Arrive(run);
+        run.Tick(1);
+        Assert.Equal(Cost, run.Controller.Status.GilSpent);
+    }
+
+    [Fact]
     public void AReloadRightAfterAPurchaseStillFindsIt()
     {
         using var run = new Route();

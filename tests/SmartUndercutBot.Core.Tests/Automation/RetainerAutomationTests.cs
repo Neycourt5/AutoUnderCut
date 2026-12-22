@@ -440,6 +440,35 @@ public sealed class RetainerAutomationTests
     }
 
     [Fact]
+    public void ADismissedRetainersListingsStopCountingOnceEveryOtherWasSeen()
+    {
+        using var run = new Session();
+        run.Config.Current.AllowAutomaticWrites = false;
+        run.Game.LiveRepricing = true;
+        run.Game.RetainerIds.Add(2);
+        for (short slot = 0; slot < 9; slot++)
+            run.Game.Listings.Add(new(2, "Second Retainer", slot, 300, "Test Stew", 50, 2_000, false));
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Equal((9, 2), (run.Bot.PortfolioSnapshot().Listings, run.Bot.PortfolioSnapshot().ExpectedRetainers));
+
+        run.Game.Listings.RemoveAll(x => x.RetainerId == 2);
+        run.Game.RetainerIds.Remove(2);
+        run.Tick(400);
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Equal((0, 1), (run.Bot.PortfolioSnapshot().Listings, run.Bot.PortfolioSnapshot().ExpectedRetainers));
+
+        // Its nine stacks no longer keep the item from being listed anywhere else.
+        run.Game.QueuedListingItem = 300;
+        run.Tick(400);
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.All(run.Game.ListingCapAnswers, Assert.True);
+        Assert.NotEmpty(run.Game.ListingCapAnswers);
+    }
+
+    [Fact]
     public void AHealthyListingIsStillOpenedNormally()
     {
         using var run = new Session();
@@ -896,6 +925,22 @@ public sealed class RetainerAutomationTests
     }
 
     [Fact]
+    public void AnErrorBeforeAListingIsConfirmedCountsItAsListedToo()
+    {
+        // The recovery that follows looks at everything afresh, but nothing told it that
+        // this stack may already be up.
+        using var run = new Session();
+        run.Ledger.RecordPurchase(new ProcurementOrder(1, "Test Dye", 1, 2, "Cactuar", 2, 500, 5, false,
+            1_000, 1_000, 2_500, 5), 1);
+        run.Game.UnverifiedListing = run.Game.ThrowOnNextVerification = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 400 && run.Bot.UnattendedRecoveries == 0; i++) run.Tick();
+        Assert.Equal((1, 1), (run.Bot.UnattendedRecoveries, run.Game.ListingSubmissions));
+        Assert.Equal(4u, Assert.Single(run.Ledger.Snapshot()).PendingQuantity);
+        Assert.Contains(run.Log.Messages, x => x.Contains("counted as listed"));
+    }
+
+    [Fact]
     public void WithRecoveryOffAnUnconfirmedListingLeavesTheLedgerAsItWas()
     {
         using var run = new Session();
@@ -1109,7 +1154,14 @@ public sealed class RetainerAutomationTests
         }
         // Stacks the bags put into free slots as soon as a retainer is opened.
         public Queue<RetainerListing> RefillSlots = [];
-        public override bool VerifyAutoListing(PendingAutoListing pending) => !UnverifiedListing;
+        public bool ThrowOnNextVerification;
+        public override bool VerifyAutoListing(PendingAutoListing pending)
+        {
+            if (!ThrowOnNextVerification)
+                return !UnverifiedListing;
+            ThrowOnNextVerification = false;
+            throw new InvalidOperationException("The sell list was gone.");
+        }
         public List<RetainerListing> Listings = [];
         public bool AdjustPriceWorks = true;
         public int ContextMenuOpens;

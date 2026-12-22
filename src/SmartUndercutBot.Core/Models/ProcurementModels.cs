@@ -345,8 +345,7 @@ public sealed record ProcurementOrder(
     /// Expected gil generated per day of sale-slot occupancy. The primary measure of
     /// how hard this purchase makes the capital and the slot work.
     /// </summary>
-    public decimal ExpectedGilPerDay =>
-        PortfolioPolicy.ExpectedGilPerDay(ExpectedProfit, EstimatedDaysToSell) / Slots;
+    public decimal ExpectedGilPerDay => GilPerDayOver(EstimatedDaysToSell);
 
     /// <summary>
     /// Days until this stack has finished selling, counting the units already held
@@ -364,6 +363,9 @@ public sealed record ProcurementOrder(
     /// </summary>
     public decimal MarginalGilPerDay =>
         PortfolioPolicy.MarginalGilPerDay(ExpectedProfit, OwnedUnitsBefore, Quantity, OwnSalesPerDay) / Slots;
+
+    /// <summary>Gil per day of sale-slot occupancy if the stack is sold after this many days.</summary>
+    public decimal GilPerDayOver(decimal days) => PortfolioPolicy.ExpectedGilPerDay(ExpectedProfit, days) / Slots;
 
     /// <summary>Days of our own expected sales already held before the purchase.</summary>
     public decimal InventoryCoverageDays =>

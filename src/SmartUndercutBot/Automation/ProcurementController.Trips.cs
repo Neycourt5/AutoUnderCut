@@ -47,7 +47,7 @@ public sealed partial class ProcurementController
     private bool aimedTrip;
     // An aimed trip to worlds nobody has priced lately, not only to known stock.
     private bool surveyTrip;
-    // Set by an explicit "shop now", which travels even when a scheduled trip would not.
+    // Set by a trip the user asked for, which travels even when a scheduled trip would not.
     private bool manualTripRequested;
     private TripDecision? nextTrip;
     private DateTimeOffset nextTripAt;
@@ -92,8 +92,8 @@ public sealed partial class ProcurementController
     public IReadOnlyList<TripStop> TripTargets() => NextTrip.Forecast.Stops;
 
     /// <summary>
-    /// Why a scheduled trip is not worth starting, or null when one should go ahead. An
-    /// explicit "shop now" is never held by this.
+    /// Why a scheduled trip is not worth starting, or null when one should go ahead. A
+    /// trip the user asked for is never held by this.
     /// </summary>
     private string? TargetedTripWaitReason => configuration.Current is { TargetedTripsEnabled: true, PriorityShoppingEnabled: true } &&
         NextTrip is { Choice: TripChoice.StayHome } home ? home.Reason : null;

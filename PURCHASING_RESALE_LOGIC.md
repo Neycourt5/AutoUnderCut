@@ -24,7 +24,7 @@ pauses while the character is away on a trip.
 |---|---|---|---|
 | Live market board | Listings and recent sales | Every check, every trip | Every price and every purchase |
 | Universalis, other worlds | Cheapest listings of each line, one request per region | 10 min† | Where to travel |
-| Universalis, home world | Listings and a week of sales | 30 min† | Resale price before a trip, sizes, stock levels |
+| Universalis, home world | Listings and a week of sales | 30 min | Resale price before a trip, sizes, stock levels |
 | Universalis, tax rates | The fee of each retainer city | At start, then daily | Advice about the city |
 | Saddlebag Exchange | What sold at home in a week | Daily† | Finding new lines |
 
@@ -46,8 +46,8 @@ than a week, the rate is measured over the days they do cover.
 - 1 gil under the **cheapest real competitor**.
 
 The cheapest real competitor is the first price that has more cheaper units in front of it than
-the market buys in half a day†. Two cheap potions in front of a market that buys 800 a day change
-nothing; two hundred do. Your own retainers are left out.
+the market buys in half a day†. In a market that buys 800 a day, two cheap potions in front change
+nothing; five hundred do. Your own retainers are left out.
 
 ## 4. What a lot has to earn
 
@@ -178,8 +178,9 @@ Right before each purchase all of this is checked on the live listing:
 **After it is sent**, the item has to arrive in the bags within 30 seconds.
 
 - Refused by the server: the listing is crossed out and the next one is tried, three times at most.
-- No answer, and neither the gil nor the bags have changed: the request did not go through. That
-  listing is left out and the trip goes on. A second one ends the trip.
+- No answer, and neither the gil nor the bags have changed: the request most likely did not go
+  through. That listing is left out and the trip goes on. Nothing else is bought on that world for
+  two minutes, so that a late item is not taken for the next purchase. A second one ends the trip.
 - No answer, and something did change: nothing more is bought on that trip.
 - Nothing is ever sent twice. The purchase stays open for two more minutes, or until the character
   leaves that world with gil and bags unchanged. If the item does arrive, its cost is recorded.
@@ -198,14 +199,15 @@ who can buy it.
 
 | Goods | Units in a listing |
 |---|---|
-| Gemdraughts, Multifaceted Alchemic | 99 |
+| Grade 4 Gemdraughts, Multifaceted Alchemic | 99 |
 | Popcorn, Popoto Potage | 50 |
 | Nachos | 20, or more until a listing is worth 100,000 gil |
 | Dyes, materia, other goods | by worth |
 
 **By worth:** the value of all your stock divided by your sale slots, between 50,000 and 400,000
-gil. It is never larger than what buyers at home take: at least one purchase every other day must
-have been half that size or more.
+gil, or the worth you set†. It is never larger than what buyers at home take: at least one purchase
+every other day must have been half that size or more. Three lines have a least size: 4 for Command
+Materia XI, 3 for Command Materia XII and 5 for Mason's Abrasive.
 
 - A remainder too small for a listing waits for more of the same item.
 - Three slots stay free for full listings before small ones may use them.
