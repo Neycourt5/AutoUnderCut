@@ -156,6 +156,8 @@ public sealed record TrackedListing
     public bool AgeKnown { get; set; } = true;
     /// <summary>The last look that still showed it, once it has disappeared.</summary>
     public DateTimeOffset? LastSeenAt { get; set; }
+    /// <summary>Visits since it disappeared without anything showing that it was paid for.</summary>
+    public int VisitsUnpaid { get; set; }
 
     public bool SameStack(TrackedListing other) => ItemId == other.ItemId &&
         IsHighQuality == other.IsHighQuality && Quantity == other.Quantity;
@@ -174,11 +176,20 @@ public sealed record RetainerState
     public List<TrackedListing> Listings { get; set; } = [];
     /// <summary>Listings that disappeared while nothing yet shows they were paid for.</summary>
     public List<TrackedListing> Unpaid { get; set; } = [];
+    /// <summary>Visits in a row that left some of the gil unexplained.</summary>
     public int UnsettledVisits { get; set; }
+    /// <summary>
+    /// What the retainer held when that was less than <see cref="ExplainedGil"/>. Either its
+    /// gil had not caught up with a sale yet, or the player had taken some out. Which of the
+    /// two it was shows at the next visit, so both are kept until then.
+    /// </summary>
+    public long? ShortGil { get; set; }
 }
 
-/// <summary>A sale message not yet tied to the retainer whose listing it was.</summary>
-public sealed record OpenSaleMessage(DateTimeOffset At, uint ItemId, bool IsHighQuality, uint Quantity, ulong GilAfterFees);
+/// <summary>A sale message whose stack has not been seen to be gone yet.</summary>
+/// <param name="RetainerId">Whose sale it was, when only one retainer had such a stack; otherwise zero.</param>
+public sealed record OpenSaleMessage(DateTimeOffset At, uint ItemId, bool IsHighQuality, uint Quantity, ulong GilAfterFees,
+    ulong RetainerId = 0);
 
 /// <summary>A seller fee the game has shown, and for how long to believe it.</summary>
 /// <param name="FromWindow">

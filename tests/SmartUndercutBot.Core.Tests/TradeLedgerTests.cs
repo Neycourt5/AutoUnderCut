@@ -220,6 +220,95 @@ public sealed class TradeLedgerTests
         Assert.Equal(proceeds * 2, books.Totals(Start, 1).Revenue);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnotherRetainersSaleIsNotTakenForThisOnes(bool soldToo)
+    {
+        // Both sell the same line a gil apart. The second one's sale was announced. The first
+        // one's stack sold while the game was closed, or was taken down by the player.
+        var books = Books();
+        ulong first = SaleReconciler.Proceeds(4_000, 99, 5), second = SaleReconciler.Proceeds(4_001, 99, 5);
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0, price: 4_000)], Start, true);
+        books.ObserveRetainer(RetainerB, Limsa, 0, [Listing(0, price: 4_001)], Start, true);
+        books.RecordSaleMessage(Message(Start.AddHours(1), 99, second));
+
+        books.ObserveRetainer(RetainerA, Limsa, soldToo ? (uint)first : 0, [], Start.AddHours(2), true);
+        books.ObserveRetainer(RetainerB, Limsa, (uint)second, [], Start.AddHours(3), true);
+
+        var totals = books.Totals(Start.AddHours(4), 1);
+        Assert.Equal(soldToo ? 2 : 1, totals.Sales);
+        Assert.Equal(second + (soldToo ? first : 0), totals.Revenue);
+        Assert.Equal(0UL, totals.UnexplainedIncome);
+    }
+
+    [Fact]
+    public void AnAnnouncedSaleIsStillKnownWhenItsRetainerIsVisitedDaysLater()
+    {
+        var books = Books();
+        var paid = SaleReconciler.Proceeds(4_000, 99, 5);
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0)], Start, true);
+        books.ObserveRetainer(RetainerB, Limsa, 0, [Listing(0, Food)], Start, true);
+        books.RecordSaleMessage(Message(Start.AddHours(1), 99, paid));
+        for (var day = 1; day <= 6; day++)
+            books.ObserveRetainer(RetainerB, Limsa, 0, [Listing(0, Food)], Start.AddDays(day), true);
+
+        var found = books.ObserveRetainer(RetainerA, Limsa, (uint)paid, [], Start.AddDays(6), true);
+
+        Assert.Empty(found.NewSales);
+        Assert.Equal(1, found.ConfirmedMessages);
+        Assert.Equal(paid, books.Totals(Start.AddDays(6), 10).Revenue);
+    }
+
+    [Fact]
+    public void ASaleAfterThePlayerEmptiedTheRetainerIsStillFound()
+    {
+        var books = Books();
+        var paid = SaleReconciler.Proceeds(4_000, 99, 5);
+        books.ObserveRetainer(RetainerA, Limsa, 500_000, [Listing(0), Listing(1)], Start, true);
+
+        // The balance fell, because more was taken out than the stack then brought.
+        var found = books.ObserveRetainer(RetainerA, Limsa, (uint)paid, [Listing(1)], Start.AddHours(5), true);
+        // Nothing of the missing 500,000 is held against the sale after it.
+        var next = books.ObserveRetainer(RetainerA, Limsa, (uint)paid * 2, [], Start.AddHours(9), true);
+
+        Assert.Single(found.NewSales);
+        Assert.Single(next.NewSales);
+        Assert.Equal(paid * 2, books.Totals(Start.AddHours(9), 1).Revenue);
+    }
+
+    [Fact]
+    public void AStackListedAgainBeforeTheGilOfTheOldOneArrivedDoesNotHideThatSale()
+    {
+        var books = Books();
+        var paid = SaleReconciler.Proceeds(4_000, 99, 5);
+        books.ObserveRetainer(RetainerA, Limsa, 500, [Listing(0)], Start, true);
+        books.ObserveRetainer(RetainerA, Limsa, 500, [], Start.AddMinutes(10), true);
+        books.ObserveRetainer(RetainerA, Limsa, 500, [Listing(0)], Start.AddMinutes(11), false);
+
+        var found = books.ObserveRetainer(RetainerA, Limsa, 500 + (uint)paid, [Listing(0)], Start.AddMinutes(20), true);
+
+        Assert.Single(found.NewSales);
+        Assert.Single(books.Listings);
+    }
+
+    [Fact]
+    public void AStackThatHasOnlyJustGoneIsNotWrittenOffWithAnOlderOne()
+    {
+        var books = Books();
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0), Listing(1, Food, 50, 2_000)], Start, true);
+        // The player takes the first stack down. Two visits later the second one sells, and its
+        // gil is a visit late.
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(1, Food, 50, 2_000)], Start.AddMinutes(10), true);
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(1, Food, 50, 2_000)], Start.AddMinutes(20), true);
+        Assert.Equal(1, books.ObserveRetainer(RetainerA, Limsa, 0, [], Start.AddMinutes(30), true).Withdrawn);
+
+        var found = books.ObserveRetainer(RetainerA, Limsa, (uint)SaleReconciler.Proceeds(2_000, 50, 5), [],
+            Start.AddMinutes(40), true);
+
+        Assert.Equal(Food, Assert.Single(found.NewSales).ItemId);
+    }
+
     [Fact]
     public void AnAmbiguousAmountProvesNothing()
     {
