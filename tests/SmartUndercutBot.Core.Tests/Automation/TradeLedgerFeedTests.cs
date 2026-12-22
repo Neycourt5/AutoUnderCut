@@ -127,6 +127,23 @@ public sealed class TradeLedgerFeedTests : IDisposable
         Assert.Equal(188_100ul, run.Books.Books.Trips[0].Revenue);
     }
 
+    [Theory]
+    [InlineData(1_200u, false)]
+    [InlineData(103_950u, true)]
+    public void GilThatWentFarBeyondTravelIsPointedOutWhenTheTripEnds(uint gone, bool reported)
+    {
+        // The larger one is a second stack whose answer came too late for anyone to count it.
+        using var run = new Route(ledgerDirectory: directory);
+        run.ReachPurchase();
+        run.Game.Inventory += 99;
+        run.Game.Gil -= 103_950 + gone;
+        run.Tick(1);
+        FinishTrip(run);
+
+        Assert.Equal(gone, Assert.Single(run.Books!.Books.Trips).OtherGil);
+        Assert.Equal(reported, run.Log.Messages.Any(x => x.StartsWith("GIL WITHOUT A PURCHASE")));
+    }
+
     [Fact]
     public void AStoppedTripIsClosedWithTheReasonAndAReloadClosesACutOffOne()
     {

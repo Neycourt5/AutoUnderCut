@@ -122,10 +122,15 @@ The best is taken, everything it changes is counted again, and so on until the g
 the demand is used up. The days grow with every lot of the same item, so the tenth stack of
 popcorn is worth less than the first and other lines get their turn.
 
-This is done twice: once taking the lot with the best score each time, and once the lot with the
-best score **for each sale slot it takes**. The plan with the higher total is used. One good lot
-that is sold in small listings can fill ten slots, where ten other lots would earn more. If the
-gil was what ran out, a last pass looks for a swap that earns more.
+This is done in more than one way, and the plan with the highest total score is used:
+
+- The lot with the best score each time.
+- The lot with the best score **for each sale slot it takes**. One good lot that is sold in small
+  listings can fill ten slots, where ten other lots would earn more.
+- If the gil runs out, also the lot with the best score **for each gil it costs**. One expensive
+  lot can use up the money for several cheaper ones that earn more together.
+
+In each of them, if the gil was what ran out, a last pass looks for a swap that earns more.
 
 ## 7. Whether and where to travel
 
@@ -280,6 +285,7 @@ the high quality sells for.
 | What happened | What it does |
 |---|---|
 | Purchase not answered | Leaves the listing out or goes home, as in section 8 |
+| Much more gil gone on a trip than travel costs | Nothing changes, but the log says so: a stack may have arrived too late to be counted |
 | New listing not confirmed | Counts it as listed, so it cannot go up twice, and starts a fresh check |
 | Price or gil request not answered | Starts a fresh check, which sees whether it was done |
 | An error in a check, the bell list closed | Returns to the bell and starts a fresh check, after 4 to 60 seconds |
@@ -309,6 +315,7 @@ One file for each session in `pluginConfigs/SmartUndercutBot/logs`. Useful words
 | `TARGETED TRIP`, `SURVEY`, `FULL CIRCUIT`, `STAYING HOME`, `ROUTE CHANGED` | Trip decisions and why |
 | `SKIPPED BUY` | A planned purchase that was not made, with the reason |
 | `PURCHASED`, `LISTING LOST`, `PURCHASE NOT COMPLETED`, `PURCHASE OUTCOME UNKNOWN` | What became of a purchase |
+| `GIL WITHOUT A PURCHASE` | A trip on which more gil went than its purchases and travel explain |
 | `UNATTENDED RECOVERY` | A fresh start after a problem, and which one |
 | `CROSS-REGION TRAVEL UNAVAILABLE` | The other region is left out for a while |
 | `SETTINGS NOT SAVED` | The settings file cannot be written |

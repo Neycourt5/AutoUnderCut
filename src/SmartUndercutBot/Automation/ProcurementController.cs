@@ -2116,7 +2116,7 @@ public sealed partial class ProcurementController : IDisposable
             return;
         var now = timeProvider.GetUtcNow();
         // Another character's bags and gil say nothing about it, whatever they hold.
-        var someoneElse = pending.CharacterId != 0 && characterId?.Invoke() is > 0 and var current && current != pending.CharacterId;
+        var someoneElse = IsAnotherCharacters(pending);
         if (someoneElse && now - pending.SubmittedAt <= PendingPurchaseMaximumAge)
             return;
         if (pendingPurchaseExpiresAt == DateTimeOffset.MaxValue)
@@ -2160,9 +2160,15 @@ public sealed partial class ProcurementController : IDisposable
     {
         if (pendingPurchase is not { } pending)
             return false;
-        detail = $"Checking whether the last purchase ({pending.ItemName} x{pending.Quantity}) arrived before shopping again.";
+        detail = IsAnotherCharacters(pending)
+            ? "Another character's last purchase was never answered. Shopping with this one can begin at " +
+              $"{(pending.SubmittedAt + PendingPurchaseMaximumAge).LocalDateTime:t}."
+            : $"Checking whether the last purchase ({pending.ItemName} x{pending.Quantity}) arrived before shopping again.";
         return true;
     }
+
+    private bool IsAnotherCharacters(PendingPurchase purchase) =>
+        purchase.CharacterId != 0 && characterId?.Invoke() is > 0 and var current && current != purchase.CharacterId;
 
     /// <summary>
     /// The open purchase is in the settings file before its request goes out and until it is

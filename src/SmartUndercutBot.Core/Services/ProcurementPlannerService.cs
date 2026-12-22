@@ -349,7 +349,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     /// Greedy selection on marginal value, then a small bounded repair step for the
     /// one case greedy is known to get wrong: a tight gil budget where one expensive
     /// stack crowds out two cheaper ones that are together worth more. Both are done
-    /// twice, for two orders of picking, and the basket worth more is used.
+    /// for each order of picking, and the basket worth most is used.
     /// </summary>
     private static ProcurementPlan Allocate(
         PlanningContext context, uint budget, int saleSlots, int inventorySlots,
@@ -361,18 +361,26 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         if (context.Candidates.Count == 0)
             return new(DateTimeOffset.UtcNow, [], 0, 0, 0, opening, context.Rejected);
 
-        // Two ways through the same offers, judged by the same score: the best lot first, and the
-        // most for each slot it takes. The first spends ten slots on one good lot of small
-        // listings, the second passes over a large lot for the small ones in its place. Each is
-        // repaired before they are compared: the one that starts behind can end ahead.
+        // Several ways through the same offers, judged by the same score: the best lot first, the
+        // most for each slot it takes, and, when the gil runs out, the most for each gil it costs.
+        // The first spends ten slots on one good lot of small listings, or all the gil on one
+        // expensive lot; each of the others passes over a good lot for the small ones in its
+        // place. All are repaired before they are compared: the one that starts behind can end ahead.
         var offers = new Offers(context, new(saleSlots, inventorySlots), budget, owned, ownedSlots, opening, useWeeklyShare);
-        var outcome = ImproveUnderConstrainedCapital(offers, SelectGreedily(offers, null, perSlot: false));
-        var bySlot = ImproveUnderConstrainedCapital(offers, SelectGreedily(offers, null, perSlot: true));
-        if (bySlot.Objective > outcome.Objective)
-            outcome = bySlot;
+        AllocationOutcome? best = null;
+        var gilRanOut = false;
+        foreach (var order in new[] { PickBy.Worth, PickBy.WorthPerSlot, PickBy.WorthPerGil })
+        {
+            if (order == PickBy.WorthPerGil && !gilRanOut)
+                continue;
+            var start = SelectGreedily(offers, null, order);
+            gilRanOut |= start.BudgetBlocked;
+            var basket = ImproveUnderConstrainedCapital(offers, start);
+            if (best is null || basket.Objective > best.Objective)
+                best = basket;
+        }
         // The reasons are only written down for the basket that is used.
-        if (context.Explain)
-            outcome = SelectGreedily(offers, outcome.Caps, outcome.PerSlot, explain: true);
+        var outcome = context.Explain ? SelectGreedily(offers, best!.Caps, best.PickedBy, explain: true) : best!;
 
         return new(DateTimeOffset.UtcNow, outcome.Orders,
             (uint)Math.Min(outcome.Spent, uint.MaxValue),
@@ -401,7 +409,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     /// loop works on numbers alone: orders are only made of the lots it picks.
     /// </summary>
     private static AllocationOutcome SelectGreedily(
-        Offers offers, IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), int>? caps, bool perSlot, bool explain = false)
+        Offers offers, IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), int>? caps, PickBy pickBy, bool explain = false)
     {
         var context = offers.Context;
         var policy = context.Policy;
@@ -446,7 +454,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                 {
                     lot.PlaceBehind();
                     if (explain)
-                        lot.Score(perSlot);
+                        lot.Score(pickBy);
                 }
 
                 // Counts stock already listed, so a retainer full of trinkets
@@ -540,7 +548,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                 }
 
                 if (isNew)
-                    lot.Score(perSlot);
+                    lot.Score(pickBy);
                 remaining[kept++] = lot;
                 if (best is null || IsBetter(lot, best))
                     best = lot;
@@ -589,11 +597,11 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             for (var i = 0; i < left; i++)
             {
                 remaining[i].PlaceBehind();
-                remaining[i].Score(perSlot);
+                remaining[i].Score(pickBy);
                 notes.Add(Describe(remaining[i].AsScored(), false, "no free sale slot remains"));
             }
 
-        return new(orders, notes, spent, profit, objective, tierSlots, budgetBlocked, caps, perSlot);
+        return new(orders, notes, spent, profit, objective, tierSlots, budgetBlocked, caps, pickBy);
     }
 
     /// <summary>
@@ -608,9 +616,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     /// routine, so every budget, slot, coverage, concentration, opportunistic and
     /// rule constraint is enforced identically.
     ///
-    /// Bounded at 2 x MaximumImprovementRounds x MaximumImprovementDrops re-runs, and
-    /// skipped entirely unless the budget actually stopped something - so a large
-    /// wallet pays nothing for it.
+    /// Bounded at 2 x MaximumImprovementRounds x MaximumImprovementDrops re-runs for each
+    /// order of picking, and skipped entirely unless the budget actually stopped
+    /// something - so a large wallet pays nothing for it.
     /// </summary>
     private static AllocationOutcome ImproveUnderConstrainedCapital(Offers offers, AllocationOutcome current)
     {
@@ -645,7 +653,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     if (caps.TryGetValue(group.Key, out var standing) && standing <= cap)
                         continue;
                     var trial = new Dictionary<(uint, bool), int>(caps) { [group.Key] = cap };
-                    var alternative = SelectGreedily(offers, trial, current.PerSlot);
+                    var alternative = SelectGreedily(offers, trial, current.PickedBy);
                     if (alternative.Objective <= current.Objective)
                         continue;
                     if (bestAlternative is null || IsBetterBasket(alternative, bestAlternative))
@@ -804,7 +812,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         private readonly decimal weight = policy.ScoreWeightFor(order.Tier);
         private readonly int listingSize = ResaleStockPolicy.ListingQuantity(rule, rule.ItemName, order.TargetSalePrice);
         private ulong heldBefore;
-        private (bool PerSlot, decimal Worth, decimal Rank, double RoughRank)? first;
+        private (PickBy PickedBy, decimal Worth, decimal Rank, double RoughRank)? first;
 
         /// <summary>How often its item had been picked when it was last looked at.</summary>
         public int SeenAt = -1;
@@ -827,7 +835,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         /// </summary>
         public decimal Worth;
 
-        /// <summary>What it is picked by: its worth, or its worth for each sale slot it takes.</summary>
+        /// <summary>What it is picked by: its worth, alone or for each sale slot or gil it takes.</summary>
         public decimal Rank;
         public double RoughRank;
 
@@ -845,22 +853,26 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         }
 
         /// <summary>What it is worth where it was last placed.</summary>
-        public void Score(bool perSlot)
+        public void Score(PickBy pickBy)
         {
             // Before anything of its item is picked that is the same in every pass.
-            if (SeenAt == 0 && first is { } known && known.PerSlot == perSlot)
+            if (SeenAt == 0 && first is { } known && known.PickedBy == pickBy)
             {
                 (Worth, Rank, RoughRank) = (known.Worth, known.Rank, known.RoughRank);
                 return;
             }
             Worth = Order.GilPerDayOver(DaysToClear) * weight;
-            // A lot that only tops up a listing takes no slot at all, so it comes first.
-            Rank = !perSlot ? Worth
-                : Listings == 0 ? decimal.MaxValue
-                : Worth / Math.Min(Listings, Math.Max(1, MaximumSlots - Market.Item.Slots));
+            Rank = pickBy switch
+            {
+                PickBy.WorthPerGil => Worth / Math.Max(1, Cost),
+                // A lot that only tops up a listing takes no slot at all, so it comes first.
+                PickBy.WorthPerSlot => Listings == 0 ? decimal.MaxValue
+                    : Worth / Math.Min(Listings, Math.Max(1, MaximumSlots - Market.Item.Slots)),
+                _ => Worth,
+            };
             RoughRank = (double)Rank;
             if (SeenAt == 0)
-                first = (perSlot, Worth, Rank, RoughRank);
+                first = (pickBy, Worth, Rank, RoughRank);
         }
 
         /// <summary>The order for it, with what it was last found to be worth.</summary>
@@ -882,7 +894,10 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         bool BudgetBlocked,
         // How it was chosen, so the same basket can be chosen again with its reasons.
         IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), int>? Caps,
-        bool PerSlot);
+        PickBy PickedBy);
+
+    /// <summary>What the next lot is picked by. Whole baskets are always compared by their worth.</summary>
+    private enum PickBy { Worth, WorthPerSlot, WorthPerGil }
 
     /// <summary>
     /// How many retainer listings one item may occupy. The fixed per-rule number is a

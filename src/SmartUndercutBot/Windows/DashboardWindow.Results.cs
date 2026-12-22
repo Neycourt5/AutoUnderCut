@@ -90,7 +90,7 @@ public sealed partial class DashboardWindow
         var totals = resultPeriod switch { 0 => Numbers.Today, 1 => Numbers.Week, _ => Numbers.Month };
         ImGui.SameLine();
         ImGui.TextColored(Ui.Muted, $"   {Count(totals.Sales, "sale")}, net profit {Ui.Gil(totals.Profit)} gil" +
-            (totals.TripOtherGil > 0 ? $" after {Ui.Gil(totals.TripOtherGil)} for teleports" : string.Empty));
+            (totals.TripOtherGil > 0 ? $" after {Ui.Gil(totals.TripOtherGil)} of trip costs" : string.Empty));
         if (totals.UncostedRevenue > 0)
             Ui.Help($"{Ui.Gil(totals.UncostedRevenue)} gil more came from stock whose cost is not on record. It is income, but nobody can say how much of it is profit.");
         if (IsDue(itemTable))
@@ -120,7 +120,7 @@ public sealed partial class DashboardWindow
             {
                 new(Ui.When(x.StartedAt), x.StartedAt), TripName(x.Kind),
                 new(Ui.Span(x.Duration(now)), x.Duration(now)), new($"{x.Worlds.Count}", x.Worlds.Count, null, string.Join(", ", x.Worlds)),
-                new($"{x.Purchases}", x.Purchases), Cell.Gil(x.Spent, x.OtherGil > 0 ? $"And {Ui.Gil(x.OtherGil)} on teleports." : string.Empty),
+                new($"{x.Purchases}", x.Purchases), Cell.Gil(x.Spent, x.OtherGil > 0 ? $"And {Ui.Gil(x.OtherGil)} on anything but stock: teleports, mostly." : string.Empty),
                 x.ForecastProfit == 0 ? Cell.Unknown() : Cell.Gil(x.ForecastProfit), x.Purchases == 0 ? Cell.Unknown() : Cell.Gil(x.ExpectedProfit),
                 x.UnitsSold == 0 ? Cell.Unknown() : Cell.Gil(x.RealizedProfit), x.UnitsBought == 0 ? Cell.Unknown() : new($"{x.SoldPercent:N0}%", x.SoldPercent),
                 x.EndedAt is null ? "Under way" : Sentence(x.Outcome),

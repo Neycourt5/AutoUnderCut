@@ -469,6 +469,25 @@ public sealed class RetainerAutomationTests
     }
 
     [Fact]
+    public void ARetainerTheGameWillNotOpenKeepsCountingWhatItSells()
+    {
+        using var run = new Session();
+        run.Config.Current.AllowAutomaticWrites = false;
+        run.Game.LiveRepricing = true;
+        run.Game.RetainerIds.Add(2);
+        for (short slot = 0; slot < 9; slot++)
+            run.Game.Listings.Add(new(2, "Second Retainer", slot, 300, "Test Stew", 50, 2_000, false));
+        run.Bot.StartNow();
+        run.CompletePass();
+
+        run.Game.UnavailableRetainers.Add(2);
+        run.Tick(400);
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Equal((9, 2), (run.Bot.PortfolioSnapshot().Listings, run.Bot.PortfolioSnapshot().ExpectedRetainers));
+    }
+
+    [Fact]
     public void AHealthyListingIsStillOpenedNormally()
     {
         using var run = new Session();
@@ -1081,7 +1100,10 @@ public sealed class RetainerAutomationTests
         public override void CloseRetainerList() { BellCloses++; BellOpen = false; }
         public override bool IsRetainerMenuOpen => menuOpen;
         public override bool IsSellListOpen => sellOpen;
-        public override IReadOnlyList<int> AvailableRetainerIndices => RetainerDataReady ? Enumerable.Range(0, RetainerIds.Count).ToArray() : [];
+        // Still the player's, but the game does not let anyone open them at the bell.
+        public HashSet<ulong> UnavailableRetainers = [];
+        public override IReadOnlyList<int> AvailableRetainerIndices => RetainerDataReady
+            ? Enumerable.Range(0, RetainerIds.Count).Where(x => !UnavailableRetainers.Contains(RetainerIds[x])).ToArray() : [];
         public override IReadOnlySet<ulong> OwnedRetainerIds => RetainerIds.ToHashSet();
         public override ulong ActiveRetainerId => RetainerIds[selectedRetainer];
         public override string ActiveRetainerName => ActiveRetainerId == 1 ? "Test Retainer" : "Second Retainer";

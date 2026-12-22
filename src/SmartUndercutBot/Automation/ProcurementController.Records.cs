@@ -15,6 +15,9 @@ public sealed record TripProgress(DateTimeOffset StartedAt, bool Buying, IReadOn
 /// </summary>
 public sealed partial class ProcurementController
 {
+    /// <summary>A teleport costs a thousand gil at most, and a trip needs a few of them.</summary>
+    private const uint MostTravelCosts = 20_000;
+
     private readonly TradeLedgerService? tradeLedger;
     private readonly List<string> tripWorlds = [];
     private long tripId;
@@ -70,6 +73,10 @@ public sealed partial class ProcurementController
         var unconfirmed = pendingPurchase is { } open && open.MayBePaid(market.Gil) ? open.Cost : 0;
         var expected = (long)tripStartGil - gilSpent - (long)Math.Min(unconfirmed, long.MaxValue);
         var other = playerState.IsLoaded && market.Gil > 0 && market.Gil < expected ? (ulong)(expected - market.Gil) : 0;
+        if (other > MostTravelCosts)
+            log.Add(AutomationLogLevel.Warning,
+                $"GIL WITHOUT A PURCHASE: {other:N0} gil left the wallet on this trip that nothing on record explains. Unless you " +
+                "spent it yourself, a stack arrived too late to be counted: check its price before listing it.");
         tradeLedger?.TripEnded(tripId, outcome, other, tripWorlds);
         tripId = 0;
     }

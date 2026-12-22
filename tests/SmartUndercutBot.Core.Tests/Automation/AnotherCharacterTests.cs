@@ -75,6 +75,22 @@ public sealed class AnotherCharacterTests
     }
 
     [Fact]
+    public void WhatTheFirstOneLeftOpenOnlyDelaysShoppingAndSaysSo()
+    {
+        using var run = new Route();
+        run.ReachPurchase();
+        LogInAs(run, 8, "Siren");
+        run.Controller.ResumeAutomatic();
+        run.Controller.RunNow();
+        Assert.False(run.Controller.IsActive);
+        Assert.StartsWith("Another character's last purchase", run.Controller.Status.Detail);
+
+        for (var i = 0; i < 16; i++) run.Tick(60);
+        run.Controller.RunNow();
+        Assert.True(run.Controller.IsActive);
+    }
+
+    [Fact]
     public void HomePricesAreReadAgainForAnotherCharacter()
     {
         using var run = new Route(priority: true);

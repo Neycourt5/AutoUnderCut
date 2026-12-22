@@ -829,11 +829,14 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     {
         if (!configuration.Current.ProcessAllRetainers || scannedStock.Count < retainerCount || scannedStock.ContainsKey(0))
             return;
-        foreach (var id in portfolioRetainers.Keys.Where(x => !scannedStock.ContainsKey(x)).ToArray())
+        // One the game still lists but will not open has not been dismissed. It keeps its stock.
+        var owned = retainerListings.OwnedRetainerIds;
+        bool Dismissed(ulong id) => !scannedStock.ContainsKey(id) && !owned.Contains(id);
+        foreach (var id in portfolioRetainers.Keys.Where(Dismissed).ToArray())
             portfolioRetainers.Remove(id);
-        foreach (var key in portfolioListings.Keys.Where(x => !scannedStock.ContainsKey(x.RetainerId)).ToArray())
+        foreach (var key in portfolioListings.Keys.Where(x => Dismissed(x.RetainerId)).ToArray())
             portfolioListings.Remove(key);
-        portfolioExpectedRetainers = retainerCount;
+        portfolioExpectedRetainers = Math.Max(retainerCount, portfolioRetainers.Count);
     }
 
     private void LogSessionStart() => log.Add(AutomationLogLevel.Information,
