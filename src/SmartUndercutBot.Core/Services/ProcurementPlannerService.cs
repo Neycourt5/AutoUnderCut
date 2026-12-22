@@ -371,7 +371,13 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         if (context.Candidates.Count == 0)
             return new(DateTimeOffset.UtcNow, [], 0, 0, 0, opening, context.Rejected);
 
+        // Two ways through the same offers, judged by the same score: the best lot first, and the
+        // most for each slot it takes. The first spends ten slots on one good lot of small
+        // listings, the second passes over a large lot for the small ones in its place.
         var outcome = SelectGreedily(context, budget, limits, owned, ownedSlots, opening, useWeeklyShare, null);
+        var bySlot = SelectGreedily(context, budget, limits, owned, ownedSlots, opening, useWeeklyShare, null, perSlot: true);
+        if (bySlot.Objective > outcome.Objective)
+            outcome = bySlot;
         outcome = ImproveUnderConstrainedCapital(
             context, budget, limits, owned, ownedSlots, opening, useWeeklyShare, outcome);
 
@@ -401,7 +407,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     private static AllocationOutcome SelectGreedily(
         PlanningContext context, uint budget, SlotLimits limits, IReadOnlyList<StockExposure> owned,
         IReadOnlyDictionary<PortfolioTier, int> ownedSlots, PortfolioAllocationSummary opening,
-        bool useWeeklyShare, IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), int>? trialCaps)
+        bool useWeeklyShare, IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), int>? trialCaps, bool perSlot = false)
     {
         var policy = context.Policy;
         var explain = context.Explain;
@@ -437,6 +443,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         while (listingsAdded < limits.SaleSlots && orders.Count < limits.InventorySlots && remaining.Count > 0)
         {
             ProcurementOrder? best = null;
+            var bestPerSlot = 0m;
             var kept = 0;
 
             for (var i = 0; i < remaining.Count; i++)
@@ -560,7 +567,16 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                 }
 
                 remaining[kept++] = entry;
-                if (best is null || IsBetter(candidate, best, Priority))
+                if (perSlot)
+                {
+                    // A lot that only tops up a listing takes no slot at all, so it comes first.
+                    var room = EffectiveMaximumSlots(policy, rule, candidate) - itemSlots.GetValueOrDefault(candidate.ItemId);
+                    var each = candidate.Listings == 0 ? decimal.MaxValue
+                        : candidate.AllocationScore / Math.Min(candidate.Listings, Math.Max(1, room));
+                    if (best is null || each > bestPerSlot || each == bestPerSlot && IsBetter(candidate, best, Priority))
+                        (best, bestPerSlot) = (candidate, each);
+                }
+                else if (best is null || IsBetter(candidate, best, Priority))
                     best = candidate;
             }
             remaining.RemoveRange(kept, remaining.Count - kept);
@@ -571,9 +587,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             var chosen = best;
             // What the item may not list at once waits in the bags for its next free slot, and
             // leaves the other open ones to other goods. An item with no room left was dropped above.
-            var room = EffectiveMaximumSlots(policy, context.Rules[chosen.ItemId], chosen) -
+            var left = EffectiveMaximumSlots(policy, context.Rules[chosen.ItemId], chosen) -
                        itemSlots.GetValueOrDefault(chosen.ItemId);
-            var filled = Math.Min(chosen.Listings, Math.Max(1, room));
+            var filled = Math.Min(chosen.Listings, Math.Max(1, left));
             orders.Add(chosen with { Listings = filled });
             if (explain)
                 notes.Add(Describe(chosen, true, SelectionReason(chosen, policy.CoverageDaysFor(chosen.Tier))));

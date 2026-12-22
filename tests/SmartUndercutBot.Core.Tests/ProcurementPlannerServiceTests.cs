@@ -94,6 +94,91 @@ public sealed class ProcurementPlannerServiceTests
     }
 
     [Fact]
+    public void WhenSlotsRunOutSeveralGoodLotsBeatOneThatFillsThemAll()
+    {
+        // The first lot is the best single buy, but sold in tens it takes all ten open slots.
+        // Ten other lots earn less each and more together.
+        var now = DateTimeOffset.UtcNow;
+        ProcurementMarketItem Market(uint id, uint sold) => new(id, $"Item {id}", [new(id, id, 20, "Cactuar", 2, 1_000, 99, true)],
+            Enumerable.Range(1, 5).Select(i => new ProcurementSale(sold, 5_000, true, now.AddHours(-i))).ToArray());
+        ProcurementRule Rule(uint id, int size) => new() { ItemId = id, RequireHighQuality = true, MaximumSaleSlots = 20, ListingStackSize = size };
+        ProcurementMarketItem[] markets = [Market(1, 4_000), .. Enumerable.Range(2, 10).Select(i => Market((uint)i, 3_000))];
+        ProcurementRule[] rules = [Rule(1, 10), .. Enumerable.Range(2, 10).Select(i => Rule((uint)i, 99))];
+        ProcurementPlan Plan(int slots, uint gil = 50_000_000, int bags = 60) =>
+            planner.BuildPlan(new(markets, rules, gil, slots, bags, 20m, 0));
+
+        Assert.Equal(Enumerable.Range(2, 10).Select(x => (uint)x), Plan(10).Orders.Select(x => x.ItemId).Order());
+        // With room for all of them the best single buy is in again.
+        Assert.Equal(11, Plan(20).Orders.Count);
+        // The other limits hold as before: gil for three lots, bag space for two.
+        Assert.Equal(3, Plan(10, gil: 320_000).Orders.Count);
+        Assert.Equal(2, Plan(10, bags: 2).Orders.Count);
+    }
+
+    [Fact]
+    public void ALotThatOnlyTopsUpAListingIsBoughtBesidesThoseThatFillTheSlots()
+    {
+        // 60 units take a slot and 39 more fill it up. On its own the smaller lot is worth less
+        // than any of the 99s, which would have taken the last slot and left it behind.
+        var now = DateTimeOffset.UtcNow;
+        ProcurementMarketItem Market(uint id, uint sold, params uint[] lots) => new(id, $"Item {id}",
+            lots.Select((quantity, i) => new ProcurementMarketListing(id, id * 100 + (ulong)i, 20, "Cactuar", 2, 1_000, quantity, true)).ToArray(),
+            Enumerable.Range(1, 5).Select(i => new ProcurementSale(sold, 5_000, true, now.AddHours(-i))).ToArray());
+        ProcurementRule[] rules = [.. new uint[] { 1, 2 }.Select(id =>
+            new ProcurementRule { ItemId = id, RequireHighQuality = true, MaximumSaleSlots = 20 })];
+
+        var plan = planner.BuildPlan(new([Market(1, 5_000, 60, 39), Market(2, 3_000, 99, 99, 99)], rules, 50_000_000, 2, 20, 20m, 0));
+
+        Assert.Equal(2, plan.SaleSlots);
+        Assert.Equal([39u, 60u, 99u], plan.Orders.Select(x => x.Quantity).Order());
+    }
+
+    [Fact]
+    public void NoPlanGoesPastItsLimitsWhateverIsOnOffer()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var bought = 0;
+        for (var seed = 0; seed < 400; seed++)
+        {
+            var random = new Random(seed);
+            ulong listing = 1;
+            var rules = Enumerable.Range(1, random.Next(1, 10)).Select(id => new ProcurementRule
+            {
+                ItemId = (uint)id, ItemName = $"Item {id}", RequireHighQuality = true, PreferredStock = random.Next(3) == 0,
+                Consumable = random.Next(2) == 0, TargetStackSize = 99, ListingStackSize = random.Next(5, 100), MaximumSaleSlots = 9,
+            }).ToArray();
+            var markets = rules.Select(rule =>
+            {
+                var price = random.Next(1_000, 20_000);
+                return new ProcurementMarketItem(rule.ItemId, rule.ItemName,
+                    Enumerable.Range(0, random.Next(1, 30)).Select(_ => new ProcurementMarketListing(rule.ItemId, listing++, 20, "Cactuar", 2,
+                        (uint)(price * (0.3 + random.NextDouble())), (uint)random.Next(1, 100), true)).ToArray(),
+                    Enumerable.Range(1, 6).Select(i => new ProcurementSale((uint)price, (uint)random.Next(1, 600), true, now.AddHours(-i * 20))).ToArray());
+            }).ToArray();
+            var request = new ProcurementPlanRequest(markets, rules, (uint)random.Next(100_000, 20_000_000), random.Next(1, 61), random.Next(1, 61),
+                25m, 100, OwnedStock: [new((uint)random.Next(1, 4), true, 99, random.Next(1, 9))], Portfolio: PortfolioGates.Default with { MinimumProfitPerSaleSlot = 25_000 },
+                PortfolioCapacitySlots: 60, Economics: new(7m, 1.5m, 0.5m, 1m, CoreHighVolumeRoiPercent: 20, HighVolumeRoiPercent: 25,
+                    StandardRoiPercent: 25, LowValueRoiPercent: 35, AbsoluteMinimumRoiPercent: 20, EmergencyMaximumSlotsPerItem: 9, BulkPreferredPurchases: random.Next(2) == 0, CaptureShare: 0.3m),
+                NonPreferredGilBudget: (uint)random.Next(50_000, 5_000_000));
+
+            var plan = planner.BuildPlan(request);
+
+            bought += plan.Orders.Count;
+            Assert.Equal(plan.Orders.Sum(x => (long)x.CapitalAtRisk), plan.TotalCost);
+            Assert.InRange(plan.TotalCost, 0u, request.GilBudget);
+            Assert.InRange(plan.Orders.Where(x => !rules[x.ItemId - 1].PreferredStock).Sum(x => (long)x.CapitalAtRisk), 0, request.NonPreferredGilBudget!.Value);
+            Assert.InRange(plan.Orders.Count, 0, request.FreeInventorySlots);
+            // Only the last lot may fill more than what was still open.
+            Assert.True(plan.Orders.Count == 0 || plan.Orders.SkipLast(1).Sum(x => x.Listings) < request.FreeSaleSlots);
+            Assert.All(plan.Orders, x => Assert.True(x.NetRoiPercent >= 20 && x.ExpectedProfit >= 25_000));
+            Assert.Equal(plan.Orders.Count, plan.Orders.Select(x => x.ListingId).Distinct().Count());
+            foreach (var item in plan.Orders.Where(x => !request.Economics!.BulkPreferredPurchases || !rules[x.ItemId - 1].PreferredStock).GroupBy(x => x.ItemId))
+                Assert.InRange(item.Sum(x => x.Listings) + request.OwnedStock!.Where(x => x.ItemId == item.Key).Sum(x => x.SaleSlots), 1, 9);
+        }
+        Assert.InRange(bought, 1_000, int.MaxValue);
+    }
+
+    [Fact]
     public void ARememberedPlanBuysWhatTheRealPlanWould()
     {
         // The same board, gil, slots and stock, once as live rows with a home market and

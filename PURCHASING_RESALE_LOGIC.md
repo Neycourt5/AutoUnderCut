@@ -120,8 +120,12 @@ score = profit / max(1 day, days until your own sales have cleared what you hold
 
 The best is taken, everything it changes is counted again, and so on until the gil, the slots or
 the demand is used up. The days grow with every lot of the same item, so the tenth stack of
-popcorn is worth less than the first and other lines get their turn. If the gil was what ran out,
-a second pass looks for a swap that earns more.
+popcorn is worth less than the first and other lines get their turn.
+
+This is done twice: once taking the lot with the best score each time, and once the lot with the
+best score **for each sale slot it takes**. The plan with the higher total is used. One good lot
+that is sold in small listings can fill ten slots, where ten other lots would earn more. If the
+gil was what ran out, a last pass looks for a swap that earns more.
 
 ## 7. Whether and where to travel
 
@@ -155,6 +159,7 @@ the home one last. A world that cannot be reached or read is left alone for an h
 and Europe can visit each other, so both are read, planned and bought on like any others†. A trip
 finishes one region before it crosses to the other. If two visits there in a row do not start, that
 region is left out for 6 hours†, and prices remembered from it count for nothing until then.
+Square Enix opened this travel on 1 December 2026 and calls it temporary, without naming an end.
 
 ## 8. Buying
 

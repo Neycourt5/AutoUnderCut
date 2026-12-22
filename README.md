@@ -55,7 +55,8 @@ Start repeats this until you stop it:
 - If there is nothing worth a trip, it stays at the bell and keeps your prices up to date.
 - A longer circuit only visits worlds without a recent price report, at most every six hours.
 - North America and Europe can visit each other, so both are searched and shopped. If two visits
-  to the other region in a row do not start, it is left out for six hours.
+  to the other region in a row do not start, it is left out for six hours. Square Enix calls this
+  travel temporary; when it ends, the plugin carries on with the home region.
 - **Shop now** always travels. Oceania is never visited.
 
 ### Listing sizes
