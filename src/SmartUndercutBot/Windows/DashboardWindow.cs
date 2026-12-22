@@ -184,11 +184,13 @@ public sealed partial class DashboardWindow : Window
             return new(Ui.Critical, "Your settings could not be loaded", "Nothing runs until you decide what to do with them.",
                 "The settings file could not be loaded.");
         var on = configuration.Current.KeepsRetainersStocked;
+        var partly = PartlyOn(configuration.Current);
         var detail = procurement.IsActive ? procurement.Status.Detail
             : automation.IsActive ? automation.Status.Detail
             : bagListing.IsBusy ? bagListing.Status.Detail
             : procurement.RequiresManualRestart || procurement.IsWaitingToReturnHome ? procurement.Status.Detail
             : automation.RequiresManualRestart ? automation.Status.Detail
+            : partly is not null ? $"{partly} Start switches everything on."
             : !on ? "Check your limits under Settings, open a summoning bell and press Start."
             : !bagListing.IsRetainerListOpen ? "Waiting for the retainer list of a summoning bell to open."
             : $"{retainers} Shopping: {trip}";
@@ -197,8 +199,27 @@ public sealed partial class DashboardWindow : Window
             : bagListing.IsBusy ? (Ui.Good, "Listing stock")
             : automation.IsActive ? (Ui.Good, "Checking retainers")
             : on ? (Ui.Good, "On")
+            : partly is not null ? (Ui.Warning, "Partly on")
             : (Ui.Muted, "Off");
         return new(color, state, detail, stockAutomation.StartIssue);
+    }
+
+    /// <summary>What rests while the rest runs, or null when everything is on or nothing is.</summary>
+    private static string? PartlyOn(Configuration config)
+    {
+        if (config.KeepsRetainersStocked || !config.AutomationEnabled && !config.AutomaticProcurementEnabled)
+            return null;
+        var resting = new (bool On, string Name)[]
+        {
+            (config.AutomationEnabled, "checking prices"),
+            (config.ProcessAllRetainers, "checking every retainer"),
+            (config.RepeatBellRuns, "repeating the check"),
+            (config.AllowAutomaticWrites, "changing prices"),
+            (config.AllowAutomaticListing && config.AutomaticCuratedBagListingEnabled, "listing stock"),
+            (config.AutomaticProcurementEnabled, "shopping"),
+            (config.AllowAutomaticPurchases, "buying"),
+        }.Where(x => !x.On).Select(x => x.Name).ToArray();
+        return resting.Length > 0 ? $"Switched off: {string.Join(", ", resting)}." : "It shops by world tour.";
     }
 
     private void DrawUnreadableSettings()
@@ -212,7 +233,7 @@ public sealed partial class DashboardWindow : Window
             configuration.ReplaceUnreadableSettings();
         ImGui.EndDisabled();
         Ui.Tip("Hold Ctrl and click. Item rules, limits and tracked costs start from scratch. " +
-            "The unreadable file and the last good backup stay on disk.");
+            "The unreadable file stays on disk, and so does the last good backup, as SmartUndercutBot.json.before-defaults with the date.");
     }
 
     // ---- Figures --------------------------------------------------------------

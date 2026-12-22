@@ -202,7 +202,7 @@ public sealed partial class DashboardWindow
         var config = configuration.Current;
         if (Section("Trips"))
         {
-            Switch("Compare before buying", "Worlds are compared first and the best deals bought after. Exceptional ones are bought on the spot. Off: each trip follows " +
+            Switch("Compare before buying", "All worlds of a trip are read first and the best deals bought after. Off: each trip follows " +
                 "a plan made from reported prices alone.", static x => x.PriorityShoppingEnabled, static (x, v) => x.PriorityShoppingEnabled = v, atOnce: true);
             Switch("Go straight to known deals", "Trips visit the few worlds where remembered prices show something your rules would buy, and are back in minutes. " +
                 "Off: every trip is a full circuit.", static x => x.TargetedTripsEnabled, static (x, v) => x.TargetedTripsEnabled = v);
@@ -340,7 +340,7 @@ public sealed partial class DashboardWindow
             Whole("Longest pause", string.Empty, 2, 1_440, "min",
                 static x => x.RepeatMaximumMinutes, static (x, v) => (x.RepeatMinimumMinutes, x.RepeatMaximumMinutes) = (Math.Min(v, x.RepeatMinimumMinutes), v));
             ImGui.EndDisabled();
-            Whole("Most changes in one check", "Price changes and new listings together.", 1, 200, string.Empty,
+            Whole("Most price changes in one check", "Listing new stock does not count.", 1, 200, string.Empty,
                 static x => x.MaximumUpdatesPerSession, static (x, v) => x.MaximumUpdatesPerSession = v);
             Switch("Open this window at a bell", string.Empty, static x => x.OpenDashboardOnRetainer, static (x, v) => x.OpenDashboardOnRetainer = v);
             ImGui.EndTable();

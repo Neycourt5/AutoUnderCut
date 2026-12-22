@@ -37,6 +37,7 @@ internal sealed class DataTable
     private bool stale = true;
     private int orderBy;
     private bool downwards;
+    private static double clickedAt = double.MinValue;
 
     /// <param name="sortColumn">The column it is ordered by until a heading is clicked.</param>
     public DataTable(string id, int sortColumn, bool descending, params Column[] columns)
@@ -104,7 +105,9 @@ internal sealed class DataTable
             ImGui.TableNextRow(ImGuiTableRowFlags.None, line);
             if (i < first || i > last)
                 continue;
-            ImGui.PushID(i);
+            // By what the row is about, not by where it stands: a row that moves up under the
+            // pointer between press and release must not take the click.
+            ImGui.PushID(sorted[i][0].Text);
             for (var c = 0; c < columns.Length; c++)
             {
                 ImGui.TableNextColumn();
@@ -125,8 +128,12 @@ internal sealed class DataTable
     {
         if (cell.Click is { } click)
         {
-            if (ImGui.SmallButton(cell.Text))
+            // The second half of a double click would land on whatever row took this one's place.
+            if (ImGui.SmallButton(cell.Text) && ImGui.GetTime() - clickedAt > 0.6)
+            {
+                clickedAt = ImGui.GetTime();
                 click();
+            }
             Ui.Tip(cell.Tip);
             return;
         }

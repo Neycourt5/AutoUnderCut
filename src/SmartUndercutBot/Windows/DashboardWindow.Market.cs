@@ -36,6 +36,7 @@ public sealed partial class DashboardWindow
     private static readonly string[] CandidateFilters = ["Worth buying now", "Everything not traded", "All"];
     private int candidateFilter;
     private string candidateMessage = string.Empty;
+    private bool candidateAdded;
 
     private void DrawMarkets()
     {
@@ -121,8 +122,11 @@ public sealed partial class DashboardWindow
             ImGui.SameLine();
             ImGui.TextColored(Ui.Muted, $"Worked out {Ui.Ago(ranked, now)}.");
         }
+        // Always one line, so that the table does not move under the pointer after a click.
         if (candidateMessage.Length > 0)
-            Ui.State(Ui.Good, candidateMessage);
+            Ui.State(candidateAdded ? Ui.Good : Ui.Warning, candidateMessage);
+        else
+            ImGui.TextColored(Ui.Muted, "Trade puts one on your list. Settings > Items takes it off again.");
         if (IsDue(candidateTable))
             candidateTable.Fill(memory.Candidates.Select(CandidateRow).OfType<Cell[]>());
         candidateTable.Draw(candidateFilter == 0 ? "Nothing outside your own lines passes your buying rules right now." : "Nothing to show.",
@@ -158,6 +162,7 @@ public sealed partial class DashboardWindow
     private void Trade(MarketCandidate candidate)
     {
         candidateMessage = marketDiscovery.Trade(candidate);
+        candidateAdded = configuration.Current.ProcurementRules.Any(x => x.ItemId == candidate.ItemId && x is { Enabled: true, LiquidateOnly: false });
         Refill(candidateTable);
     }
 }

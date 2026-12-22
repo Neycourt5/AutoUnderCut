@@ -89,7 +89,8 @@ public sealed partial class DashboardWindow
         }
         var totals = resultPeriod switch { 0 => Numbers.Today, 1 => Numbers.Week, _ => Numbers.Month };
         ImGui.SameLine();
-        ImGui.TextColored(Ui.Muted, $"   {Count(totals.Sales, "sale")}, net profit {Ui.Gil(totals.Profit)} gil");
+        ImGui.TextColored(Ui.Muted, $"   {Count(totals.Sales, "sale")}, net profit {Ui.Gil(totals.Profit)} gil" +
+            (totals.TripOtherGil > 0 ? $" after {Ui.Gil(totals.TripOtherGil)} for teleports" : string.Empty));
         if (totals.UncostedRevenue > 0)
             Ui.Help($"{Ui.Gil(totals.UncostedRevenue)} gil more came from stock whose cost is not on record. It is income, but nobody can say how much of it is profit.");
         if (IsDue(itemTable))

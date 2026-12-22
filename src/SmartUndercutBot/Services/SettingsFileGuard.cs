@@ -33,7 +33,7 @@ public sealed class SettingsFileGuard(string path, Func<DateTime>? localNow = nu
                 return;
             }
             IsUnreadable = true;
-            var copy = $"{path}.unreadable-{(localNow?.Invoke() ?? DateTime.Now):yyyyMMdd-HHmmss}";
+            var copy = Dated("unreadable");
             File.Copy(path, copy, overwrite: false);
             UnreadableCopy = copy;
         }
@@ -46,7 +46,22 @@ public sealed class SettingsFileGuard(string path, Func<DateTime>? localNow = nu
 
     /// <summary>
     /// The user chose to give up on the unreadable file and continue with what is in
-    /// memory. The dated copy and the last good backup are left where they are.
+    /// memory. The dated copy is left where it is. The last good backup gets a dated copy
+    /// too, because the next start replaces it with the settings used from now on.
     /// </summary>
-    public void AcceptReplacement() => IsUnreadable = false;
+    public void AcceptReplacement()
+    {
+        try
+        {
+            if (IsUnreadable && File.Exists(BackupPath))
+                File.Copy(BackupPath, Dated("before-defaults"), overwrite: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Best effort as well: the choice was the user's, and the backup is still there.
+        }
+        IsUnreadable = false;
+    }
+
+    private string Dated(string label) => $"{path}.{label}-{localNow?.Invoke() ?? DateTime.Now:yyyyMMdd-HHmmss}";
 }

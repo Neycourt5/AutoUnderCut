@@ -65,6 +65,21 @@ public sealed class SettingsAndCleanupTests : IDisposable
     }
 
     [Fact]
+    public void TheLastGoodSettingsOutliveTheStartsAfterChoosingDefaults()
+    {
+        File.WriteAllText(SettingsFile, "good settings");
+        Load(readable: true);
+        File.WriteAllText(SettingsFile, "{ damaged");
+        Load(readable: false).AcceptReplacement();
+        // Every start copies the settings it could load over the backup.
+        File.WriteAllText(SettingsFile, "defaults");
+        Load(readable: true);
+
+        Assert.Equal("defaults", File.ReadAllText(SettingsFile + ".bak"));
+        Assert.Equal("good settings", File.ReadAllText(Assert.Single(Directory.GetFiles(directory, "*before-defaults*"))));
+    }
+
+    [Fact]
     public void CleanupRunsEveryStepNewestFirstEvenWhenOneFails()
     {
         var order = new List<string>();

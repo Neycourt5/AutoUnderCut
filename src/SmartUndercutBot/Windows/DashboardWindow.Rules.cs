@@ -103,6 +103,21 @@ public sealed partial class DashboardWindow
                 ImGui.PopID();
                 break;
             }
+            Ui.Tip("Buy it and sell it on.");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Only price it"))
+            {
+                if (!HasOwnPricing(found.ItemId))
+                    config.SetOwnPricing(found.ItemId, true);
+                // The list shows it under the items with pricing of their own.
+                (chosenItem, itemsFound, itemToAdd, itemRowsAt) = (found.ItemId, [], string.Empty, default);
+                (itemFilter, itemSearch) = (3, string.Empty);
+                itemMessage = $"{found.Name} has pricing of its own now. Nothing else about it changed.";
+                configurationDirty = true;
+                ImGui.PopID();
+                break;
+            }
+            Ui.Tip("Gives it pricing of its own without buying it, for something you sell yourself.");
             ImGui.SameLine();
             ImGui.TextUnformatted(found.Name);
             ImGui.PopID();
