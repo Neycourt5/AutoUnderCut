@@ -33,7 +33,9 @@ public interface IMarketScanSource
 /// is, dated by each world's last upload) and the home market (floor, depth, a
 /// week of sales). About two requests per twenty items. Once a day it asks
 /// Saddlebag what actually sold on the home world, and Universalis where each of
-/// those items is cheapest, so the dashboard can show what else is worth trading.
+/// those items is cheapest. The most promising ones that are not traded yet go
+/// through the buying rules, so the dashboard can show what else is worth trading and
+/// what it would earn.
 ///
 /// All of it is intelligence. Shopping still reads every board live and checks
 /// every profit guard before a purchase; a source that is down only means older
@@ -57,8 +59,10 @@ public sealed class MarketScanService : IDisposable
     private readonly Func<IReadOnlySet<ulong>> ownRetainerIds;
     private readonly Func<uint, MarketItemFacts?> lookup;
     private readonly Func<uint, string?> worldName;
-    // Food and medicine the daily ranking qualifies, handed to the discovery merge.
+    // Lines the daily ranking qualifies, handed to the discovery merge.
     private readonly Action<IReadOnlyList<ProcurementRule>>? offerLines;
+    private readonly Func<uint>? listingValue;
+    private readonly IProcurementPlannerService planner = new ProcurementPlannerService();
     private readonly AutomationLog log;
     private readonly TimeProvider timeProvider;
     private readonly CancellationTokenSource stopping = new();
@@ -66,6 +70,8 @@ public sealed class MarketScanService : IDisposable
     private Task? running;
     private DateTimeOffset nextTrackedScan = DateTimeOffset.MinValue;
     private DateTimeOffset nextDiscoveryScan = DateTimeOffset.MinValue;
+    private bool discoveryUnfinished;
+    private DateTimeOffset linesOfferedAt = DateTimeOffset.MinValue;
 
     public MarketScanService(
         IMarketScanSource source,
@@ -78,7 +84,8 @@ public sealed class MarketScanService : IDisposable
         Func<uint, string?> worldName,
         AutomationLog log,
         TimeProvider? timeProvider = null,
-        Action<IReadOnlyList<ProcurementRule>>? offerLines = null)
+        Action<IReadOnlyList<ProcurementRule>>? offerLines = null,
+        Func<uint>? listingValue = null)
     {
         this.source = source;
         this.configuration = configuration;
@@ -89,6 +96,7 @@ public sealed class MarketScanService : IDisposable
         this.lookup = lookup;
         this.worldName = worldName;
         this.offerLines = offerLines;
+        this.listingValue = listingValue;
         this.log = log;
         this.timeProvider = timeProvider ?? TimeProvider.System;
     }
@@ -109,6 +117,9 @@ public sealed class MarketScanService : IDisposable
     private TimeSpan DiscoveryInterval =>
         TimeSpan.FromHours(Math.Clamp(configuration.Current.MarketDiscoveryScanHours, 6, 168));
 
+    // A source that did not answer once is asked again soon, not tomorrow.
+    private static readonly TimeSpan DiscoveryRetry = TimeSpan.FromHours(1);
+
     /// <summary>Call on the framework thread. Starts whichever scan is due; never blocks.</summary>
     public void Update(bool force = false)
     {
@@ -125,7 +136,7 @@ public sealed class MarketScanService : IDisposable
                 return;
             var tracked = force || now >= nextTrackedScan;
             var discovery = force || now >= nextDiscoveryScan &&
-                (memory().CandidatesObservedAt is not { } scanned || now - scanned >= DiscoveryInterval);
+                (discoveryUnfinished || memory().CandidatesObservedAt is not { } scanned || now - scanned >= DiscoveryInterval);
             if (!tracked && !discovery)
                 return;
             // Snapshot everything the background task needs here, on the framework
@@ -137,15 +148,20 @@ public sealed class MarketScanService : IDisposable
             // may be proposed again, which is what keeps them from being retired.
             var configured = config.ProcurementRules.Where(x => x.ItemId != 0 && !x.DiscoveredAutomatically)
                 .Select(x => x.ItemId).ToHashSet();
-            var fees = config.Fees;
-            var absorptionDays = config.EconomicPolicy.AnchorAbsorptionDays;
+            var traded = config.ProcurementRules.Where(x => x.ItemId != 0 && x.Enabled && !x.LiquidateOnly)
+                .Select(x => x.ItemId).ToHashSet();
+            var context = new DiscoveryContext(configured, traded, config.Fees, config.EconomicPolicy.AnchorAbsorptionDays,
+                LimitsWithRoomToSpare(config, home!), listingValue?.Invoke() ?? ResaleStockPolicy.MinimumListingValue,
+                config.MarketDiscoveryAnyCategory);
             if (tracked)
                 nextTrackedScan = now + TrackedInterval;
             if (discovery)
-                nextDiscoveryScan = now + DiscoveryInterval;
+            {
+                nextDiscoveryScan = now + DiscoveryRetry;
+                discoveryUnfinished = true;
+            }
             var target = memory();
-            running = Task.Run(() => RunAsync(target, home!, items, names, ids, tracked, discovery,
-                new(configured, fees, absorptionDays), stopping.Token));
+            running = Task.Run(() => RunAsync(target, home!, items, names, ids, tracked, discovery, context, stopping.Token));
         }
     }
 
@@ -162,7 +178,20 @@ public sealed class MarketScanService : IDisposable
             .Take(120)
             .ToArray();
 
-    private sealed record DiscoveryContext(IReadOnlySet<uint> Configured, FeeModel Fees, decimal AbsorptionDays);
+    private sealed record DiscoveryContext(IReadOnlySet<uint> Configured, IReadOnlySet<uint> Traded, FeeModel Fees,
+        decimal AbsorptionDays, ProcurementPlanRequest Limits, uint ListingValue, bool AnyCategory);
+
+    /// <summary>
+    /// The configured margins and demand limits, with gil and slots to spare: a market is
+    /// judged by what it offers, not by what happens to be in the wallet today.
+    /// </summary>
+    private static ProcurementPlanRequest LimitsWithRoomToSpare(Configuration config, string home) => new([], [],
+        GilBudget: 50_000_000, FreeSaleSlots: 60, FreeInventorySlots: 140,
+        config.ProcurementMinimumRoiPercent, config.ProcurementMinimumProfitPerUnit,
+        MarketTaxPercent: config.Fees.MarketTaxPercent, HomeWorld: home,
+        MaximumWeeklySalesSharePercent: config.ProcurementWeeklySalesSharePercent,
+        HighQualityOnly: config.BuyHighQualityOnly, Portfolio: config.PortfolioGates, PortfolioCapacitySlots: 60,
+        Economics: config.EconomicPolicy);
 
     private async Task RunAsync(PriceMemory target, string home, IReadOnlyList<(uint ItemId, bool HighQuality)> items,
         IReadOnlySet<string> names, IReadOnlySet<ulong> ids, bool tracked, bool discovery, DiscoveryContext context,
@@ -255,9 +284,10 @@ public sealed class MarketScanService : IDisposable
         {
             if (candidates.Count >= MaximumCandidates)
                 break;
-            // Local game data is the authority on what an item is: a remote id that
-            // is untradable or unknown never becomes a candidate.
-            if (lookup(row.ItemId) is not { IsTradable: true } facts)
+            // Local game data is the authority on what an item is: a remote id that is
+            // untradable or unknown never becomes a candidate, and neither does something
+            // that can only be held once.
+            if (lookup(row.ItemId) is not { IsTradable: true, IsUnique: false } facts)
                 continue;
             candidates.Add(SaddlebagParser.ToCandidate(row, DiscoveryWindowHours, facts.CanBeHighQuality,
                 string.IsNullOrWhiteSpace(facts.Category) ? "Other" : facts.Category, observedAt) with
@@ -286,22 +316,83 @@ public sealed class MarketScanService : IDisposable
                     cheapest[key] = (hint.PricePerUnit, hint.WorldName);
             }
         }
+        // Without every spread, markets that are still worth it would drop out of the list
+        // for a day. What yesterday found says more than half of today's answer.
+        if (unanswered > 0 && target.Candidates.Count > 0)
+            return $"{unanswered} spread request(s) went unanswered; the last scan's candidates stand and the scan is repeated within the hour.";
         var priced = candidates.Select(c => cheapest.TryGetValue((c.ItemId, c.IsHighQuality), out var at)
-                ? c with { CheapestElsewhere = at.Price, CheapestWorld = at.World }
-                : c)
-            .OrderByDescending(x => x.HomeGilPerDay)
-            .ToArray();
+            ? c with { CheapestElsewhere = at.Price, CheapestWorld = at.World } : c).ToArray();
+        var (reach, unread) = await MeasureReachAsync(priced, home, context, token).ConfigureAwait(false);
+        priced = priced.Select(c => reach.TryGetValue((c.ItemId, c.IsHighQuality), out var found) ? c with { Reach = found } : c)
+            .OrderByDescending(x => x.Reach?.Profit ?? 0m).ThenByDescending(x => x.HomeGilPerDay).ToArray();
         target.ReplaceCandidates(priced, observedAt);
         LastDiscoveryScanAt = observedAt;
-        // Only food and medicine are ever added as lines; the rest stays a suggestion.
-        var lines = MarketDiscoveryPolicy.ProposeFromHomeRanking(priced, lookup, context.Configured, context.Fees);
+        // Unless the player asked for more, only food and medicine are ever added as
+        // lines; the rest stays a suggestion.
+        var lines = MarketDiscoveryPolicy.ProposeFromHomeRanking(priced, lookup, context.Configured, context.Fees, context.AnyCategory);
         // Without every spread a line that still qualifies would look as if it had
         // stopped, so an incomplete scan neither adds nor counts against anything.
-        if (unanswered == 0)
-            offerLines?.Invoke(lines);
+        if (unanswered == 0 && unread == 0)
+        {
+            // A line is retired after missing several scans, meant as several days. Scans
+            // the player asks for in between must not use those up.
+            if (observedAt - linesOfferedAt >= DiscoveryInterval / 2)
+            {
+                linesOfferedAt = observedAt;
+                offerLines?.Invoke(lines);
+            }
+            lock (sync)
+            {
+                discoveryUnfinished = false;
+                nextDiscoveryScan = observedAt + DiscoveryInterval;
+            }
+        }
+        var worthwhile = priced.Where(x => x.Reach is { Profit: > 0 }).ToArray();
         return $"Saddlebag ranked {rows.Length} {home} market(s) with {DiscoveryMinimumWeeklySales}+ sales a week; " +
-               $"{priced.Length} tradeable candidate(s) kept, {lines.Count} food/medicine line(s) qualify to be added" +
-               (unanswered > 0 ? $", {unanswered} spread request(s) unanswered." : ".");
+               $"{priced.Length} tradeable candidate(s) kept, {lines.Count} line(s) qualify to be added" +
+               (worthwhile.Length > 0
+                   ? $". Not traded yet, but worth buying now: {worthwhile.Length} market(s), about " +
+                     $"{worthwhile.Sum(x => x.Reach!.Profit):N0} gil, led by {worthwhile[0].ItemName} ({worthwhile[0].Reach!.Profit:N0})"
+                   : string.Empty) +
+               (unanswered + unread > 0 ? $"; {unanswered + unread} request(s) unanswered." : ".");
+    }
+
+    /// <summary>
+    /// What the buying rules would take of the most promising markets not traded yet. Two
+    /// requests per twenty items and quality, once a day.
+    /// </summary>
+    private async Task<(Dictionary<(uint, bool), MarketReach> Reach, int Unanswered)> MeasureReachAsync(
+        IReadOnlyList<MarketCandidate> candidates, string home, DiscoveryContext context, CancellationToken token)
+    {
+        var reach = new Dictionary<(uint, bool), MarketReach>();
+        var unanswered = 0;
+        var shortlist = MarketReachPolicy.Shortlist(candidates, context.Traded, context.Fees, context.Limits.HighQualityOnly,
+            lookup, context.Limits.MinimumRoiPercent);
+        foreach (var quality in new[] { true, false })
+            foreach (var batch in shortlist.Where(x => x.IsHighQuality == quality).DistinctBy(x => x.ItemId).Chunk(ItemsPerRequest))
+            {
+                token.ThrowIfCancellationRequested();
+                var ids = batch.Select(x => x.ItemId).ToArray();
+                var fetchedAt = timeProvider.GetUtcNow();
+                using var region = await source.RegionListingsAsync(ids, Region, quality, RegionListings, token).ConfigureAwait(false);
+                using var market = await source.WorldMarketAsync(ids, home, quality, token).ConfigureAwait(false);
+                if (region is null || market is null)
+                {
+                    unanswered++;
+                    continue;
+                }
+                var worlds = UniversalisMemoryParser.ParseWorldSnapshots(region.RootElement, quality, home, RegionListings, fetchedAt)
+                    .Where(x => fetchedAt - x.ObservedAt <= TimeSpan.FromHours(24)).ToLookup(x => x.ItemId);
+                var homes = UniversalisMemoryParser.ParseHomeSnapshots(market.RootElement, quality, new HashSet<string>(),
+                    timeProvider.GetUtcNow(), null, context.AbsorptionDays, SalesVelocityPolicy.HistoryEntries)
+                    .ToDictionary(x => x.ItemId);
+                foreach (var candidate in batch)
+                    if (lookup(candidate.ItemId) is { } facts && homes.TryGetValue(candidate.ItemId, out var line))
+                        reach[(candidate.ItemId, quality)] = MarketReachPolicy.Measure(planner, context.Limits,
+                            MarketReachPolicy.RuleFor(candidate, facts), line, worlds[candidate.ItemId].ToArray(),
+                            context.ListingValue, fetchedAt);
+            }
+        return (reach, unanswered);
     }
 
     public void Dispose()

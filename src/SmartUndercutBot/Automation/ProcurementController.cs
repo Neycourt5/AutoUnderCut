@@ -592,6 +592,7 @@ public sealed partial class ProcurementController : IDisposable
 
     private void Tick()
     {
+        KeepWhatWasAlreadyHeld();
         if (pendingPurchase is not null && State != ProcurementState.WaitingForPurchase)
             WatchPendingPurchase();
 
@@ -1679,8 +1680,9 @@ public sealed partial class ProcurementController : IDisposable
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: {portfolio}. The opportunistic cap is reached.");
             return;
         }
-        var rule = ShoppingRules(configuration.Current.ProcurementRules).FirstOrDefault(x => x.ItemId == currentOrder.ItemId);
-        if (rule is null || !rule.Enabled || rule.LiquidateOnly ||
+        var rule = ShoppingRules(configuration.Current.ProcurementRules.Where(x => x.ItemId == currentOrder.ItemId).Take(1).ToArray())
+            .FirstOrDefault();
+        if (rule is null || !rule.Enabled || rule.LiquidateOnly || rule.ReserveHeldUnits ||
             !ResaleStockPolicy.BuyableQuality(rule, currentOrder.IsHighQuality, configuration.Current.BuyHighQualityOnly) ||
             (!CanSweepBargains(currentOrder) &&
              CollectOwnedStock().Where(x => x.ItemId == currentOrder.ItemId).Sum(x => x.SaleSlots) >=
@@ -1962,7 +1964,8 @@ public sealed partial class ProcurementController : IDisposable
                 PositionCostPolicy.MinimumListingPrice(pricingRule, config.Fees)),
         };
         // Listed in the size its buyers take, not the size it was bought in.
-        var stackSize = buyRule is null ? 99 : ResaleStockPolicy.ListingQuantity(buyRule, buyRule.ItemName, actual.TargetSalePrice);
+        var stackSize = buyRule is null ? 99
+            : ListingUnits(buyRule, actual.ItemId, actual.IsHighQuality, buyRule.ItemName, actual.TargetSalePrice);
         ledger.RecordPurchase(actual, stackSize);
         // Owned stock just changed, so the next cap check must not use the cache.
         portfolioSummary = null;
@@ -2159,11 +2162,10 @@ public sealed partial class ProcurementController : IDisposable
         var policy = order.IsFillOrder
             ? Economics.RelaxedTo(config.ProcurementFillRoiPercent)
             : Economics;
-        // Mirror the planner's reference: a full target stack, not this listing's
-        // quantity, so a part stack cannot land in a different margin band here than
-        // it did during planning.
+        // The planner's own measure, so a lot cannot land in a different margin band here
+        // than it did during planning.
         var referenceValuePerSlot = (ulong)order.TargetSalePrice *
-            (uint)Math.Max(1, rule?.TargetStackSize ?? (int)Math.Max(1, order.Quantity));
+            (rule is null ? Math.Max(1, order.Quantity) : PortfolioPolicy.UnitsJudgedByBar(rule, order.Quantity));
         // The bar the order was planned against is kept as a floor, so a plan built
         // before the settings changed can never buy under a laxer rule than the one
         // now in force.
@@ -2858,9 +2860,9 @@ public sealed partial class ProcurementController : IDisposable
             // size it will really be listed in: twenty units a listing for materia that
             // must reach the least listing value, not the four its buyers take.
             var size = rule is not null
-                ? ResaleStockPolicy.ListingQuantity(rule, rule.ItemName, KnownUnitPrice(key.ItemId, key.IsHighQuality))
+                ? ListingUnits(rule, key.ItemId, key.IsHighQuality, rule.ItemName, KnownUnitPrice(key.ItemId, key.IsHighQuality))
                 : Math.Max(1, entry?.TargetStackSize ?? 99);
-            var slots = (int)(((long)quantity + size - 1) / size);
+            var slots = ListingSizePolicy.Count(quantity, size);
             // Cap by what this item may actually occupy on the retainers. A pile of
             // 999 materia is not 50 stacks of trading buffer when its rule allows one
             // sale slot; counting the raw quantity made a full-looking buffer out of
@@ -2917,8 +2919,6 @@ public sealed partial class ProcurementController : IDisposable
                 Math.Max(0, (int)market.FreeInventorySlots - configuration.Current.ProcurementInventoryReserve));
         return Math.Max(0, free + configuration.Current.ProcurementBagBufferStacks - held);
     }
-
-    private IReadOnlyList<ProcurementRule> ShoppingRules(IReadOnlyList<ProcurementRule> source) => source;
 
     private static IReadOnlyList<ProcurementMarketItem> ShoppingMarkets(IReadOnlyList<ProcurementMarketItem> items) =>
         items.Select(x => x with { Listings = x.Listings.Where(y => ProcurementTravelPolicy.CanShopOnWorld(y.WorldName)).ToArray() }).ToArray();

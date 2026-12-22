@@ -366,7 +366,7 @@ public sealed partial class ProcurementController
     }
 
     /// <summary>What a unit of this line goes for at home, from the best source at hand; zero when unknown.</summary>
-    private uint KnownUnitPrice(uint itemId, bool highQuality)
+    public uint KnownUnitPrice(uint itemId, bool highQuality)
     {
         if (homePrices.TryGetValue(itemId, out var listings) && listings.Length > 0 &&
             HomePriceReference.Summarize(itemId, string.Empty, highQuality, listings).Reference is > 0 and var live)

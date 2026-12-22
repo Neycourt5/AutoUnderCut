@@ -20,6 +20,7 @@ public sealed record MarketStatistic(
 }
 
 /// <summary>What local game data says about an item, used to validate a candidate.</summary>
+/// <param name="IsUnique">Only one can be held at a time, so it can never be stocked.</param>
 public sealed record MarketItemFacts(
     uint ItemId,
     string Name,
@@ -27,7 +28,8 @@ public sealed record MarketItemFacts(
     bool CanBeHighQuality,
     bool IsFoodOrMedicine,
     int StackSize,
-    string Category = "");
+    string Category = "",
+    bool IsUnique = false);
 
 /// <summary>
 /// A per-item statistics source. Universalis and Saddlebag Exchange both provide

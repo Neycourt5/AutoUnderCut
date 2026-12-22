@@ -225,30 +225,38 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         IReadOnlySet<ulong>? ownedRetainerIds)
     {
         var stackSize = (uint)Math.Max(1, rule.TargetStackSize);
-        // Value per slot is a property of the market, not of one listing, so a full
-        // target stack is what decides which margin bar applies. Otherwise a market
-        // would qualify for the thin bar or not depending on which listing was seen.
-        var referenceValuePerSlot = (ulong)targetSalePrice * stackSize;
-
-        // Food and potions share one bar whether pinned as core stock or not.
-        var requiredRoi = PortfolioPolicy.RequiredRoiPercent(
-            context.Policy, rule.PreferredStock || rule.Consumable, salesPerDay, referenceValuePerSlot);
         var captureShare = context.Policy.CaptureShareFor(itemId, quality);
-        if (!reliableHistory && context.Policy.AbsoluteMinimumRoiPercent > 0)
-            requiredRoi = Math.Max(requiredRoi, context.Policy.StandardRoiPercent);
-        var ceiling = context.Fees.MaximumUnitPrice(targetSalePrice, requiredRoi, minimumProfitPerUnit);
-        if (rule.MaximumUnitPrice > 0)
-            ceiling = Math.Min(ceiling, rule.MaximumUnitPrice);
-        if (ceiling == 0)
-            return;
+
+        // Which bar applies follows from what the lot is worth, and there are only a few
+        // bars, so the price ceiling is worked out once for each of them.
+        var ceilings = new Dictionary<decimal, uint>();
+        (decimal Roi, uint Ceiling) BarFor(uint quantity)
+        {
+            // Food and potions share one bar whether pinned as core stock or not.
+            var roi = PortfolioPolicy.RequiredRoiPercent(context.Policy, rule.PreferredStock || rule.Consumable,
+                salesPerDay, (ulong)targetSalePrice * PortfolioPolicy.UnitsJudgedByBar(rule, quantity));
+            if (!reliableHistory && context.Policy.AbsoluteMinimumRoiPercent > 0)
+                roi = Math.Max(roi, context.Policy.StandardRoiPercent);
+            if (!ceilings.TryGetValue(roi, out var highest))
+            {
+                highest = context.Fees.MaximumUnitPrice(targetSalePrice, roi, minimumProfitPerUnit);
+                if (rule.MaximumUnitPrice > 0)
+                    highest = Math.Min(highest, rule.MaximumUnitPrice);
+                ceilings[roi] = highest;
+            }
+            return (roi, highest);
+        }
 
         foreach (var listing in listings)
         {
-            if (listing.ItemId != itemId || listing.PricePerUnit == 0 || listing.PricePerUnit > ceiling ||
+            if (listing.ItemId != itemId || listing.PricePerUnit == 0 || listing.PricePerUnit >= targetSalePrice ||
                 ownedRetainerIds?.Contains(listing.RetainerId) == true ||
                 string.IsNullOrWhiteSpace(listing.WorldName) ||
                 listing.Quantity == 0 || listing.IsHighQuality != quality ||
                 listing.Quantity > stackSize)
+                continue;
+            var (requiredRoi, ceiling) = BarFor(listing.Quantity);
+            if (listing.PricePerUnit > ceiling)
                 continue;
 
             var landedCost = context.Fees.LandedCost(listing.PricePerUnit, listing.Quantity);
@@ -484,6 +492,14 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                         continue;
                     }
                     var coverageDays = policy.CoverageDaysFor(candidate.Tier);
+                    if (coverageDays > 0 && !rule.PreferredStock && candidate.OwnSalesPerDay > 0 &&
+                        candidate.Quantity > candidate.OwnSalesPerDay * InventoryCoveragePolicy.FirstLotMaximumDays)
+                    {
+                        if (explain)
+                            notes.Add(Describe(candidate, false,
+                                $"would take about {candidate.Quantity / candidate.OwnSalesPerDay:N0} days to sell at our pace"));
+                        continue;
+                    }
                     if (coverageDays > 0)
                     {
                         if (!InventoryCoveragePolicy.CanAdd(held, candidate.Quantity, candidate.SalesPerDay,
@@ -730,9 +746,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     /// </summary>
     private static int ListingsAdded(ProcurementRule rule, ProcurementOrder lot, ulong unitsAlreadyChosen)
     {
-        var size = (ulong)ResaleStockPolicy.ListingQuantity(rule, rule.ItemName, lot.TargetSalePrice);
-        ulong For(ulong units) => (units + size - 1) / size;
-        return (int)Math.Min(int.MaxValue, For(unitsAlreadyChosen + lot.Quantity) - For(unitsAlreadyChosen));
+        var size = ResaleStockPolicy.ListingQuantity(rule, rule.ItemName, lot.TargetSalePrice);
+        return ListingSizePolicy.Count(unitsAlreadyChosen + lot.Quantity, size) -
+               ListingSizePolicy.Count(unitsAlreadyChosen, size);
     }
 
     // Limits on concentration count every lot as at least one slot, so a line cannot
@@ -756,7 +772,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     }
 
     private static Dictionary<uint, ProcurementRule> EnabledRules(IReadOnlyList<ProcurementRule> rules) =>
-        rules.Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly)
+        rules.Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly && !x.ReserveHeldUnits)
             .GroupBy(x => x.ItemId)
             .ToDictionary(x => x.Key, x => x.First());
 

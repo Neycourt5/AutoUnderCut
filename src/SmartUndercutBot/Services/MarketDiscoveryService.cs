@@ -11,7 +11,7 @@ namespace SmartUndercutBot.Services;
 /// is bought. When the source is unavailable the curated rules and the existing
 /// Universalis and live-board systems carry on unchanged.
 /// </summary>
-public sealed class MarketDiscoveryService
+public sealed class MarketDiscoveryService : IDisposable
 {
     private readonly IMarketStatisticsProvider provider;
     private readonly Func<uint, MarketItemFacts?> lookup;
@@ -19,6 +19,7 @@ public sealed class MarketDiscoveryService
     private readonly AutomationLog log;
     private readonly TimeProvider timeProvider;
     private readonly object sync = new();
+    private readonly CancellationTokenSource stopping = new();
     private Task? running;
     private IReadOnlyList<ProcurementRule> pending = [];
     private bool offered;
@@ -85,8 +86,9 @@ public sealed class MarketDiscoveryService
         try
         {
             var statistics = await provider
-                .GetStatisticsAsync([], region, CancellationToken.None)
+                .GetStatisticsAsync([], region, stopping.Token)
                 .ConfigureAwait(false);
+            stopping.Token.ThrowIfCancellationRequested();
             if (statistics.Count == 0)
             {
                 Status = $"{provider.Name} returned no usable statistics. Curated rules are unaffected.";
@@ -99,6 +101,9 @@ public sealed class MarketDiscoveryService
             Status = $"{provider.Name}: {statistics.Count:N0} item statistic(s) read, " +
                      $"{proposals.Count} high-value food/medicine candidate(s) proposed.";
             log.Add(AutomationLogLevel.Information, $"MARKET DISCOVERY: {Status}");
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
         }
         catch (Exception ex)
         {
@@ -171,13 +176,15 @@ public sealed class MarketDiscoveryService
             var existing = rules.FirstOrDefault(x => x.ItemId == proposal.ItemId);
             if (existing is null)
             {
-                if (added >= MaximumAdditionsPerScan || active >= MaximumAutomaticLines)
+                // Removing a line is an answer. The next scan must not bring it back.
+                if (added >= MaximumAdditionsPerScan || active >= MaximumAutomaticLines ||
+                    configuration.Current.DismissedDiscoveries.Contains(proposal.ItemId))
                     continue;
                 rules.Add(proposal);
                 added++;
                 active++;
                 log.Add(AutomationLogLevel.Information,
-                    $"MARKET DISCOVERY: added {proposal.ItemName} as a secondary food/medicine line " +
+                    $"MARKET DISCOVERY: added {proposal.ItemName} as a secondary {(proposal.Consumable ? "food/medicine " : string.Empty)}line " +
                     $"({proposal.LastObservedSalesPerDay:N0} units a day at about {proposal.LastObservedUnitPrice:N0} gil). " +
                     "It is a candidate only: live prices, fees, demand, budget and portfolio limits still decide.");
             }
@@ -200,6 +207,57 @@ public sealed class MarketDiscoveryService
         if (added > 0 || retired > 0)
             configuration.Save();
         return added;
+    }
+
+    /// <summary>
+    /// The player picked a suggestion. A line that was only being sold off is bought again;
+    /// anything else becomes a rule of the player's own, which no scan changes or retires.
+    /// </summary>
+    public string Trade(MarketCandidate candidate)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (lookup(candidate.ItemId) is not { } facts ||
+            !MarketReachPolicy.IsBuyable(candidate, facts, configuration.Current.BuyHighQualityOnly))
+            return $"{candidate.ItemName} cannot be stocked in this quality.";
+        var rule = MarketReachPolicy.RuleFor(candidate, facts);
+        var existing = configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == candidate.ItemId);
+        if (existing is { LiquidateOnly: false, Enabled: true })
+            return $"{rule.ItemName} is already traded.";
+        if (existing is null)
+            configuration.Current.ProcurementRules.Add(rule);
+        else
+        {
+            // What was held back or put on sale from the bags stays as the player had it.
+            existing.LiquidateOnly = false;
+            existing.Enabled = true;
+            existing.DiscoveredAutomatically = false;
+            existing.TargetStackSize = rule.TargetStackSize;
+            existing.ListingStackSize = rule.ListingStackSize;
+            existing.ListByValue = rule.ListByValue;
+            existing.MinimumWeeklyUnitsSold = rule.MinimumWeeklyUnitsSold;
+            existing.AllowHighQuality |= rule.AllowHighQuality;
+            (existing.HuntOnTour, existing.TourPriority) = (rule.HuntOnTour, rule.TourPriority);
+        }
+        configuration.Current.DismissedDiscoveries.Remove(candidate.ItemId);
+        configuration.Save();
+        var message = $"{rule.ItemName} is traded from now on: bought when the margin and demand rules allow it.";
+        log.Add(AutomationLogLevel.Information, $"MARKET DISCOVERY: {message}");
+        return message;
+    }
+
+    /// <summary>Take a line off the list for good. One the scan added is not proposed again.</summary>
+    public void Remove(ProcurementRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        configuration.Current.ProcurementRules.Remove(rule);
+        if (rule.DiscoveredAutomatically && rule.ItemId != 0)
+            configuration.Current.DismissedDiscoveries.Add(rule.ItemId);
+    }
+
+    public void Dispose()
+    {
+        stopping.Cancel();
+        stopping.Dispose();
     }
 
     /// <summary>

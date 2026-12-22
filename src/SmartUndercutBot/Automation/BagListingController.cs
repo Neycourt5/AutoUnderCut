@@ -31,7 +31,13 @@ public sealed record CuratedBagStock(
     bool IsHighQuality,
     int TargetStackSize,
     bool Eligible,
-    int PhysicalBagSlots);
+    int PhysicalBagSlots,
+    IReadOnlyList<uint> BagStacks,
+    uint Surplus,
+    int SlotsLeft,
+    ulong UnitsListed,
+    bool FullStacksOnly,
+    bool SellOff);
 
 public sealed class BagListingController : IDisposable
 {
@@ -322,7 +328,7 @@ public sealed class BagListingController : IDisposable
             .Where(x => !x.IsBagStock && x.PendingQuantity > 0)
             .Select(x => (x.ItemId, x.IsHighQuality))
             .ToHashSet();
-        var queuedStacks = 0;
+        var priced = new List<BagLine>();
         foreach (var stock in BuildStockSummary())
         {
             if (stock.StackCount == 0 || existingProcurement.Contains((stock.ItemId, stock.IsHighQuality)))
@@ -371,30 +377,36 @@ public sealed class BagListingController : IDisposable
                 continue;
             }
 
-            // A listing sized to its buyers must still be worth a retainer slot at
-            // the price it is actually going up at.
-            var buyRule = config.ProcurementRules.FirstOrDefault(x => x.ItemId == stock.ItemId);
-            var size = Math.Max(stock.TargetStackSize, ResaleStockPolicy.ListingQuantity(buyRule, stock.ItemName, target.Value));
-            var stacks = size == stock.TargetStackSize
-                ? stock.StackCount
-                : (int)Math.Min(stock.StackCount, stock.ListableQuantity / (uint)size);
-            if (stacks == 0)
+            plannedPrices[(stock.ItemId, stock.IsHighQuality)] = target.Value;
+            // Sized at the price it is actually going up at.
+            priced.Add(new(stock.ItemId, stock.IsHighQuality, stock.BagStacks, stock.Surplus,
+                procurement.ListingUnits(stock.ItemId, stock.IsHighQuality, stock.ItemName, target.Value),
+                stock.SlotsLeft, target.Value,
+                market is null ? 0m : SalesVelocityPolicy.DailyUnits(market, stock.IsHighQuality) *
+                    procurement.CaptureShareFor(stock.ItemId, stock.IsHighQuality),
+                stock.UnitsListed, stock.FullStacksOnly, stock.SellOff));
+        }
+
+        var queuedStacks = 0;
+        var names = BuildStockSummary().ToDictionary(x => (x.ItemId, x.IsHighQuality));
+        foreach (var chosen in BagListingPolicy.Choose(priced, automation.LastKnownFreeSaleSlots ?? 0))
+        {
+            var line = chosen.Line;
+            if (!names.TryGetValue((line.ItemId, line.IsHighQuality), out var stock))
+                continue;
+            if (chosen.Listings == 0)
             {
                 log.Add(AutomationLogLevel.Information,
-                    $"BAG STOCK HELD {stock.ItemName}: {stock.ListableQuantity:N0} unit(s) are fewer than one {size}-unit " +
-                    $"listing, the size that keeps a listing at {target.Value:N0} gil worth at least " +
-                    $"{ResaleStockPolicy.MinimumListingValue:N0}.");
+                    $"BAG STOCK HELD {stock.ItemName}: {line.Surplus:N0} unit(s) are fewer than one {line.Size}-unit listing " +
+                    $"at {line.UnitPrice:N0} gil, and there is no open sale slot to spare for a smaller one.");
                 continue;
             }
-            plannedPrices[(stock.ItemId, stock.IsHighQuality)] = target.Value;
-            ledger.QueueExistingStock(stock.ItemId, stock.ItemName, stock.ListableQuantity, target.Value,
-                size, stock.IsHighQuality, stock.ReservedQuantity,
-                ResaleStockPolicy.IsCuratedConsumable(stock.ItemName), stacks,
-                market is null ? 0m : SalesVelocityPolicy.DailyUnits(market, stock.IsHighQuality) *
-                    procurement.CaptureShareFor(stock.ItemId, stock.IsHighQuality));
-            queuedStacks += stacks;
+            ledger.QueueExistingStock(stock.ItemId, stock.ItemName, chosen.Units, line.UnitPrice,
+                line.Size, stock.IsHighQuality, stock.ReservedQuantity, line.FullOnly, chosen.Listings, line.OwnUnitsPerDay);
+            queuedStacks += chosen.Listings;
             log.Add(AutomationLogLevel.Information,
-                $"BAG STOCK QUEUED {stock.ItemName}: up to {stacks} stack(s) of {size} at {target.Value:N0} gil; keeping {stock.ReservedQuantity:N0} in bags.");
+                $"BAG STOCK QUEUED {stock.ItemName}: {chosen.Units:N0} unit(s) in up to {chosen.Listings} listing(s) of {line.Size} " +
+                $"at {line.UnitPrice:N0} gil; keeping {stock.ReservedQuantity + chosen.Rest:N0} in bags.");
         }
 
         ScheduleNextAttempt();
@@ -455,9 +467,14 @@ public sealed class BagListingController : IDisposable
                 var reserve = ResaleStockPolicy.BagReserve(buyRule, group.Key.ItemName,
                     (uint)configuration.Current.BagListingReservePerItem);
                 var fullStacks = ResaleStockPolicy.IsCuratedConsumable(group.Key.ItemName);
-                // The size its buyers take: 50 for popcorn, 99 for gemdraughts.
-                var stackSize = ResaleStockPolicy.ListingSize(buyRule, group.Key.ItemName);
-                var ownedSlots = automation.ListedStock.Where(x => x.ItemId == group.Key.ItemId).Sum(x => x.SaleSlots);
+                var key = (group.Key.ItemId, group.Key.IsHighQuality);
+                // The size its buyers take, raised until a listing is worth its slot. It has
+                // to be the final size here: the units that may go up follow from it.
+                var stackSize = procurement.ListingUnits(group.Key.ItemId, group.Key.IsHighQuality, group.Key.ItemName,
+                    plannedPrices.GetValueOrDefault(key) is > 0 and var planned ? planned
+                        : procurement.KnownUnitPrice(group.Key.ItemId, group.Key.IsHighQuality));
+                var listedStock = automation.ListedStock.Where(x => x.ItemId == group.Key.ItemId).ToArray();
+                var ownedSlots = listedStock.Sum(x => x.SaleSlots);
                 var slotLimit = Math.Max(0, (buyRule?.LiquidateOnly == true ? buyRule.MaximumSaleSlots : configuration.Current.ProcurementEmergencyMaximumSlotsPerItem) - ownedSlots);
                 var surplus = total > reserve ? total - reserve : 0;
                 var listable = eligible ? Math.Min(surplus, (uint)(slotLimit * stackSize)) : 0;
@@ -477,7 +494,10 @@ public sealed class BagListingController : IDisposable
                     stackCount,
                     PositionCostPolicy.MinimumListingPrice(pricingRule, configuration.Current.Fees),
                     plannedPrices.GetValueOrDefault((group.Key.ItemId, group.Key.IsHighQuality)) is var price && price > 0 ? price : null,
-                    group.Key.IsHighQuality, stackSize, eligible, group.Count());
+                    group.Key.IsHighQuality, stackSize, eligible, group.Count(),
+                    group.Select(x => x.Quantity).ToArray(), eligible ? surplus : 0, slotLimit,
+                    listedStock.Where(x => x.IsHighQuality == group.Key.IsHighQuality).Aggregate(0UL, (sum, x) => sum + x.Quantity),
+                    fullStacks, buyRule?.LiquidateOnly == true);
             })
             .OrderBy(x => x.ItemName, StringComparer.OrdinalIgnoreCase)
             .ToArray();

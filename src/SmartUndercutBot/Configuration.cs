@@ -8,7 +8,7 @@ namespace SmartUndercutBot;
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 46;
+    public int Version { get; set; } = 47;
     public bool AutomationEnabled { get; set; }
     public bool ProcessAllRetainers { get; set; } = true;
     public bool RepeatBellRuns { get; set; }
@@ -118,6 +118,17 @@ public sealed class Configuration : IPluginConfiguration
     public bool MarketScanEnabled { get; set; } = true;
     public int MarketScanIntervalMinutes { get; set; } = 30;
     public int MarketDiscoveryScanHours { get; set; } = 24;
+    // Food and medicine are the only lines added without asking. This also lets the scan
+    // add other goods in which the buying rules find a trip's worth of profit.
+    public bool MarketDiscoveryAnyCategory { get; set; }
+    // Lines the scan added and the player removed. They are not proposed again.
+    public HashSet<uint> DismissedDiscoveries { get; set; } = [];
+    // What one listing of dyes, materia and other goods should be worth. Zero spreads the
+    // stock at hand evenly over the sale slots.
+    public uint ListingValueGoal { get; set; }
+    // The day the current food and potions go out of use, such as an expansion release.
+    // Their stock is wound down towards it. Never set by the plugin.
+    public DateTime? ConsumableSeasonEnds { get; set; }
     // Read the game's own "has sold" message. Every sale is recorded, and a sold
     // slot brings the next retainer check forward so it is refilled within a minute
     // rather than at the next scheduled pass.
@@ -810,7 +821,29 @@ public sealed class Configuration : IPluginConfiguration
             ClearedLegacyMinimumsReported = false;
             Version = 46;
         }
-        Version = Math.Max(Version, 46);
+        if (Version < 47)
+        {
+            // Dyes and materia could only be bought in lots of up to twenty, the size
+            // they were also listed in, while each lot had to earn 25,000 gil. Most of
+            // what was cheap enough was for sale in larger lots, so nothing was bought.
+            // The two sizes are separate now: any lot the market sells, listed by what a
+            // listing is worth. A size the user changed is left alone.
+            ProcurementRules ??= [];
+            foreach (var rule in ProcurementRules.Where(x => x is not null && x.ItemId != 0))
+            {
+                var name = rule.ItemName ?? string.Empty;
+                var seededLot = rule.TargetStackSize == 20;
+                if (seededLot && !rule.LiquidateOnly && (IsMassMarketDyeName(name) || ResaleStockPolicy.IsTradeableMateria(name)))
+                    (rule.TargetStackSize, rule.ListByValue) = (ListingSizePolicy.GameMaximum, true);
+                else if (seededLot && rule.LiquidateOnly && ResaleStockPolicy.IsTomeMaterial(name) ||
+                         !rule.Consumable && ResaleStockPolicy.SecondaryLineIds.Contains(rule.ItemId))
+                    rule.ListByValue = true;
+            }
+            Version = 47;
+        }
+        Version = Math.Max(Version, 47);
+        DismissedDiscoveries ??= [];
+        ListingValueGoal = ListingValueGoal == 0 ? 0 : Math.Clamp(ListingValueGoal, 10_000u, 10_000_000u);
         ProcurementPreferredCoverageDays = Math.Clamp(ProcurementPreferredCoverageDays, 0.25m, 7m);
         ProcurementSecondaryCoverageDays = Math.Clamp(ProcurementSecondaryCoverageDays, 0.25m, 7m);
         ProcurementOpportunisticCoverageDays = Math.Clamp(ProcurementOpportunisticCoverageDays, 0.1m, 2m);

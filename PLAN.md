@@ -21,7 +21,11 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 - The six core lines have no listing that clears 20% net right now. The margin bars are not what limits profit; the narrow list of traded lines is.
 - The resale anchor on the main planning path is close to unbiased (median error +0.1% over three days). It needs a guard on thin boards, not a redesign.
 - Current seller fees by city: Limsa, Gridania and Ul'dah 5%, Ishgard and Tuliyollal 3%, Kugane, Crystarium and Old Sharlayan 0%.
-- Seeded dyes and materia buy lots of at most 20 units, yet a lot must earn 25,000 gil. For cheap units both cannot be true.
+- Seeded dyes and materia buy lots of at most 20 units, yet a lot must earn 25,000 gil. For cheap units both cannot be true. The lot limit was the part that hurt: with any lot allowed and the 25,000 gil kept, the materia lines had 414,000 gil of profit in reach instead of 224,000 (one snapshot, one line at a time). Dropping the 25,000 instead would have added about 100,000.
+- Listing sizes, measured on 657 boards of the 32 North American worlds as sales per listing on offer: listings worth 200,000 gil brought in 30% more a slot than listings worth 100,000, and 300,000 another 18%, while the stock turned over more slowly. That ends at the size buyers take: hardly anyone buys twenty of a dye.
+- Dyes were listed in the twenties they were bought in. Twenty Jet Black would lock 8.7 million gil in one slot; buyers take one or two.
+- On the Siren board the cheapest listing sold 1.34 times a day, the second 0.59, the third to sixth 0.35 to 0.59, the seventh to tenth 0.28 and the rest 0.05 (109 items, five hours of quarter-hour snapshots, 137 sales).
+- Markets not traded yet held about 1.6 million gil of profit by the same rules in one snapshot: 26 markets, mostly one lot of each, led by gear for the current raid tier and crafting reagents. Several of the best are the tomestone materials the user has said never to buy.
 
 ## Ranked findings
 
@@ -36,15 +40,17 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 | 7 | Disabling or retiring a line erases the cost of stock still in the bags | Safety | Certain in code | done |
 | 8 | An unreadable settings file is overwritten with defaults, and the next start replaces the good backup | Safety | Certain in code | done |
 | 9 | Lines that sell badly never lower their assumed 30% share, so the weakest lines stay oversized | Medium | Certain in code | done |
-| 10 | Dye and materia lot size contradicts the 25,000 gil lot minimum | Medium | Certain in code | open |
+| 10 | Dye and materia lot size contradicts the 25,000 gil lot minimum | Medium | Certain in code | done |
 | 11 | Lots are counted where listings are meant (slot limit, tier and spare-stock limits) | Medium | Certain in code | done |
 | 12 | Refused world transfers, dead boards and failures away from home each idle for ten minutes | Medium | Logs and code | done |
 | 13 | Rows already bought, or gone from a board, keep attracting trips | Medium | Certain in code | done |
 | 14 | A pass that listed new stacks opened the wrong rows afterwards: it left the new slots out of its queue but opens rows by position. 20 of 466 repricing visits, about 49 of 285 older stacks passed over. It also explains all 18 "server verification" errors, which first looked like lost writes: the price had landed on an identical neighbour | Medium | Logs | done |
 | 15 | Whole-bag scans every frame, disk flushes per repriced row, a config save per drag frame | Medium | Certain in code | open |
-| 16 | Discovered lines the player removes come back; sizes edited by hand are overwritten | Medium | Certain in code | open |
+| 16 | Discovered lines the player removes come back; sizes edited by hand are overwritten | Medium | Certain in code | rules done, dashboard next |
 | 17 | The dashboard presents estimated wealth change as income, and describes behavior that no longer exists | Medium | Certain in code | open |
 | 19 | Buying stops at the price of the first chosen lot. Dearer lots the comparison also chose on that world are dropped without a word: 3 of 109 in the logs | Low | Logs and test | done |
+| 20 | Lines the plugin adds by itself list everything of that item in the bags, the player's own supply included | Safety | Certain in code | done |
+| 21 | One unanswered request postpones the daily sales ranking by a day, and half an answer replaces the last full one | Low | Certain in code | done |
 | 18 | Sales velocity is roughly halved for the fastest lines: 100 sales are requested, and Universalis spreads whatever it returns over a week. Popcorn read 946 units a day while selling 2,018 | High | Measured live | done |
 
 ## Work checklist
@@ -64,13 +70,20 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - Trips that buy nothing space out the next ones: 3, 6, then 12 times the interval.
   - A character left on another world by a stop can be sent home without buying anything (`ReturnHomeNow`, only ever on request).
   - The forecast takes 3 to 4 ms on 51 lines x 31 worlds, once a minute on the game thread (30 ms before the planner re-scored only the line it had just picked). Same plans on 20,000 random markets.
-- [ ] D. Buying: slot accounting, cap-aware bag stock, thin boards and whole-plan sweeps (19) done; lot sizes open (3, 9, 10, 11).
+- [x] D. Buying (3, 9, 10, 11, 19, 20).
+  - Slot accounting, cap-aware bag stock, thin boards and whole-plan sweeps.
+  - The purchase lot and the listing size are separate for every line (config v47). Dyes and materia are bought in any lot up to the board's 99. A listing is worth the stock at hand divided by the sale slots, between 100,000 and 400,000 gil, and never larger than home buyers have been seen to take every other day (`ListingSizePolicy`, `ProcurementController.Sizes`). Food and potions keep the sizes the user chose; the measurements agree with them.
+  - The planner, the stock count, the purchase record and the bag lister all ask for the same size, so a lot is judged by the listings it really becomes. A scrap under half a listing goes up with the last full one. Other leftovers only take slots that would stand empty, three kept free (`BagListingPolicy`).
+  - A margin bar is chosen by what the lot itself is worth, not by a full stack of the line. Larger lots would otherwise have loosened the bar for small ones. Food and potions keep the full-stack measure.
+  - Before a line has a record of its own, its expected share counts only the demand a listing of our size serves. A first lot our share would need more than ten days to clear is refused.
+  - Lines the plugin adds keep back whatever the player already held when they were added (`ReserveHeldUnits`).
+  - The daily ranking runs its 60 best untraded markets through the real buying rules, so a suggestion says what it would earn (`MarketReachPolicy`). The user decides; the plugin still only adds food and medicine by itself.
 - [x] E. Repricing (14). The planned write retry was dropped: no write was ever lost.
   - A pass opens every visible row, stacks it has just listed included, so those get the live price in the same visit instead of the one they were queued with. A write counts as verified when the matched slot or an identical stack carries the new price.
   - A free slot goes to the stack that earns most per day (`SaleSlotPolicy`: price x quantity over the days until it clears, behind the units already up), not to the first one in the bags.
   - Board readings are shared per item for 30 seconds. They used to be shared only between neighbouring rows, so 699 of 1,344 reads were repeats.
   - The update limit ends the writing, not the session. An unexpected error starts the pass over from the bell once per half hour; a second one stops for the player, as before.
-- [ ] F. Optional strategies, off by default, each with evidence.
+- [ ] F. Optional settings, off by default: `MarketDiscoveryAnyCategory` (add any goods with 75,000 gil in reach), `ConsumableSeasonEnds` (wind food and potions down before the expansion), `ListingValueGoal` (a fixed listing value), `FullCircuitReadsEveryWorld`. In code; the dashboard controls are part of I.
 - [ ] G. Simulator: v77 Core against the new Core on identical synthetic markets, several seeds.
 - [ ] H. Performance (15) and discovery edits (16).
 - [ ] I. Dashboard around realized profit (17).

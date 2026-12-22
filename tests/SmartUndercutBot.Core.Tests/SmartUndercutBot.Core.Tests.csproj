@@ -27,6 +27,7 @@
     <Compile Include="../../src/SmartUndercutBot/Automation/ProcurementController.Memory.cs" Link="Production/ProcurementController.Memory.cs" />
     <Compile Include="../../src/SmartUndercutBot/Automation/ProcurementController.Trips.cs" Link="Production/ProcurementController.Trips.cs" />
     <Compile Include="../../src/SmartUndercutBot/Automation/ProcurementController.Records.cs" Link="Production/ProcurementController.Records.cs" />
+    <Compile Include="../../src/SmartUndercutBot/Automation/ProcurementController.Sizes.cs" Link="Production/ProcurementController.Sizes.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/PriceMemoryService.cs" Link="Production/PriceMemoryService.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/CharacterFile.cs" Link="Production/CharacterFile.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/TradeLedgerService.cs" Link="Production/TradeLedgerService.cs" />

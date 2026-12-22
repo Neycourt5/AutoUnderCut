@@ -133,7 +133,8 @@ public static class UniversalisMemoryParser
                 spanDays > 0 ? week.Length / spanDays : 0m,
                 Median(week.Select(x => x.PricePerUnit)), Median(week.Select(x => x.Quantity)),
                 HomePriceReference.DepthAdjustedLowest(competing, unitsPerDay, absorptionDays), week.Length,
-                week.Aggregate(0UL, (sum, x) => sum + x.Quantity)));
+                week.Aggregate(0UL, (sum, x) => sum + x.Quantity),
+                ListingSizePolicy.CountSizes(week.Select(x => x.Quantity))));
         }
         return snapshots;
     }

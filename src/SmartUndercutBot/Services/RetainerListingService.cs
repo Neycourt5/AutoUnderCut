@@ -614,7 +614,7 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
                     continue;
                 var quantity = entry.RequireFullStacks
                     ? (uint)entry.TargetStackSize
-                    : Math.Min((uint)item->Quantity, Math.Min(entry.PendingQuantity, (uint)entry.TargetStackSize));
+                    : ListingSizePolicy.Next(Math.Min((uint)item->Quantity, entry.PendingQuantity), entry.TargetStackSize);
                 quantity = Math.Min(quantity, entry.PendingQuantity);
                 var bagQuantity = GetBagQuantity(manager, entry.ItemId, entry.IsHighQuality);
                 var surplus = bagQuantity > entry.ReserveQuantity ? bagQuantity - entry.ReserveQuantity : 0;

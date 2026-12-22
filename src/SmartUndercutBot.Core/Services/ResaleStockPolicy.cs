@@ -115,9 +115,9 @@ public static class ResaleStockPolicy
     /// whole 99-stacks for the curated consumables, otherwise the purchase lot.
     /// </summary>
     public static int ListingSize(ProcurementRule? rule, string name) =>
-        rule?.ListingStackSize is > 0 and var size ? Math.Min(size, 999)
+        rule?.ListingStackSize is > 0 and var size ? Math.Min(size, ListingSizePolicy.GameMaximum)
         : IsCuratedConsumable(name) ? 99
-        : Math.Max(1, rule?.TargetStackSize ?? 1);
+        : Math.Clamp(rule?.TargetStackSize ?? 1, 1, ListingSizePolicy.GameMaximum);
 
     /// <summary>
     /// The listing size at this price, raised until one listing is worth
@@ -126,15 +126,13 @@ public static class ResaleStockPolicy
     /// </summary>
     public static int ListingQuantity(ProcurementRule? rule, string name, uint unitPrice)
     {
-        var size = ListingSize(rule, name);
-        if (rule?.ListingStackSize is not > 0 || unitPrice == 0)
-            return size;
-        var needed = (int)Math.Min(999u, (MinimumListingValue + unitPrice - 1) / unitPrice);
-        return Math.Clamp(Math.Max(size, needed), 1, 999);
+        if (rule?.MarketListingUnits is > 0 and var sized)
+            return Math.Min(sized, ListingSizePolicy.GameMaximum);
+        return ListingSizePolicy.Units(rule, name, unitPrice, MinimumListingValue, 0);
     }
 
     public static bool CanListFromBags(ProcurementRule? rule, string name, bool hq) =>
-        rule?.Enabled != false && (rule is null || QualityAllowed(rule, hq)) &&
+        rule?.Enabled != false && rule?.ReserveHeldUnits != true && (rule is null || QualityAllowed(rule, hq)) &&
         (rule?.ListFromBags ?? (hq && IsCuratedConsumable(name)));
 
     public static uint BagReserve(ProcurementRule? rule, string name, uint consumableReserve) =>

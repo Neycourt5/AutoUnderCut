@@ -65,6 +65,13 @@ public static class InventoryCoveragePolicy
         ownedUnits == 0 && CanAdd(0, quantity, marketSalesPerDay, coverageDays, overshootDays);
 
     /// <summary>
+    /// The longest a first lot of a line that is not core stock may be expected to last.
+    /// Opening a position on the whole market's rate lets a thin line in; it must not let
+    /// in a lot that our own share of its buyers would take weeks to clear.
+    /// </summary>
+    public const decimal FirstLotMaximumDays = 10m;
+
+    /// <summary>
     /// Sale slots this market's demand justifies, used to lift the fixed per-item
     /// slot cap for markets that genuinely support more capital. Bounded by the
     /// emergency limit so a velocity spike cannot concentrate the whole portfolio.

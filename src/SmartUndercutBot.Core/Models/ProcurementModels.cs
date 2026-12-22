@@ -1,3 +1,4 @@
+using System.Runtime.Serialization;
 using SmartUndercutBot.Core.Services;
 
 namespace SmartUndercutBot.Core.Models;
@@ -129,6 +130,14 @@ public sealed class ProcurementRule
     // Units per retainer listing when it differs from the purchase lot. Buyers take
     // whole listings, so this matches what they usually buy. Zero means the lot size.
     public int ListingStackSize { get; set; }
+    // Size listings by what one should be worth, from the size above upwards. For goods
+    // that are resold in whatever quantity makes a sale slot pay; food and potions are
+    // listed the way their buyers take them.
+    public bool ListByValue { get; set; }
+    // Units per listing worked out from today's market. Only set on the copies handed to
+    // the planner; the saved rule keeps the size that was chosen for it.
+    [IgnoreDataMember]
+    public int MarketListingUnits { get; set; }
     // Food or medicine. Held to the consumable margin bar whether or not it is
     // pinned as preferred stock.
     public bool Consumable { get; set; }
@@ -137,6 +146,10 @@ public sealed class ProcurementRule
     public bool RequireHighQuality { get; set; }
     public bool? ListFromBags { get; set; }
     public uint? BagReserveQuantity { get; set; }
+    // A line the plugin added: whatever is in the bags when it is first seen becomes the
+    // reserve. Until then it is neither bought nor listed, so the player's own food can
+    // never go on sale because a scan found that food worth trading.
+    public bool ReserveHeldUnits { get; set; }
     // Sell what is already held, never buy more. Used for stock the player wants
     // cleared out rather than traded.
     public bool LiquidateOnly { get; set; }

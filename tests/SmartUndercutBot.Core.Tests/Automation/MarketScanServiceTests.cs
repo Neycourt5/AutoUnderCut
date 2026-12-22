@@ -18,12 +18,22 @@ public sealed class MarketScanServiceTests
     private sealed class FakeSource : IMarketScanSource
     {
         public bool Answer { get; set; } = true;
+        // Sources that stay silent, by the first word of the call.
+        public HashSet<string> Silent { get; } = [];
+        // A second market in the ranking: a reagent nobody trades yet.
+        public bool WithReagent { get; set; }
         public List<string> Calls { get; } = [];
 
         public Task<JsonDocument?> RegionListingsAsync(IReadOnlyList<uint> itemIds, string region, bool highQuality,
             int listings, CancellationToken token)
         {
             Calls.Add($"region {region} {string.Join(',', itemIds)} hq={highQuality}");
+            if (Silent.Contains("region") && itemIds.Contains(Reagent)) return Task.FromResult<JsonDocument?>(null);
+            if (itemIds.Contains(Reagent)) return Reply("""
+            {"items":{"43":{"itemID":43,"worldUploadTimes":{"64":1793507000000},"listings":[
+              {"lastReviewTime":1793506900,"pricePerUnit":1000,"quantity":99,"worldName":"Leviathan","worldID":64,"hq":false},
+              {"lastReviewTime":1793506900,"pricePerUnit":1010,"quantity":1,"worldName":"Leviathan","worldID":64,"hq":false}]}}}
+            """);
             return Reply("""
             {"items":{"49240":{"itemID":49240,"worldUploadTimes":{"64":1793507000000},"listings":[
               {"lastReviewTime":1793506900,"pricePerUnit":1500,"quantity":99,"worldName":"Leviathan","worldID":64,"hq":true}]}}}
@@ -34,6 +44,12 @@ public sealed class MarketScanServiceTests
             CancellationToken token)
         {
             Calls.Add($"world {world} {string.Join(',', itemIds)} hq={highQuality}");
+            if (itemIds.Contains(Reagent)) return Reply("""
+            {"items":{"43":{"itemID":43,"lastUploadTime":1793507900000,"nqSaleVelocity":700,
+              "listings":[{"pricePerUnit":2000,"quantity":99,"hq":false,"retainerName":"Other"}],
+              "recentHistory":[SALES]}}}
+            """.Replace("SALES", string.Join(",", Enumerable.Range(1, 50).Select(i =>
+                $"{{\"hq\":false,\"pricePerUnit\":2000,\"quantity\":99,\"timestamp\":{1793507900 - i * 12_000}}}"))));
             return Reply("""
             {"items":{"49240":{"itemID":49240,"lastUploadTime":1793507900000,"hqSaleVelocity":1600,
               "listings":[{"pricePerUnit":2895,"quantity":99,"hq":true,"retainerName":"Other"},
@@ -45,9 +61,12 @@ public sealed class MarketScanServiceTests
         public Task<JsonDocument?> AggregatedAsync(IReadOnlyList<uint> itemIds, string scope, CancellationToken token)
         {
             Calls.Add($"aggregated {scope} {string.Join(',', itemIds)}");
+            if (Silent.Contains("aggregated")) return Task.FromResult<JsonDocument?>(null);
             return Reply("""
             {"results":[{"itemId":49240,"hq":{"minListing":{"world":{"price":2895},"dc":{"price":1899,"worldId":40},
-              "region":{"price":1450,"worldId":404}}}}]}
+              "region":{"price":1450,"worldId":404}}}},
+              {"itemId":43,"nq":{"minListing":{"world":{"price":2000},"dc":{"price":1900,"worldId":40},
+              "region":{"price":1000,"worldId":404}}}}]}
             """);
         }
 
@@ -55,6 +74,12 @@ public sealed class MarketScanServiceTests
             IReadOnlyList<int> filters, string sortBy, CancellationToken token)
         {
             Calls.Add($"marketshare {world} {hours}h");
+            if (Silent.Contains("marketshare")) return Task.FromResult<JsonDocument?>(null);
+            if (WithReagent) return Reply("""
+            {"data":[{"avg":2672,"itemID":"49240","marketValue":39103799,"median":2694,"minPrice":2895,"name":"Caramel Popcorn","purchaseAmount":248,"quantitySold":14567,"state":"stable"},
+                     {"avg":2000,"itemID":"43","marketValue":9800000,"median":2000,"minPrice":2000,"name":"Everkeep Resin","purchaseAmount":50,"quantitySold":4950,"state":"stable"},
+                     {"avg":40000,"itemID":"44","marketValue":9000000,"median":40000,"minPrice":40000,"name":"Timeworn Map","purchaseAmount":225,"quantitySold":225,"state":"stable"}]}
+            """);
             return Reply("""
             {"data":[{"avg":2672,"itemID":"49240","marketValue":39103799,"median":2694,"minPrice":2895,"name":"Caramel Popcorn","purchaseAmount":248,"quantitySold":14567,"state":"stable"},
                      {"avg":10,"itemID":"777","marketValue":5000,"median":10,"minPrice":10,"name":"Untradable","purchaseAmount":40,"quantitySold":500,"state":"stable"}]}
@@ -65,8 +90,10 @@ public sealed class MarketScanServiceTests
             Task.FromResult(Answer ? JsonDocument.Parse(json) : null);
     }
 
+    private const uint Reagent = 43;
+
     private static (MarketScanService Scan, PriceMemory Memory, FakeSource Source, Clock Clock, AutomationLog Log)
-        Create(string? home = "Siren")
+        Create(string? home = "Siren", Action<IReadOnlyList<ProcurementRule>>? offer = null, bool anyCategory = false)
     {
         var config = new ConfigurationService();
         config.Current.ProcurementRules.Add(new()
@@ -74,6 +101,7 @@ public sealed class MarketScanServiceTests
             ItemId = 49240, ItemName = "Caramel Popcorn", Enabled = true,
             AllowHighQuality = true, RequireHighQuality = true, PreferredStock = true,
         });
+        config.Current.MarketDiscoveryAnyCategory = anyCategory;
         var memory = new PriceMemory();
         var source = new FakeSource();
         var clock = new Clock();
@@ -81,8 +109,14 @@ public sealed class MarketScanServiceTests
         var worlds = new Dictionary<uint, string> { [40] = "Jenova", [404] = "Marilith", [57] = "Siren" };
         var scan = new MarketScanService(source, config, () => memory, () => home,
             () => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Mine" }, () => new HashSet<ulong>(),
-            id => id == 49240 ? new MarketItemFacts(id, "Caramel Popcorn", true, true, true, 999, "Meals") : null,
-            id => worlds.GetValueOrDefault(id), log, clock);
+            id => id switch
+            {
+                49240 => new MarketItemFacts(id, "Caramel Popcorn", true, true, true, 999, "Meals"),
+                43 => new MarketItemFacts(id, "Everkeep Resin", true, false, false, 999, "Reagents"),
+                44 => new MarketItemFacts(id, "Timeworn Map", true, false, false, 1, "Miscellany", true),
+                _ => null,
+            },
+            id => worlds.GetValueOrDefault(id), log, clock, offer);
         return (scan, memory, source, clock, log);
     }
 
@@ -151,6 +185,89 @@ public sealed class MarketScanServiceTests
         Assert.Equal(0, memory.WorldSnapshotCount);
         Assert.Empty(memory.Candidates);
         Assert.Contains(log.Messages, x => x.Contains("unanswered") || x.Contains("did not answer"));
+    }
+
+    [Fact]
+    public void AMarketNobodyTradesYetIsJudgedByWhatTheRulesWouldBuy()
+    {
+        IReadOnlyList<ProcurementRule>? offered = null;
+        var (scan, memory, source, clock, log) = Create(offer: x => offered = x);
+        source.WithReagent = true;
+        scan.Update();
+        WaitFor(scan);
+
+        // Best first, and the map that can only be held once is not among them.
+        Assert.Equal([43u, 49240u], memory.Candidates.Select(x => x.ItemId));
+        var reach = memory.Candidates[0].Reach!;
+        // The single unit next to it is not worth buying.
+        Assert.Equal((1, 1, "Leviathan"), (reach.Lots, reach.Worlds, reach.BestWorld));
+        Assert.InRange(reach.Profit, 75_000m, 85_000m);
+        // What is traded already is judged by the shopper, not here.
+        Assert.Null(memory.Candidates[1].Reach);
+        Assert.Contains(log.Messages, x => x.Contains("worth buying now") && x.Contains("Everkeep Resin"));
+        // Reported, not added: only food and medicine are, unless asked for.
+        Assert.NotNull(offered);
+        Assert.Empty(offered);
+
+        IReadOnlyList<ProcurementRule>? any = null;
+        var (open, _, openSource, _, _) = Create(offer: x => any = x, anyCategory: true);
+        openSource.WithReagent = true;
+        open.Update();
+        WaitFor(open);
+        Assert.Equal(43u, Assert.Single(any!).ItemId);
+    }
+
+    [Theory]
+    [InlineData("marketshare")]
+    [InlineData("aggregated")]
+    [InlineData("region")]
+    public void AnUnfinishedRankingIsRepeatedWithinTheHourAndCountsAgainstNothing(string silent)
+    {
+        var offers = 0;
+        var (scan, memory, source, clock, _) = Create(offer: _ => offers++);
+        source.WithReagent = true;
+        scan.Update();
+        WaitFor(scan);
+        Assert.Equal(1, offers);
+        var kept = memory.Candidates;
+
+        clock.Advance(TimeSpan.FromHours(25));
+        source.Silent.Add(silent);
+        scan.Update();
+        WaitFor(scan);
+        Assert.Equal(1, offers);
+        Assert.Equal(kept.Select(x => x.ItemId).Order(), memory.Candidates.Select(x => x.ItemId).Order());
+        Assert.Equal(2, source.Calls.Count(x => x.StartsWith("marketshare")));
+
+        // Not every half hour, but not tomorrow either.
+        clock.Advance(TimeSpan.FromMinutes(31));
+        scan.Update();
+        WaitFor(scan);
+        Assert.Equal(2, source.Calls.Count(x => x.StartsWith("marketshare")));
+        source.Silent.Clear();
+        clock.Advance(TimeSpan.FromMinutes(31));
+        scan.Update();
+        WaitFor(scan);
+        Assert.Equal(3, source.Calls.Count(x => x.StartsWith("marketshare")));
+        Assert.Equal(2, offers);
+        clock.Advance(TimeSpan.FromHours(2));
+        scan.Update();
+        WaitFor(scan);
+        Assert.Equal(3, source.Calls.Count(x => x.StartsWith("marketshare")));
+    }
+
+    [Fact]
+    public void ScansThePlayerAsksForDoNotCountAsDaysALineWentWithout()
+    {
+        var offers = 0;
+        var (scan, _, _, clock, _) = Create(offer: _ => offers++);
+        for (var i = 0; i < 4; i++)
+        {
+            scan.Update(force: true);
+            WaitFor(scan);
+            clock.Advance(TimeSpan.FromMinutes(5));
+        }
+        Assert.Equal(1, offers);
     }
 
     [Fact]

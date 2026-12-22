@@ -119,9 +119,11 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
             ListingStackSize = ResaleStockPolicy.DecidedListingSize(x.Name),
             // A floor, not a ceiling: demand decides how many lots it may hold.
             MaximumSaleSlots = 1, MinimumWeeklyUnitsSold = 20,
-            ListFromBags = true, BagReserveQuantity = 0,
+            // The player did not add these, so what they already hold stays theirs.
+            ListFromBags = true, BagReserveQuantity = 0, ReserveHeldUnits = true,
             AllowHighQuality = x.Row.CanBeHq, RequireHighQuality = x.Row.CanBeHq,
             Consumable = LookupItem(x.Row.RowId)?.IsFoodOrMedicine == true,
+            ListByValue = LookupItem(x.Row.RowId)?.IsFoodOrMedicine != true,
             HuntOnTour = true, TourPriority = 3,
         }).ToArray();
 
@@ -145,7 +147,9 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
         .Where(x => IsBuyableDye(x.Name))
         .Select(x => new ProcurementRule
         {
-            ItemId = x.Row.RowId, ItemName = x.Name, TargetStackSize = 20,
+            ItemId = x.Row.RowId, ItemName = x.Name,
+            // Bought in whatever lots are cheap, listed by what a listing is worth.
+            TargetStackSize = 99, ListByValue = true,
             MaximumSaleSlots = 2, MinimumWeeklyUnitsSold = 50,
             ListFromBags = true, BagReserveQuantity = 0,
             // Dyes have no high-quality form; reading this from the sheet keeps the
@@ -162,6 +166,7 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
         .Select(x => new ProcurementRule
         {
             ItemId = x.Row.RowId, ItemName = x.Name, TargetStackSize = 20,
+            ListByValue = true,
             MaximumSaleSlots = 5, MinimumWeeklyUnitsSold = 0,
             ListFromBags = true, BagReserveQuantity = 0, LiquidateOnly = true,
             AllowHighQuality = x.Row.CanBeHq,
@@ -173,8 +178,8 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
         .Where(x => IsMateria(x.Row) && ResaleStockPolicy.IsTradeableMateria(x.Name))
         .Select(x => new ProcurementRule
         {
-            ItemId = x.Row.RowId, ItemName = x.Name, TargetStackSize = 20,
-            ListingStackSize = ResaleStockPolicy.DecidedListingSize(x.Name),
+            ItemId = x.Row.RowId, ItemName = x.Name, TargetStackSize = 99,
+            ListingStackSize = ResaleStockPolicy.DecidedListingSize(x.Name), ListByValue = true,
             MaximumSaleSlots = 1, MinimumWeeklyUnitsSold = 50,
             ListFromBags = true, BagReserveQuantity = 0,
             AllowHighQuality = x.Row.CanBeHq,
@@ -337,13 +342,14 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
             FoodAndMedicineCategories.Contains(category),
             Math.Max(1, (int)Math.Min(999u, row.StackSize)),
             // The market board's own category ("Meals", "Medicine", "Metal") reads best.
-            row.ItemSearchCategory.ValueNullable?.Name.ToString() is { Length: > 0 } search ? search : category);
+            row.ItemSearchCategory.ValueNullable?.Name.ToString() is { Length: > 0 } search ? search : category,
+            row.IsUnique);
     }
 
-    // The categories worth discovering automatically: the raid consumables the
-    // player actually trades, never furniture, gear or crafting materials.
+    // The categories worth discovering automatically: finished food and medicine.
+    // Seafood and ingredients are crafting materials, whatever they are made into.
     private static readonly HashSet<string> FoodAndMedicineCategories =
-        new(StringComparer.OrdinalIgnoreCase) { "Meal", "Medicine", "Seafood", "Ingredient" };
+        new(StringComparer.OrdinalIgnoreCase) { "Meal", "Medicine" };
 
     private string? WorldName(uint worldId)
     {

@@ -54,6 +54,7 @@ public sealed record WorldPriceSnapshot(
 /// </param>
 /// <param name="WeekSales">Sales seen in the last seven days, which says how far the figures can be trusted.</param>
 /// <param name="WeekUnits">Units those sales came to, for a line's minimum weekly volume.</param>
+/// <param name="Purchases">Those sales counted by size. Null in older saved readings.</param>
 public sealed record HomeMarketSnapshot(
     uint ItemId,
     bool IsHighQuality,
@@ -68,7 +69,15 @@ public sealed record HomeMarketSnapshot(
     uint MedianSaleQuantity,
     uint DepthFloor = 0,
     int WeekSales = 0,
-    ulong WeekUnits = 0);
+    ulong WeekUnits = 0,
+    PurchaseSize[]? Purchases = null)
+{
+    /// <summary>The days those sales cover: a week, or less where the list was cut off.</summary>
+    public decimal CoveredDays => SalesPerDay > 0 ? Math.Clamp(WeekSales / SalesPerDay, 0.5m, 7m) : 7m;
+}
+
+/// <summary>How many purchases of exactly this many units were seen.</summary>
+public sealed record PurchaseSize(uint Units, int Sales);
 
 /// <summary>One of our own completed retainer sales, as the game reported it.</summary>
 public sealed record RetainerSale(
@@ -94,12 +103,24 @@ public sealed record SalesSummary(
     DateTimeOffset LastSaleAt);
 
 /// <summary>
+/// What the buying rules would have bought of one market at one moment, on every world
+/// together, and what that would have earned.
+/// </summary>
+public sealed record MarketReach(
+    decimal Profit, ulong Cost, int Lots, int Worlds, string BestWorld, decimal BestWorldProfit,
+    uint ResalePrice, int ListingUnits)
+{
+    public static MarketReach Nothing { get; } = new(0m, 0, 0, 0, string.Empty, 0m, 0, 0);
+}
+
+/// <summary>
 /// A market the discovery scan found worth watching. Intelligence only: nothing
 /// here authorizes a purchase.
 /// </summary>
 /// <param name="HomePrice">A conservative home resale price: the lower of the recent median and the current floor.</param>
 /// <param name="CheapestElsewhere">Cheapest cached listing on another world, or zero when unknown.</param>
 /// <param name="Trend">The source's own label for recent price movement, such as "stable" or "crashing".</param>
+/// <param name="Reach">What could be earned on it that day; null where nobody looked.</param>
 public sealed record MarketCandidate(
     uint ItemId,
     string ItemName,
@@ -112,7 +133,8 @@ public sealed record MarketCandidate(
     string CheapestWorld,
     string Trend,
     PriceSource Source,
-    DateTimeOffset ObservedAt)
+    DateTimeOffset ObservedAt,
+    MarketReach? Reach = null)
 {
     /// <summary>Net margin after both taxes if bought at the cheapest cached price and sold at the home price.</summary>
     public decimal? NetRoiPercent(decimal marketTaxPercent, decimal buyerFeePercent)

@@ -63,6 +63,22 @@ public static class PortfolioPolicy
         return Math.Max(required, policy.AbsoluteMinimumRoiPercent);
     }
 
+    /// <summary>
+    /// The units whose worth decides which margin bar a lot has to clear. Food and
+    /// potions are judged by the full stack they are traded in. Anything else has to be
+    /// worth it as it is: a full lot of materia earns the ordinary bar, and twenty units
+    /// of the same line still have to clear the stricter one for low-value stock.
+    /// </summary>
+    public static uint UnitsJudgedByBar(ProcurementRule rule, uint lotUnits)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        var stack = (uint)Math.Max(1, rule.TargetStackSize);
+        return rule.PreferredStock || rule.Consumable ? stack : Math.Clamp(lotUnits, Math.Min(stack, SmallestLotJudged), stack);
+    }
+
+    /// <summary>Smaller lots are judged as if they were this large; the profit floor per lot deals with those.</summary>
+    public const uint SmallestLotJudged = 20;
+
     /// <summary>Ranking order. Core stock is considered before anything else.</summary>
     public static decimal ProfitVelocity(uint profit, decimal days) => ExpectedGilPerDay(profit, days);
 

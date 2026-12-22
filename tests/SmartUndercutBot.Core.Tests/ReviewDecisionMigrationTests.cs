@@ -56,7 +56,7 @@ public sealed class ReviewDecisionMigrationTests
         var config = LiveShaped();
         config.Normalize();
 
-        Assert.Equal(46, config.Version);
+        Assert.Equal(new Configuration().Version, config.Version);
         Assert.Equal(20m, config.ProcurementFastMoverRoiPercent);
         Assert.Equal(25m, config.ProcurementHighVolumeRoiPercent);
         Assert.Equal(25m, config.ProcurementMinimumRoiPercent);
@@ -84,6 +84,51 @@ public sealed class ReviewDecisionMigrationTests
         Assert.Equal((4, false), (rules[41767].ListingStackSize, rules[41767].Consumable));
         Assert.Equal((3, false), (rules[41780].ListingStackSize, rules[41780].Consumable));
         Assert.Equal(0, rules[13710].ListingStackSize);
+    }
+
+    [Fact]
+    public void DyesAndMateriaAreBoughtInAnyLotAndListedByValue()
+    {
+        var config = LiveShaped();
+        config.ProcurementRules.AddRange(
+        [
+            new() { ItemId = 41768, ItemName = "Craftsman's Cunning Materia XII", TargetStackSize = 40 },
+            new() { ItemId = 43000, ItemName = "Everkeep Resin", TargetStackSize = 20, LiquidateOnly = true, MaximumSaleSlots = 5 },
+            new() { ItemId = 43001, ItemName = "Everkeep Resin", TargetStackSize = 5, LiquidateOnly = true },
+            new() { ItemId = 43002, ItemName = "Something Else", TargetStackSize = 20 },
+        ]);
+        config.Normalize();
+
+        var rules = config.ProcurementRules.ToDictionary(x => x.ItemId);
+        foreach (var id in new uint[] { 41767, 41780, 13710 })
+            Assert.Equal((99, true, false), (rules[id].TargetStackSize, rules[id].ListByValue, rules[id].LiquidateOnly));
+        // A lot size somebody chose stays as it is.
+        Assert.Equal((40, false), (rules[41768].TargetStackSize, rules[41768].ListByValue));
+        // Tomestone materials are still never bought, only listed in better sizes.
+        Assert.Equal((20, true, true), (rules[43000].TargetStackSize, rules[43000].ListByValue, rules[43000].LiquidateOnly));
+        Assert.False(rules[43001].ListByValue);
+        Assert.Equal((20, false), (rules[43002].TargetStackSize, rules[43002].ListByValue));
+        // Food keeps its sizes and is not touched at all.
+        Assert.Equal((99, false), (rules[49240].TargetStackSize, rules[49240].ListByValue));
+    }
+
+    [Fact]
+    public void TheMigrationRunsOnceAndNothingNewIsSwitchedOn()
+    {
+        var config = LiveShaped();
+        config.Normalize();
+        var dye = config.ProcurementRules.Single(x => x.ItemId == 13710);
+        (dye.TargetStackSize, dye.ListByValue) = (20, false);
+        config.Normalize();
+        Assert.Equal((20, false), (dye.TargetStackSize, dye.ListByValue));
+
+        Assert.False(config.MarketDiscoveryAnyCategory);
+        Assert.Null(config.ConsumableSeasonEnds);
+        Assert.Equal(0u, config.ListingValueGoal);
+        Assert.False(config.AllowAutomaticPurchases);
+        Assert.False(config.AllowAutomaticListing);
+        Assert.False(config.AllowAutomaticWrites);
+        Assert.False(config.AutomaticProcurementEnabled);
     }
 
     [Fact]

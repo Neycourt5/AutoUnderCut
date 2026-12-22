@@ -102,61 +102,53 @@ public static class MarketDiscoveryPolicy
     public const decimal HomeRankingMinimumSalesPerDay = 5m;
 
     /// <summary>
-    /// Food and medicine from the home world's own sales ranking worth adding as a
-    /// secondary line: real daily volume, worth a retainer slot, and clearly cheaper
-    /// elsewhere. Only food and medicine are ever added automatically; everything
-    /// else the ranking finds stays a suggestion on the Market tab. Every qualifying
-    /// line is returned, best first, so a line that still qualifies is never
-    /// mistaken for one that stopped; the merge decides how many are added.
+    /// Lines from the home world's own sales ranking worth adding as secondary stock.
+    /// Food and medicine qualify with real daily volume, worth a retainer slot, and a
+    /// clearly cheaper listing elsewhere. Unless the player asked for more, they are all
+    /// that is ever added automatically; everything else the ranking finds stays a
+    /// suggestion on the Market tab. Every qualifying line is returned, best first, so a
+    /// line that still qualifies is never mistaken for one that stopped; the merge
+    /// decides how many are added.
     /// </summary>
+    /// <param name="anyCategory">
+    /// Also propose other goods, held to a stricter test: the buying rules must have found
+    /// a trip's worth of profit in them, not just one cheap listing.
+    /// </param>
     public static IReadOnlyList<ProcurementRule> ProposeFromHomeRanking(
         IReadOnlyList<MarketCandidate> candidates,
         Func<uint, MarketItemFacts?> lookup,
         IReadOnlySet<uint> alreadyConfigured,
-        FeeModel fees)
+        FeeModel fees,
+        bool anyCategory = false)
     {
         ArgumentNullException.ThrowIfNull(candidates);
         ArgumentNullException.ThrowIfNull(lookup);
         ArgumentNullException.ThrowIfNull(alreadyConfigured);
         ArgumentNullException.ThrowIfNull(fees);
-        var proposals = new List<(ProcurementRule Rule, decimal Score)>();
+        var proposals = new List<(ProcurementRule Rule, decimal Reach, decimal Score)>();
         foreach (var candidate in candidates)
         {
             if (candidate.ItemId == 0 || alreadyConfigured.Contains(candidate.ItemId) ||
-                candidate.UnitsPerDay < MinimumUnitsSoldPerDay ||
                 candidate.SalesPerDay < HomeRankingMinimumSalesPerDay ||
-                (ulong)candidate.HomePrice * 99 < MinimumStackValue ||
-                candidate.NetRoiPercent(fees.MarketTaxPercent, fees.BuyerFeePercent) is not { } roi ||
-                roi < HomeRankingMinimumNetRoiPercent)
+                candidate.NetRoiPercent(fees.MarketTaxPercent, fees.BuyerFeePercent) is not { } roi)
                 continue;
-            if (lookup(candidate.ItemId) is not { IsTradable: true, IsFoodOrMedicine: true } facts ||
+            if (lookup(candidate.ItemId) is not { IsTradable: true, IsUnique: false } facts ||
                 facts.CanBeHighQuality != candidate.IsHighQuality)
                 continue;
-            proposals.Add((new ProcurementRule
-            {
-                ItemId = candidate.ItemId,
-                ItemName = string.IsNullOrWhiteSpace(facts.Name) ? candidate.ItemName : facts.Name,
-                TargetStackSize = Math.Clamp(facts.StackSize, 1, 99),
-                ListingStackSize = BuyerListingSize(candidate.UnitsPerSale),
-                // A floor, not a ceiling: demand decides how many lots it may hold.
-                MaximumSaleSlots = 1,
-                MinimumWeeklyUnitsSold = 20,
-                AllowHighQuality = facts.CanBeHighQuality,
-                RequireHighQuality = facts.CanBeHighQuality,
-                ListFromBags = true,
-                BagReserveQuantity = 0,
-                HuntOnTour = true,
-                TourPriority = 3,
-                Consumable = true,
-                // A secondary line, never core stock: nothing found here is pinned.
-                PreferredStock = false,
-                Confidence = MarketConfidence.Candidate,
-                DiscoveredAutomatically = true,
-                LastObservedUnitPrice = candidate.HomePrice,
-                LastObservedSalesPerDay = candidate.UnitsPerDay,
-            }, candidate.HomeGilPerDay * roi));
+            var reach = candidate.Reach?.Profit ?? 0m;
+            var qualifies = facts.IsFoodOrMedicine
+                ? candidate.UnitsPerDay >= MinimumUnitsSoldPerDay && roi >= HomeRankingMinimumNetRoiPercent &&
+                  (ulong)candidate.HomePrice * 99 >= MinimumStackValue
+                : anyCategory && reach >= MarketReachPolicy.MinimumProfitToAdd;
+            if (!qualifies)
+                continue;
+            // A secondary line, never core stock: nothing found here is pinned.
+            var rule = MarketReachPolicy.RuleFor(candidate, facts);
+            rule.DiscoveredAutomatically = true;
+            proposals.Add((rule, reach, candidate.HomeGilPerDay * roi));
         }
-        return proposals.OrderByDescending(x => x.Score).ThenBy(x => x.Rule.ItemId).Select(x => x.Rule).ToArray();
+        return proposals.OrderByDescending(x => x.Reach).ThenByDescending(x => x.Score).ThenBy(x => x.Rule.ItemId)
+            .Select(x => x.Rule).ToArray();
     }
 
     /// <summary>

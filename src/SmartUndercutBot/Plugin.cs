@@ -91,8 +91,8 @@ public sealed class Plugin : IDalamudPlugin
                 () => configuration.Current.MarketDiscoveryEnabled,
                 () => configuration.Current.MarketDiscoveryRegion,
                 automationLog));
-            marketDiscovery = new MarketDiscoveryService(
-                marketStatistics, universalis.LookupItem, configuration, automationLog);
+            marketDiscovery = cleanup.Track(new MarketDiscoveryService(
+                marketStatistics, universalis.LookupItem, configuration, automationLog));
             SeedRules(automationLog);
             taskbarAttention = cleanup.Track(new TaskbarAttentionService());
             marketPurchase = cleanup.Track(new MarketPurchaseService(
@@ -152,7 +152,8 @@ public sealed class Plugin : IDalamudPlugin
                 universalis.LookupItem,
                 universalis.ResolveWorldName,
                 automationLog,
-                offerLines: marketDiscovery.Offer));
+                offerLines: marketDiscovery.Offer,
+                listingValue: () => procurement.ListingValueTarget));
             retainerSales = cleanup.Track(new RetainerSaleService(
                 ChatGui,
                 configuration,

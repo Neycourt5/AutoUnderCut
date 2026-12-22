@@ -1,4 +1,5 @@
 using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
 
 namespace SmartUndercutBot.Services;
 
@@ -49,8 +50,7 @@ public sealed class ProcurementLedger
         lock (sync)
         {
             var key = (order.ItemId, order.IsHighQuality);
-            var requiredSlots = (int)Math.Max(order.SaleSlots,
-                ((long)order.Quantity + Math.Max(1, targetStackSize) - 1) / Math.Max(1, targetStackSize));
+            var requiredSlots = Math.Max(order.SaleSlots, ListingSizePolicy.Count(order.Quantity, targetStackSize));
             if (entries.TryGetValue(key, out var existing))
             {
                 entries[key] = existing with

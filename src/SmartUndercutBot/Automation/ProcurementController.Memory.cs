@@ -28,8 +28,19 @@ public sealed partial class ProcurementController
     /// The configured economics, with each line's capture share replaced by the one our
     /// own listings have shown wherever they have shown one.
     /// </summary>
-    private ProcurementEconomicPolicy Economics =>
-        configuration.Current.EconomicPolicy with { MeasuredCaptureShares = MeasuredCaptureShares() };
+    private ProcurementEconomicPolicy Economics
+    {
+        get
+        {
+            var policy = configuration.Current.EconomicPolicy;
+            return policy with
+            {
+                MeasuredCaptureShares = MeasuredCaptureShares(),
+                PreferredCoverageDays = ConsumableSeasonPolicy.CoverageDays(
+                    policy.PreferredCoverageDays, configuration.Current.ConsumableSeasonEnds, timeProvider.GetUtcNow()),
+            };
+        }
+    }
 
     /// <summary>The part of a line's market-wide sales our own listings are expected to win.</summary>
     public decimal CaptureShareFor(uint itemId, bool highQuality) => Economics.CaptureShareFor(itemId, highQuality);
@@ -44,21 +55,36 @@ public sealed partial class ProcurementController
         var now = timeProvider.GetUtcNow();
         if (measuredShares is not null && now - measuredSharesAt < TimeSpan.FromMinutes(5))
             return measuredShares;
-        var shares = new Dictionary<(uint, bool), decimal>();
-        if (priceMemory?.Invoke() is { } memory && tradeLedger?.Books is { } books)
-        {
-            var rules = configuration.Current.ProcurementRules.DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId);
-            var assumed = configuration.Current.EconomicPolicy.CaptureShare;
-            foreach (var (itemId, quality) in books.Listings.Select(x => (x.ItemId, x.IsHighQuality))
-                         .Concat(books.SalesSince(now - CaptureShareEstimator.Window).Select(x => (x.ItemId, x.IsHighQuality)))
-                         .Distinct().Where(x => rules.ContainsKey(x.ItemId)))
-                if (memory.LatestHome(itemId, quality, now, TimeSpan.FromDays(2)) is { } home &&
-                    CaptureShareEstimator.Estimate(books.Exposure(itemId, quality, now, CaptureShareEstimator.Window),
-                        home.UnitsPerDay, (uint)ResaleStockPolicy.ListingSize(rules[itemId], rules[itemId].ItemName),
-                        assumed) is { } share)
-                    shares[(itemId, quality)] = share;
-        }
+        // Set first: the listing sizes below count the bags, which asks for shares again.
         measuredSharesAt = now;
+        measuredShares ??= new Dictionary<(uint, bool), decimal>();
+        var shares = new Dictionary<(uint, bool), decimal>();
+        if (priceMemory?.Invoke() is { } memory)
+        {
+            var config = configuration.Current;
+            var assumed = config.EconomicPolicy.CaptureShare;
+            var books = tradeLedger?.Books;
+            var ownRecord = books is null ? [] : books.Listings.Select(x => (x.ItemId, x.IsHighQuality))
+                .Concat(books.SalesSince(now - CaptureShareEstimator.Window).Select(x => (x.ItemId, x.IsHighQuality)))
+                .ToHashSet();
+            foreach (var rule in config.ProcurementRules.Where(x => x.ItemId != 0).DistinctBy(x => x.ItemId))
+                foreach (var quality in new[] { false, true })
+                {
+                    var recorded = ownRecord.Contains((rule.ItemId, quality));
+                    if (!recorded && (!rule.Enabled || rule.LiquidateOnly ||
+                            !ResaleStockPolicy.BuyableQuality(rule, quality, config.BuyHighQualityOnly)) ||
+                        memory.LatestHome(rule.ItemId, quality, now, TimeSpan.FromDays(2)) is not { } home)
+                        continue;
+                    var size = ListingUnits(rule, rule.ItemId, quality, rule.ItemName, KnownUnitPrice(rule.ItemId, quality));
+                    var expected = ListingSizePolicy.ExpectedShare(rule,
+                        memory.LatestPurchases(rule.ItemId, quality, now)?.Purchases, size, assumed);
+                    var share = (recorded ? CaptureShareEstimator.Estimate(
+                        books!.Exposure(rule.ItemId, quality, now, CaptureShareEstimator.Window),
+                        home.UnitsPerDay, (uint)size, expected) : null) ?? expected;
+                    if (share != assumed)
+                        shares[(rule.ItemId, quality)] = share;
+                }
+        }
         return measuredShares = shares;
     }
 
@@ -95,7 +121,8 @@ public sealed partial class ProcurementController
                 perDay, spanDays > 0 ? sales.Length / spanDays : 0m,
                 Median(sales.Select(s => s.PricePerUnit)), Median(sales.Select(s => s.Quantity)),
                 HomePriceReference.DepthAdjustedLowest(competing, perDay, Economics.AnchorAbsorptionDays),
-                sales.Length, sales.Aggregate(0UL, (sum, x) => sum + x.Quantity)));
+                sales.Length, sales.Aggregate(0UL, (sum, x) => sum + x.Quantity),
+                ListingSizePolicy.CountSizes(sales.Select(s => s.Quantity))));
         }
     }
 

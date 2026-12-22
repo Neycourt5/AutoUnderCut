@@ -244,6 +244,19 @@ public sealed class PriceMemory
                 .FirstOrDefault();
     }
 
+    /// <summary>
+    /// The newest reading that says in which sizes a line was bought. What buyers take
+    /// changes far more slowly than prices do, so an older one will do.
+    /// </summary>
+    public HomeMarketSnapshot? LatestPurchases(uint itemId, bool highQuality, DateTimeOffset now)
+    {
+        lock (sync)
+            return home.Values
+                .Where(x => x.ItemId == itemId && x.IsHighQuality == highQuality && x.Purchases is { Length: > 0 } &&
+                            IsFresh(x.ObservedAt, now, HomeRetention))
+                .MaxBy(x => x.ObservedAt);
+    }
+
     public IReadOnlyList<HomeMarketSnapshot> AllHome()
     {
         lock (sync)
