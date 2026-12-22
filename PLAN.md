@@ -26,6 +26,7 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 - Listing sizes, measured on 657 boards of the 32 North American worlds as sales per listing on offer: listings worth 200,000 gil brought in 30% more a slot than listings worth 100,000, and 300,000 another 18%, while the stock turned over more slowly. That ends at the size buyers take: hardly anyone buys twenty of a dye.
 - Dyes were listed in the twenties they were bought in. Twenty Jet Black would lock 8.7 million gil in one slot; buyers take one or two.
 - On the Siren board the cheapest listing sold 1.34 times a day, the second 0.59, the third to sixth 0.35 to 0.59, the seventh to tenth 0.28 and the rest 0.05 (109 items, five hours of quarter-hour snapshots, 137 sales).
+- Since travel to Europe opened on 1 December, Siren prices of the goods that are cheap there fell by 19 to 41%: Command Materia XI, Popoto Potage, Nachos, Intelligence gemdraughts, Popcorn. Most of it came in the first week; Potage has stayed at about 2,400 since. Lines that are not cheaper there did not move together (90-day public history). The gap is still wide, but it can close further.
 - Markets not traded yet held about 1.6 million gil of profit by the same rules in one snapshot: 26 markets, mostly one lot of each, led by gear for the current raid tier and crafting reagents. Several of the best are the tomestone materials the user has said never to buy.
 
 ## Ranked findings

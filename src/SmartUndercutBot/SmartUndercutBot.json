@@ -2,7 +2,7 @@
   "Author": "AutoUnderCut",
   "Name": "Smart Undercutter",
   "Punchline": "Runs your retainers as a trading business: prices, stock, shopping trips and real profit.",
-  "Description": "Keeps every retainer listing competitively priced, fills open sale slots from your bags, and travels to buy stock that is cheaper on other worlds. The dashboard shows what you really earned after fees, where your gil is, and why each item was bought or skipped. Type /sub, set your limits and press Start; /sub stop stops everything. Needs Lifestream and vnavmesh for travel. Buying is opt-in, and an uncertain purchase stops it until you have looked.",
+  "Description": "Keeps every retainer listing competitively priced, fills open sale slots from your bags, and travels to buy stock that is cheaper on other worlds. The dashboard shows what you really earned after fees, where your gil is, and why each item was bought or skipped. Type /sub, set your limits and press Start; /sub stop stops everything. Needs Lifestream and vnavmesh for travel. Buying is opt-in, every limit is yours to set, and a purchase the game never answered is never repeated.",
   "ApplicableVersion": "any",
   "Tags": [
     "market board",
