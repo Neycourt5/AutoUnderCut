@@ -32,8 +32,9 @@ public sealed class TradeLedger
     private const int UnsettledVisitLimit = 3;
     private static readonly TimeSpan LateMessageWindow = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan OpenMessageLife = TimeSpan.FromDays(3);
-    // For a retainer that is never opened again, whose messages nothing else would clear.
-    private static readonly TimeSpan OpenMessageMaximumLife = TimeSpan.FromDays(30);
+    // A complete check opens every retainer the character has. One that this many in a row did
+    // not come by has been dismissed. A month away from the game has no checks and says nothing.
+    private const int ChecksUntilRetainerIsGone = 10;
     // A retainer nobody has opened for this long is no longer selling for us.
     private static readonly TimeSpan RetainerInUse = TimeSpan.FromDays(3);
 
@@ -213,21 +214,28 @@ public sealed class TradeLedger
                 .SelectMany(x => x.Value.Listings.Concat(x.Value.Unpaid).Select(y => (RetainerId: x.Key, Listing: y)))
                 .Where(x => x.Listing.ItemId == sale.ItemId && x.Listing.IsHighQuality == sale.IsHighQuality &&
                             x.Listing.Quantity == sale.Quantity)
-                .Select(x => (x.RetainerId, x.Listing, Fee: SaleReconciler.FeeFor(x.Listing.UnitPrice, sale.Quantity, sale.GilAfterFees)))
+                .Select(x => (x.RetainerId, x.Listing, Fee: SaleReconciler.FeeFor(x.Listing.UnitPrice, sale.Quantity, sale.GilAfterFees),
+                    Usual: ProvenFee(x.RetainerId, sale.At) is { } usual && x.Listing.UnitPrice > 0 &&
+                           SaleReconciler.Proceeds(x.Listing.UnitPrice, sale.Quantity, usual) == sale.GilAfterFees ? usual : (decimal?)null))
                 .ToArray();
-            var match = stacks.OrderByDescending(x => x.Fee.HasValue).ThenBy(x => x.Listing.FirstSeenAt).FirstOrDefault();
-            if (match.Fee is { } fee)
+            // Several retainers sell the same line at different prices, and what a cheaper stack
+            // brings without a fee can be what the dearer one brings with it. The stack that fits
+            // the fee already proven is the one, and only when none does can the fee have changed.
+            var match = stacks.OrderByDescending(x => x.Usual.HasValue).ThenByDescending(x => x.Fee.HasValue)
+                .ThenBy(x => x.Listing.FirstSeenAt).FirstOrDefault();
+            var fee = match.Usual ?? match.Fee;
+            if (fee is { } percent && stacks.All(x => x.Usual is null) && stacks.All(x => x.Fee is null || x.Fee == percent))
             {
                 if (sale.TownId != 0)
-                    data.TownFees[sale.TownId] = new(fee, sale.At, sale.At + FeeLife);
+                    data.TownFees[sale.TownId] = new(percent, sale.At, sale.At + FeeLife);
                 else
-                    data.RetainerFees[match.RetainerId] = new(fee, sale.At, sale.At + FeeLife);
+                    data.RetainerFees[match.RetainerId] = new(percent, sale.At, sale.At + FeeLife);
             }
             var owners = stacks.Select(x => x.RetainerId).Distinct().ToArray();
             data.OpenMessages.Add(new(sale.At, sale.ItemId, sale.IsHighQuality, sale.Quantity, sale.GilAfterFees,
-                owners.Length == 1 ? owners[0] : 0));
+                owners.Length == 1 ? owners[0] : 0, sale.TownId));
             return AddSale(sale.At, sale.ItemId, sale.ItemName, sale.IsHighQuality, sale.Quantity, sale.GilAfterFees,
-                SaleEvidence.Message, match.Fee.HasValue ? match.Listing : null, match.Fee, sale.At);
+                SaleEvidence.Message, fee.HasValue ? match.Listing : null, fee, sale.At);
         }
     }
 
@@ -277,6 +285,8 @@ public sealed class TradeLedger
                 listing.LastSeenAt = state.At;
             state.Unpaid.AddRange(gone);
             state.Listings = current;
+            // One that has just moved still has sales open in the city it came from.
+            uint[] towns = [state.TownId, townId];
             if (townId != 0)
                 state.TownId = townId;
 
@@ -295,7 +305,7 @@ public sealed class TradeLedger
             {
                 gil - expected, state.SeenGil is { } seen ? gil - seen : 0, expected > 0 ? gil : 0,
             }.Where(x => x > 0).Distinct().ToArray();
-            var usualFee = FeeReading(retainerId, now) is { FromWindow: false } known ? known.Percent : (decimal?)null;
+            var usualFee = ProvenFee(retainerId, now);
             decimal? Prove()
             {
                 // The likely case first: everything open was sold, or everything that has gone
@@ -315,7 +325,7 @@ public sealed class TradeLedger
 
             decimal Book(long rise, IReadOnlyList<TrackedListing> sold, decimal rate)
             {
-                BookProvenSales(retainerId, state, sold, rate, now, found, ref confirmed);
+                BookProvenSales(retainerId, towns, state, sold, rate, now, found, ref confirmed);
                 // What was already open at the last look stays open.
                 state.ExplainedGil = state.SeenGil is { } seen && seen > expected && rise == gil - seen ? expected + rise : gil;
                 return rate;
@@ -323,7 +333,7 @@ public sealed class TradeLedger
 
             var fee = Prove();
             if (fee is null && rises.Length > 0 &&
-                (announced = MatchMessages(retainerId, state, rises[0], usualFee, ref confirmed)) > 0)
+                (announced = MatchMessages(retainerId, towns, state, rises[0], usualFee, ref confirmed)) > 0)
                 fee = Prove();
 
             // Still at the lower figure at the next visit, or up from it by exactly the announced
@@ -381,18 +391,17 @@ public sealed class TradeLedger
     /// Book vanished stacks that the gil proves were sold. One that a message had announced is
     /// in the books already and is only ticked off.
     /// </summary>
-    private void BookProvenSales(ulong retainerId, RetainerState state, IReadOnlyList<TrackedListing> proven, decimal fee,
+    private void BookProvenSales(ulong retainerId, uint[] towns, RetainerState state, IReadOnlyList<TrackedListing> proven, decimal fee,
         DateTimeOffset now, List<LedgerSale> found, ref int confirmed)
     {
         state.Unpaid.RemoveAll(x => proven.Any(y => ReferenceEquals(x, y)));
         foreach (var listing in proven)
         {
             var paid = SaleReconciler.Proceeds(listing.UnitPrice, listing.Quantity, fee);
-            var message = data.OpenMessages.FindIndex(x => x.ItemId == listing.ItemId && x.Quantity == listing.Quantity &&
-                x.GilAfterFees == paid && CanBeFrom(x, retainerId));
-            if (message >= 0)
+            if (MessagesFor(retainerId, towns).FirstOrDefault(x => x.ItemId == listing.ItemId && x.Quantity == listing.Quantity &&
+                    x.GilAfterFees == paid) is { } message)
             {
-                data.OpenMessages.RemoveAt(message);
+                data.OpenMessages.Remove(message);
                 confirmed++;
                 continue;
             }
@@ -418,11 +427,11 @@ public sealed class TradeLedger
     /// down, and the message be about one on another retainer.
     /// </param>
     /// <returns>What those sales brought.</returns>
-    private long MatchMessages(ulong retainerId, RetainerState state, long rise, decimal? usualFee, ref int confirmed)
+    private long MatchMessages(ulong retainerId, uint[] towns, RetainerState state, long rise, decimal? usualFee, ref int confirmed)
     {
         var brought = 0L;
         foreach (var exactly in new[] { true, false })
-            foreach (var message in data.OpenMessages.Where(x => CanBeFrom(x, retainerId)).ToArray())
+            foreach (var message in MessagesFor(retainerId, towns))
             {
                 var paid = brought + (long)message.GilAfterFees;
                 var index = exactly
@@ -442,8 +451,18 @@ public sealed class TradeLedger
         return brought;
     }
 
-    private static bool CanBeFrom(OpenSaleMessage message, ulong retainerId) =>
-        message.RetainerId == 0 || message.RetainerId == retainerId;
+    /// <summary>
+    /// The messages that can be about this retainer, its own before those several could have
+    /// caused. Taking one of the latter while its own is waiting leaves that one to nobody, and
+    /// the retainer whose sale was really meant would have it booked again.
+    ///
+    /// A city rules a message out only while some retainer sells there. Should the game ever
+    /// number them differently, no message would fit any retainer and every sale would count twice.
+    /// </summary>
+    private OpenSaleMessage[] MessagesFor(ulong retainerId, uint[] towns) => data.OpenMessages
+        .Where(x => x.RetainerId == retainerId || x.RetainerId == 0 && (x.TownId == 0 || towns.Contains(0u) || towns.Contains(x.TownId) ||
+                                                                       data.Retainers.Values.All(y => y.TownId != x.TownId)))
+        .OrderByDescending(x => x.RetainerId == retainerId).ToArray();
 
     // The vanished stack whose price gives exactly this much at the retainer's fee, or at any fee
     // while that is not known. Where none does, the price was changed after the last look, and any
@@ -569,6 +588,10 @@ public sealed class TradeLedger
         lock (sync)
             return FeeReading(retainerId, now)?.Percent;
     }
+
+    // What the last sales or a vocate said, not what the sell window shows.
+    private decimal? ProvenFee(ulong retainerId, DateTimeOffset now) =>
+        FeeReading(retainerId, now) is { FromWindow: false } known ? known.Percent : null;
 
     // The most trustworthy rate on record that still counts.
     private SellerFeeReading? FeeReading(ulong retainerId, DateTimeOffset now)
@@ -699,6 +722,8 @@ public sealed class TradeLedger
     {
         lock (sync)
         {
+            foreach (var state in data.Retainers.Values)
+                state.ChecksWithoutIt = state.At <= data.LastPassAt ? state.ChecksWithoutIt + 1 : 0;
             // Listings keep selling while the game is closed, so that time counts too,
             // up to a week: beyond that nobody knows what the slots held.
             if (data.LastPassAt is { } last && now > last && now - last <= TimeSpan.FromDays(7))
@@ -781,7 +806,7 @@ public sealed class TradeLedger
             var sold = data.Sales.Where(x => x.ItemId == itemId && x.IsHighQuality == highQuality && x.At >= since &&
                                              x.DaysListed is not null).ToArray();
             var spans = sold.Select(x => (From: x.At.AddDays(-(double)x.DaysListed!.Value), To: x.At))
-                .Concat(data.Retainers.Values.SelectMany(x => x.Listings)
+                .Concat(StillOurs().SelectMany(x => x.Listings)
                     .Where(x => x.ItemId == itemId && x.IsHighQuality == highQuality)
                     .Select(x => (From: x.FirstSeenAt, To: now)))
                 .Select(x => (From: x.From < since ? since : x.From, x.To))
@@ -805,7 +830,7 @@ public sealed class TradeLedger
     /// <summary>Every listing now up, with when it was first seen.</summary>
     public IReadOnlyList<TrackedListing> Listings
     {
-        get { lock (sync) return data.Retainers.Values.SelectMany(x => x.Listings).Select(x => x with { }).ToArray(); }
+        get { lock (sync) return StillOurs().SelectMany(x => x.Listings).Select(x => x with { }).ToArray(); }
     }
 
     // ---- Storage -------------------------------------------------------------
@@ -849,10 +874,11 @@ public sealed class TradeLedger
             data.Sales.RemoveAll(x => x.At < now - SaleLife);
             if (data.Sales.Count > MaximumSales)
                 data.Sales.RemoveRange(0, data.Sales.Count - MaximumSales);
-            // A message stays until its retainer has been looked at. Dropped earlier, the gil
-            // found there would book the same sale again.
-            data.OpenMessages.RemoveAll(x => x.At < now - OpenMessageLife && (x.At < now - OpenMessageMaximumLife ||
-                data.Retainers.All(r => x.RetainerId != 0 && x.RetainerId != r.Key || r.Value.At > x.At)));
+            // A message stays until its retainer has been looked at, however long that takes.
+            // Dropped earlier, the gil found there would book the same sale again.
+            data.OpenMessages.RemoveAll(x => x.At < now - OpenMessageLife && (x.RetainerId == 0
+                ? StillOurs().All(y => y.At > x.At)
+                : data.Retainers.GetValueOrDefault(x.RetainerId) is not { } owner || owner.At > x.At));
             foreach (var day in data.Days.Keys.Order(StringComparer.Ordinal).Take(Math.Max(0, data.Days.Count - MaximumDays)).ToArray())
                 data.Days.Remove(day);
             if (before != data.Sales.Count + data.OpenMessages.Count + data.Days.Count)
@@ -870,6 +896,13 @@ public sealed class TradeLedger
     private static TripRecord Copy(TripRecord trip) => trip with { Worlds = [.. trip.Worlds] };
 
     private static string GapKey((uint ItemId, bool IsHighQuality) key) => key.IsHighQuality ? $"{key.ItemId}H" : $"{key.ItemId}";
+
+    /// <summary>
+    /// The retainers that still sell for us. One that was dismissed is never opened again, and
+    /// its last stacks would count as listed for ever.
+    /// </summary>
+    private IEnumerable<RetainerState> StillOurs() =>
+        data.Retainers.Values.Where(x => x.ChecksWithoutIt < ChecksUntilRetainerIsGone);
 
     private TripRecord? Trip(long id) => id == 0 ? null : data.Trips.Find(x => x.Id == id);
 

@@ -8,7 +8,7 @@ namespace SmartUndercutBot.Core.Tests;
 public sealed class TradeLedgerTests
 {
     private const uint Potion = 44162, Food = 44178;
-    private const ulong RetainerA = 11, RetainerB = 12;
+    private const ulong RetainerA = 11, RetainerB = 12, RetainerC = 13;
     private const uint Limsa = 1, Kugane = 7;
     private static readonly DateTimeOffset Start = new(2026, 9, 14, 12, 0, 0, TimeSpan.Zero);
 
@@ -240,6 +240,127 @@ public sealed class TradeLedgerTests
         Assert.Equal(soldToo ? 2 : 1, totals.Sales);
         Assert.Equal(second + (soldToo ? first : 0), totals.Revenue);
         Assert.Equal(0UL, totals.UnexplainedIncome);
+    }
+
+    [Fact]
+    public void ARetainersOwnMessageIsUsedBeforeOneThatSeveralCouldHaveCaused()
+    {
+        // Three sell the same line at the same price, two of them in one city. The first sale
+        // could be either's of those two, the second only the third retainer's.
+        var books = Books();
+        var paid = SaleReconciler.Proceeds(4_000, 99, 3);
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0)], Start, true);
+        books.ObserveRetainer(RetainerC, Limsa, 0, [Listing(0)], Start, true);
+        books.ObserveRetainer(RetainerB, Kugane, 0, [Listing(0)], Start, true);
+        books.RecordSaleMessage(Message(Start.AddHours(1), 99, paid));
+        books.RecordSaleMessage(Message(Start.AddHours(2), 99, paid, Kugane));
+
+        books.ObserveRetainer(RetainerB, Kugane, (uint)paid, [], Start.AddHours(3), true);
+        books.ObserveRetainer(RetainerA, Limsa, (uint)paid, [], Start.AddHours(3), true);
+
+        Assert.Equal(2, books.Totals(Start.AddHours(3), 1).Sales);
+        Assert.Empty(books.ToData().OpenMessages);
+    }
+
+    [Fact]
+    public void ASaleNobodyAnnouncedDoesNotUseUpAMessageFromAnotherCity()
+    {
+        var books = Books();
+        var paid = SaleReconciler.Proceeds(4_000, 99, 3);
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0)], Start, true);
+        books.ObserveRetainer(RetainerC, Limsa, 0, [Listing(0)], Start, true);
+        books.ObserveRetainer(RetainerB, Kugane, 0, [Listing(0)], Start, true);
+        books.RecordSaleMessage(Message(Start.AddHours(1), 99, paid));
+
+        // This one sold while the game was closed.
+        var unannounced = books.ObserveRetainer(RetainerB, Kugane, (uint)paid, [], Start.AddHours(3), true);
+        // The announced one, with gil on top that only the message can tell from the sale.
+        var announced = books.ObserveRetainer(RetainerA, Limsa, (uint)paid + 777, [], Start.AddHours(3), true);
+
+        Assert.Single(unannounced.NewSales);
+        Assert.Equal(1, announced.ConfirmedMessages);
+        Assert.Equal(paid * 2, books.Totals(Start.AddHours(3), 1).Revenue);
+    }
+
+    [Fact]
+    public void ARetainerThatMovedStillHasTheSalesOfItsOldCity()
+    {
+        var books = Books();
+        var paid = SaleReconciler.Proceeds(4_000, 99, 3);
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0)], Start, true);
+        books.ObserveRetainer(RetainerC, Limsa, 0, [Listing(0)], Start, true);
+        books.RecordSaleMessage(Message(Start.AddHours(1), 99, paid));
+
+        var found = books.ObserveRetainer(RetainerA, Kugane, (uint)paid, [], Start.AddHours(2), true);
+
+        Assert.Empty(found.NewSales);
+        Assert.Equal(1, books.Totals(Start.AddHours(2), 1).Sales);
+    }
+
+    [Fact]
+    public void AnnouncedSalesCountOnceEvenIfTheGameNumbersItsCitiesInAnotherWay()
+    {
+        var books = Books();
+        var paid = SaleReconciler.Proceeds(4_000, 99, 3);
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0)], Start, true);
+        books.ObserveRetainer(RetainerB, Kugane, 0, [Listing(0)], Start, true);
+        books.RecordSaleMessage(Message(Start.AddHours(1), 99, paid, town: 41));
+
+        books.ObserveRetainer(RetainerB, Kugane, (uint)paid, [], Start.AddHours(2), true);
+
+        Assert.Equal(1, books.Totals(Start.AddHours(2), 1).Sales);
+    }
+
+    [Fact]
+    public void AMessageDoesNotTeachAFeeThatTheOtherStackExplainsAsWell()
+    {
+        // 3,800 without a fee brings what 4,000 brings at five percent.
+        var books = Books();
+        books.ObserveRetainer(RetainerB, Limsa, 0, [Listing(0, price: 3_800)], Start, true);
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0)], Start.AddMinutes(1), true);
+
+        books.RecordSaleMessage(Message(Start.AddHours(1), 99, SaleReconciler.Proceeds(4_000, 99, 5)));
+
+        Assert.Null(books.SellerFee(RetainerA, Start.AddHours(1)));
+        Assert.Equal(5m, books.PlanningFee(Start.AddHours(1)));
+    }
+
+    [Theory]
+    [InlineData(5, 5)]
+    [InlineData(2, 2)]
+    public void AMessageReplacesAProvenFeeOnlyWhenNothingFitsThatOne(int charged, int believed)
+    {
+        var books = Books();
+        books.RecordTownFees([new(Limsa, 5m)], Start, null);
+        books.ObserveRetainer(RetainerB, Limsa, 0, [Listing(0, price: 3_800)], Start, true);
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0)], Start.AddMinutes(1), true);
+
+        var sale = books.RecordSaleMessage(Message(Start.AddHours(1), 99, SaleReconciler.Proceeds(4_000, 99, charged)));
+
+        Assert.Equal(4_000u, sale!.AskingUnitPrice);
+        Assert.Equal(charged, sale.FeePercent);
+        Assert.Equal(believed, books.SellerFee(RetainerA, Start.AddHours(1)));
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(45)]
+    public void ASaleAnnouncedBeforeALongBreakIsNotBookedAgainAfterIt(int days)
+    {
+        var books = Books();
+        var paid = SaleReconciler.Proceeds(4_000, 99, 3);
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0)], Start, true);
+        books.ObserveRetainer(RetainerB, Limsa, 0, [Listing(0)], Start, true);
+        books.RecordSaleMessage(Message(Start.AddHours(1), 99, paid));
+        var back = Start.AddDays(days);
+        books.Prune(back);
+        books.ObserveRetainer(RetainerB, Limsa, 0, [Listing(0)], back, true);
+        books.Prune(back);
+
+        var found = books.ObserveRetainer(RetainerA, Limsa, (uint)paid, [], back.AddMinutes(1), true);
+
+        Assert.Empty(found.NewSales);
+        Assert.Equal(1, found.ConfirmedMessages);
     }
 
     [Fact]
@@ -504,6 +625,36 @@ public sealed class TradeLedgerTests
         Assert.Equal(5m, exposure.ListingDays);
         // Only the part inside the window counts.
         Assert.Equal(2m, books.Exposure(Potion, true, Start.AddDays(4), TimeSpan.FromDays(2)).ListedDays);
+    }
+
+    [Fact]
+    public void ADismissedRetainerIsNotStillSelling()
+    {
+        var books = Books();
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0)], Start, true);
+        books.ObserveRetainer(RetainerB, Limsa, 0, [Listing(0)], Start, true);
+        books.RecordPass(Start, 2);
+        // A month without the game says nothing about either of them, and one check that missed
+        // a retainer very little.
+        var now = Start.AddDays(30);
+        void CheckOnlyTheFirst()
+        {
+            now = now.AddMinutes(5);
+            books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0)], now, true);
+            books.RecordPass(now, 1);
+        }
+        CheckOnlyTheFirst();
+        Assert.Equal(2, books.Listings.Count);
+
+        for (var check = 0; check < 10; check++)
+            CheckOnlyTheFirst();
+
+        Assert.Single(books.Listings);
+        Assert.Equal(14m, books.Exposure(Potion, true, now, TimeSpan.FromDays(14)).ListingDays);
+        // Found after all, it counts again.
+        books.ObserveRetainer(RetainerB, Limsa, 0, [Listing(0)], now.AddMinutes(1), true);
+        books.RecordPass(now.AddMinutes(2), 2);
+        Assert.Equal(2, books.Listings.Count);
     }
 
     [Fact]

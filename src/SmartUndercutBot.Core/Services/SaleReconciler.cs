@@ -80,7 +80,11 @@ public static class SaleReconciler
             // Of a few stacks any may be unsold, of many only some: after a night away a few may
             // have been taken down, or their gil may be late.
             var most = priced.Length <= MaximumSubsetSize ? priced.Length : MaximumLeftOut;
-            foreach (var unsold in Unsold(proceeds, proceeds.Sum() - (long)gil, most))
+            var missing = proceeds.Sum() - (long)gil;
+            // The usual end of the search when nothing fits: not even the dearest make up for it.
+            if (missing > proceeds.OrderDescending().Take(most).Sum())
+                continue;
+            foreach (var unsold in Unsold(proceeds, missing, most))
             {
                 var sold = priced.Where((_, i) => !unsold.Contains(i)).ToArray();
                 // Two alike stacks are the same answer whichever of them sold: the same goods

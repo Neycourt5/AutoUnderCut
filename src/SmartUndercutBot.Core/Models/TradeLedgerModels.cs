@@ -178,6 +178,8 @@ public sealed record RetainerState
     public List<TrackedListing> Unpaid { get; set; } = [];
     /// <summary>Visits in a row that left some of the gil unexplained.</summary>
     public int UnsettledVisits { get; set; }
+    /// <summary>Complete checks of all retainers in a row that did not come by this one.</summary>
+    public int ChecksWithoutIt { get; set; }
     /// <summary>
     /// What the retainer held when that was not <see cref="ExplainedGil"/>, so that what comes
     /// in next can be told from what is still open. If it was less, either the gil had not
@@ -189,8 +191,9 @@ public sealed record RetainerState
 
 /// <summary>A sale message whose stack has not been seen to be gone yet.</summary>
 /// <param name="RetainerId">Whose sale it was, when only one retainer had such a stack; otherwise zero.</param>
+/// <param name="TownId">The city it was sold in, or zero when that was not said.</param>
 public sealed record OpenSaleMessage(DateTimeOffset At, uint ItemId, bool IsHighQuality, uint Quantity, ulong GilAfterFees,
-    ulong RetainerId = 0);
+    ulong RetainerId = 0, uint TownId = 0);
 
 /// <summary>A seller fee the game has shown, and for how long to believe it.</summary>
 /// <param name="FromWindow">
