@@ -92,8 +92,9 @@ listings** sell: units sold at home a day, times your share of that market.
   The last lot may go over by one day†.
 - **The first lot** of a line may be judged on the whole market's sales, or a thin market could
   never be entered. For lines that are not preferred it must still sell within ten days.
-- **Listings:** at most 9† of one item. Preferred lines may be bought beyond that, into the bags,
-  as long as their days of stock allow it.
+- **Listings:** at most 9† of one item. A lot that makes more than its item may have up at once
+  only uses that many sale slots of the plan, and the rest waits in the bags. Preferred lines may
+  be bought beyond the limit, into the bags, as long as their days of stock allow it.
 
 | Tier | What belongs to it | Weight in the ranking | Limit |
 |---|---|--:|---|
@@ -167,8 +168,9 @@ Right before each purchase all of this is checked on the live listing:
 
 - Refused by the server: the listing is crossed out and the next one is tried, three times at most.
 - Not confirmed: buying stops, and nothing is sent again. For two more minutes it watches whether
-  the item does arrive, and records its cost if so. A purchase left open by a restart is looked
-  for in the same way.
+  the item does arrive, and records its cost if so.
+- Every purchase is written to the settings file before it is sent. One left open by a restart or a
+  crash is looked for in the same way, on the character that made it.
 
 Several lots from one read of the board are bought in a row, for 90 seconds or 25 lots at most. A
 trip that buys nothing for 20 minutes goes home.
@@ -225,8 +227,13 @@ averaged in, and it is cleared when the last tracked unit is sold.
 
 - Profit is counted only for units whose cost is on record. Other sales are shown as income of
   unknown cost.
-- A sale needs proof: the game's own message, or a listing that is gone and whose exact proceeds
-  are in the retainer's gil (`SaleReconciler`).
+- A sale needs proof: a listing that is gone and whose exact proceeds are in the retainer's gil
+  (`SaleReconciler`), or the game's own message. Where both exist the gil decides which stack was
+  meant, so two retainers selling the same line a gil apart are not mixed up.
+- A listing that is gone gets three visits for its gil to show up. After that it counts as taken
+  down.
+- Gil you take out of a retainer yourself does not hide later sales. If you take it out before a
+  check has seen it, those sales are missing unless the game announced them. Nothing is made up.
 - Stock that is gone without a sale is shown as that, not as profit or loss.
 - Unsold stock is shown at cost. What it might bring is a separate estimate at today's price.
 
@@ -236,7 +243,8 @@ spent comes back when the stock sells.
 ## 12. New lines
 
 `MarketScanService`, `MarketDiscoveryPolicy`, `MarketReachPolicy`. Once a day the best sellers at
-home are compared with their cheapest price elsewhere.
+home are compared with their cheapest price elsewhere. What exists in high quality is judged by what
+the high quality sells for.
 
 - **Food and medicine** are added if they sell 50 units and five times a day, are worth 150,000 gil
   a stack and can be bought 30% cheaper after tax. Two at a time, six in all. They are never made
