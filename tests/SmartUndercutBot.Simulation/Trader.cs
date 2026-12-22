@@ -1,0 +1,396 @@
+using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
+
+namespace SmartUndercutBot.Simulation;
+
+/// <summary>What the home board and its sales showed at one moment.</summary>
+internal sealed record HomeReading(
+    double At, uint Paid, uint Lowest, uint DepthFloor, decimal UnitsPerDay, IReadOnlyList<HomeSale> WeekSales,
+    IReadOnlyList<(uint Price, uint Units, bool Ours, long Id)> Board);
+
+internal enum TripKind { Targeted, Survey, FullCircuit }
+
+/// <param name="Stops">Worlds in visiting order with the lines to read there.</param>
+/// <param name="HomeLines">Lines read on the home board before leaving.</param>
+internal sealed record PlannedTrip(
+    TripKind Kind, IReadOnlyList<(int World, int[] Lines)> Stops, int[] HomeLines, decimal ExpectedProfit);
+
+internal sealed class Position
+{
+    /// <summary>Units owned, on sale and in the bags.</summary>
+    public uint Units { get; set; }
+    public uint InBags { get; set; }
+    public double Cost { get; set; }
+    public double UnitCost => Units == 0 ? 0 : Cost / Units;
+}
+
+/// <summary>
+/// The bot: lists, reprices, decides about trips and buys, with nothing to go on but what
+/// it could have read by then. Prices, purchases and trips are decided by the plugin's own
+/// code; this class only carries them out and keeps the accounts.
+/// </summary>
+internal sealed class Trader
+{
+    public const int SaleSlots = 60;
+    private const int BagSlots = 110;
+    private const uint TravelReserve = 5_000;
+    private const double ReadMinutes = 0.1;
+    private const double HopMinutes = 0.75;
+    private const double FarHopMinutes = 136d / 60;
+
+    private readonly Scenario scenario;
+    private readonly ulong seed;
+    private readonly Decisions decisions;
+    private readonly PricingStrategyService pricing = new();
+    private readonly double?[] belowCostSince;
+    private readonly (long Version, double At)[] priced;
+    private readonly double[,] liveReads;
+    private readonly HashSet<long> knownGone = [];
+    private double clock;
+    private double lastScan = double.NegativeInfinity;
+    private double nextShop;
+    private double lastTrip = double.NegativeInfinity;
+    private int emptyTrips;
+    private long pendingGil;
+
+    public Trader(Scenario scenario, World world, Settings settings, ulong seed)
+    {
+        this.scenario = scenario;
+        this.seed = seed;
+        World = world;
+        Settings = settings;
+        var lines = world.Lines.Count;
+        Positions = Enumerable.Range(0, lines).Select(_ => new Position()).ToArray();
+        CostRules = Enumerable.Range(0, lines).Select(_ => new PricingRule { UndercutAmount = Math.Max(1, settings.Undercut), Mode = settings.Undercut == 0 ? PricingMode.MatchLowest : PricingMode.Undercut }).ToArray();
+        belowCostSince = new double?[lines];
+        priced = new (long, double)[lines];
+        liveReads = new double[lines, World.Names.Length];
+        for (var i = 0; i < lines; i++)
+            for (var w = 0; w < World.Names.Length; w++)
+                liveReads[i, w] = double.NegativeInfinity;
+        Readings = new HomeReading?[lines];
+        TripReadings = new HomeReading?[lines];
+        ListedMinutes = new double[lines];
+        OwnSales = Enumerable.Range(0, lines).Select(_ => new List<HomeSale>()).ToArray();
+        decisions = new(this);
+        Results = new(world, scenario);
+    }
+
+    public World World { get; }
+    public Settings Settings { get; }
+    public Results Results { get; }
+    public long Gil { get; private set; }
+    public Position[] Positions { get; }
+    public PricingRule[] CostRules { get; }
+    public List<OwnListing> Listings { get; } = [];
+    /// <summary>The home market as of the last half-hourly look.</summary>
+    public HomeReading?[] Readings { get; }
+    /// <summary>The home boards read before the last trip.</summary>
+    public HomeReading?[] TripReadings { get; }
+    public double[] ListedMinutes { get; }
+    public List<HomeSale>[] OwnSales { get; }
+    public double LastFullCircuit { get; private set; } = double.NegativeInfinity;
+    public uint SpendableGil => (uint)Math.Clamp(Gil - TravelReserve, 0, uint.MaxValue);
+    public int FreeSaleSlots => SaleSlots - Listings.Count;
+    public int FreeInventorySlots => BagSlots - Positions.Sum(x => (int)((x.InBags + 98) / 99));
+
+    public Results Run()
+    {
+        while (World.Now < World.Start)
+            World.Step();
+        World.Sold = OnSold;
+        Open();
+        while (World.Now < World.End)
+        {
+            clock = World.Now;
+            if (Online)
+            {
+                Gil += pendingGil;
+                pendingGil = 0;
+                if (World.Now >= lastScan + Settings.ScanMinutes)
+                    LookAtTheMarkets();
+                Reprice();
+                ListStock();
+                Shop();
+            }
+            if (World.Now < World.End)
+                Pass();
+        }
+        Gil += pendingGil;
+        pendingGil = 0;
+        Results.Close(this);
+        return Results;
+    }
+
+    private bool Online => World.Now / 60 % 24 >= 24 - scenario.HoursOnline;
+
+    /// <summary>The rows remembered of another world's board, and when they were seen.</summary>
+    public (double SeenAt, bool Live, IReadOnlyList<Offer> Rows)? Known(int line, int world)
+    {
+        var report = World.LastReport(line, world, lastScan) ?? double.NegativeInfinity;
+        var live = liveReads[line, world];
+        var at = Math.Max(report, live);
+        if (double.IsNegativeInfinity(at))
+            return null;
+        return (at, live >= report, World.OffersAt(line, world, at)
+            .Where(x => !Decisions.ForgetsWhatIsGone || !knownGone.Contains(x.Id)).Take(20).ToArray());
+    }
+
+    private readonly Dictionary<(int Line, int World), List<double>> visits = [];
+
+    /// <summary>Whether the trader itself read this board between two moments.</summary>
+    public bool SawBetween(int line, int world, double from, double to) =>
+        visits.TryGetValue((line, world), out var times) && times.Any(x => x >= from && x < to);
+
+    public HomeReading Read(int line)
+    {
+        var board = World.Board(line).Take(100).Select(x => (x.Price, x.Units, Ours: x.Own is not null, x.Id)).ToArray();
+        var week = World.Sales(line).Where(x => World.Now - x.At < 7 * 24 * 60).ToArray();
+        var perDay = Decisions.UnitsPerDay(week, World.Now);
+        var theirs = board.Where(x => !x.Ours).ToArray();
+        return new(World.Now, Median(week.Select(x => x.Price)), theirs.Length == 0 ? 0 : theirs[0].Price,
+            theirs.Length == 0 ? 0 : HomePriceReference.DepthAdjustedLowest(theirs.Select(x => new ProcurementMarketListing(
+                World.Lines[line].ItemId, (ulong)x.Id, 0, World.Home, 0, x.Price, x.Units, World.Lines[line].HighQuality)).ToArray(), perDay, 0.5m),
+            perDay, week, board);
+    }
+
+    public static uint Median(IEnumerable<uint> values)
+    {
+        var sorted = values.Order().ToArray();
+        return sorted.Length == 0 ? 0 : sorted.Length % 2 == 1 ? sorted[sorted.Length / 2]
+            : (uint)(((ulong)sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]) / 2);
+    }
+
+    // ---- at home -----------------------------------------------------------------
+
+    private void Open()
+    {
+        Gil = scenario.Gil;
+        foreach (var start in scenario.Stock)
+        {
+            var line = World.Lines.Select((x, i) => (x, i)).First(x => x.x.Name.Contains(start.Line, StringComparison.Ordinal)).i;
+            var units = (uint)(start.Listings * start.UnitsEach + start.InBags);
+            var cost = World.Lines[line].Price * start.CostShare * units;
+            Positions[line].Units = Positions[line].InBags = units;
+            Positions[line].Cost = cost;
+            PositionCostPolicy.RecordPurchase(CostRules[line], 0, units, (ulong)cost, true, decisions.Fees);
+            for (var n = 0; n < start.Listings && Listings.Count < SaleSlots; n++)
+                Put(line, (uint)start.UnitsEach, World.Board(line).Count == 0 ? (uint)World.Fair(line) : World.Board(line)[0].Price);
+        }
+        Results.Open(this);
+        LookAtTheMarkets();
+    }
+
+    private void LookAtTheMarkets()
+    {
+        lastScan = World.Now;
+        for (var i = 0; i < Readings.Length; i++)
+            Readings[i] = Read(i);
+    }
+
+    private void Reprice()
+    {
+        foreach (var group in Listings.GroupBy(x => x.Line).ToArray())
+        {
+            var line = group.Key;
+            // Nothing on this board moved, so the answer is the same as last time. The
+            // hourly look is for the clock on stock that sits below its cost.
+            if (priced[line].Version == World.Version(line) && World.Now - priced[line].At < 60)
+                continue;
+            foreach (var listing in group)
+                if (Decide(line, listing.Units, listing.Price) is { } price && price != listing.Price)
+                    World.Reprice(listing, price);
+            priced[line] = (World.Version(line), World.Now);
+        }
+    }
+
+    private uint? Decide(int line, uint units, uint current)
+    {
+        var spec = World.Lines[line];
+        var recent = Median(World.Sales(line).TakeLast(20).Select(x => x.Price));
+        var market = new MarketSnapshot(spec.ItemId, Moment(World.Now), World.Board(line).Take(100).Select(x => new MarketListing(
+                x.Price, x.Units, spec.HighQuality, null, x.Own is null ? 1_000UL + (ulong)x.Id : 1, (ulong)x.Id)).ToArray(),
+            recent == 0 ? null : recent,
+            HistoricalMedianHighQuality: spec.HighQuality && recent > 0 ? recent : null,
+            HistoricalMedianNormalQuality: !spec.HighQuality && recent > 0 ? recent : null,
+            AbsorbableUnits: (Readings[line]?.UnitsPerDay ?? 0) * (decimal)Settings.WaitHours / 24);
+        var decision = pricing.Evaluate(new(
+            new(1, "R", 0, spec.ItemId, spec.Name, units, current, spec.HighQuality), market, CostRules[line], OwnRetainers,
+            decisions.Fees, new(TimeSpan.FromHours(Settings.StuckHours), Settings.StuckLossPercent),
+            belowCostSince[line] is { } since ? Moment(since) : null, Moment(World.Now),
+            PriceRaisePolicy.Default with { MedianCapPercent = Settings.RaiseCapPercent }));
+        if (decision.Kind is not (PriceDecisionKind.InvalidData or PriceDecisionKind.NoMarketData))
+            belowCostSince[line] = decision.MarketBelowCost ? belowCostSince[line] ?? World.Now : null;
+        return decision.ShouldUpdate ? decision.TargetPrice : null;
+    }
+
+    public static readonly IReadOnlySet<ulong> OwnRetainers = new HashSet<ulong> { 1 };
+    private static readonly DateTimeOffset Epoch = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+    private static DateTimeOffset Moment(double minutes) => Epoch.AddMinutes(minutes);
+
+    private void ListStock()
+    {
+        while (Listings.Count < SaleSlots && decisions.NextListing() is var (line, units) && units > 0)
+        {
+            var asked = Readings[line] is { } reading ? Math.Max(reading.Paid, reading.Lowest) : (uint)World.Lines[line].Price;
+            Put(line, units, Decide(line, units, Math.Max(1, asked)) ?? Math.Max(1, asked));
+        }
+    }
+
+    private void Put(int line, uint units, uint price)
+    {
+        var listing = new OwnListing(line, price, units, World.Now);
+        Listings.Add(listing);
+        Positions[line].InBags -= units;
+        World.Put(listing);
+    }
+
+    private void OnSold(HomeSale sale, OwnListing listing)
+    {
+        Listings.Remove(listing);
+        var gross = (long)sale.Price * sale.Units;
+        var net = gross - (long)Math.Floor(gross * scenario.SellerFeePercent / 100m);
+        var position = Positions[listing.Line];
+        var cost = position.UnitCost * sale.Units;
+        position.Cost -= cost;
+        position.Units -= sale.Units;
+        pendingGil += net;
+        OwnSales[listing.Line].Add(sale);
+        PositionCostPolicy.RecordSale(CostRules[listing.Line], sale.Units);
+        if (position.Units == 0)
+            belowCostSince[listing.Line] = null;
+        Results.Sold(listing, sale, net, cost);
+    }
+
+    /// <summary>Five minutes pass, wherever the character is.</summary>
+    private void Pass()
+    {
+        var lines = Listings.Select(x => x.Line).Distinct().ToArray();
+        foreach (var line in lines)
+            ListedMinutes[line] += World.StepMinutes;
+        Results.Pass(this, pendingGil);
+        var from = World.Now;
+        World.Step();
+        foreach (var line in lines)
+        {
+            var sales = World.Sales(line).Reverse().TakeWhile(x => x.At >= from).ToArray();
+            Results.Seen(line, sales.Length, sales.Count(x => x.Ours));
+        }
+    }
+
+    // ---- away --------------------------------------------------------------------
+
+    private void Shop()
+    {
+        if (World.Now < nextShop || SpendableGil < Settings.TripMinimumGil || FreeInventorySlots <= 5 ||
+            decisions.HasAmpleStock && World.Now < lastTrip + 60)
+            return;
+        nextShop = World.Now + Settings.MinutesBetweenTrips;
+        if (decisions.NextTrip() is not { } trip)
+            return;
+        var bought = Travel(trip);
+        lastTrip = World.Now;
+        emptyTrips = bought > 0 ? 0 : emptyTrips + 1;
+        nextShop = World.Now + Settings.MinutesBetweenTrips * decisions.Patience(emptyTrips);
+    }
+
+    private int Travel(PlannedTrip trip)
+    {
+        var left = World.Now;
+        clock = left;
+        if (trip.Kind == TripKind.FullCircuit || trip.Kind == TripKind.Survey)
+            LastFullCircuit = World.Now;
+        Spend(trip.HomeLines.Length * ReadMinutes);
+        foreach (var line in trip.HomeLines)
+            TripReadings[line] = Read(line);
+        if (decisions.Reconsider(trip) is not { } route)
+        {
+            Results.Stayed(clock - left);
+            return 0;
+        }
+
+        var seen = new Dictionary<(int Line, int World), IReadOnlyList<Offer>>();
+        var home = Array.IndexOf(World.Names, World.Home);
+        var at = home;
+        var visited = 0;
+        foreach (var (world, lines) in route.Stops)
+        {
+            if (!Hop(ref at, world))
+                continue;
+            visited++;
+            foreach (var line in lines)
+            {
+                Spend(ReadMinutes);
+                liveReads[line, world] = clock;
+                (visits.TryGetValue((line, world), out var times) ? times : visits[(line, world)] = []).Add(clock);
+                var up = World.OffersAt(line, world, clock).ToArray();
+                seen[(line, world)] = up;
+                if (Known(line, world) is { } known)
+                    foreach (var row in known.Rows.Where(x => !x.IsUp(clock)))
+                        knownGone.Add(row.Id);
+            }
+        }
+
+        var orders = decisions.Purchases(seen);
+        var byWorld = orders.GroupBy(x => x.WorldName).ToDictionary(x => x.Key, x => x.ToArray());
+        var bought = 0;
+        var gone = 0;
+        var expected = 0m;
+        var spent = 0L;
+        foreach (var name in decisions.BuyingOrder(byWorld, World.Names[at]))
+        {
+            var world = Array.IndexOf(World.Names, name);
+            if (at != world && !Hop(ref at, world))
+                continue;
+            foreach (var order in byWorld[name])
+            {
+                Spend(ReadMinutes);
+                var line = World.Lines.Select((x, i) => (x, i)).First(x => x.x.ItemId == order.ItemId).i;
+                var offer = seen[(line, world)].First(x => (ulong)x.Id == order.ListingId);
+                knownGone.Add(offer.Id);
+                var cost = (long)FeeModel.Default.LandedCost(offer.Price, offer.Units);
+                if (!offer.IsUp(clock) || cost > Gil - TravelReserve)
+                {
+                    gone++;
+                    continue;
+                }
+                offer.BoughtAt = clock;
+                Gil -= cost;
+                spent += cost;
+                PositionCostPolicy.RecordPurchase(CostRules[line], Positions[line].Units, offer.Units, (ulong)cost, true, decisions.Fees);
+                if (Positions[line].InBags == 0)
+                    decisions.FirstStackOf(line);
+                Positions[line].Units += offer.Units;
+                Positions[line].InBags += offer.Units;
+                Positions[line].Cost += cost;
+                expected += order.ExpectedProfit;
+                bought++;
+            }
+        }
+        if (at != home)
+            Spend(HopTime(at, home));
+        Results.Trip(route.Kind, clock - left, visited, bought, gone, spent, expected);
+        return bought;
+    }
+
+    private bool Hop(ref int at, int world)
+    {
+        if (Luck.Uniform(Luck.Key(seed, 40, (long)World.Now, world)) < scenario.TravelFailure)
+        {
+            Spend(4);
+            return false;
+        }
+        Spend(HopTime(at, world));
+        at = world;
+        return true;
+    }
+
+    private static double HopTime(int from, int to) => from / 8 == to / 8 ? HopMinutes : FarHopMinutes;
+
+    private void Spend(double minutes)
+    {
+        clock += minutes;
+        while (World.Now + World.StepMinutes <= clock && World.Now < World.End)
+            Pass();
+    }
+}

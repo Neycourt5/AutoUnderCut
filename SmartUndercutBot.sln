@@ -8,6 +8,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartUndercutBot.Core", "sr
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartUndercutBot.Core.Tests", "tests\SmartUndercutBot.Core.Tests\SmartUndercutBot.Core.Tests.csproj", "{21DA0F63-CBC6-49CD-9860-832DE899E910}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SmartUndercutBot.Simulation", "tests\SmartUndercutBot.Simulation\SmartUndercutBot.Simulation.csproj", "{3E5B7A0C-6C0B-4E0B-9E1D-5B2F0D7C4A11}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -26,5 +28,9 @@ Global
 		{21DA0F63-CBC6-49CD-9860-832DE899E910}.Debug|x64.Build.0 = Debug|x64
 		{21DA0F63-CBC6-49CD-9860-832DE899E910}.Release|x64.ActiveCfg = Release|x64
 		{21DA0F63-CBC6-49CD-9860-832DE899E910}.Release|x64.Build.0 = Release|x64
+		{3E5B7A0C-6C0B-4E0B-9E1D-5B2F0D7C4A11}.Debug|x64.ActiveCfg = Debug|x64
+		{3E5B7A0C-6C0B-4E0B-9E1D-5B2F0D7C4A11}.Debug|x64.Build.0 = Debug|x64
+		{3E5B7A0C-6C0B-4E0B-9E1D-5B2F0D7C4A11}.Release|x64.ActiveCfg = Release|x64
+		{3E5B7A0C-6C0B-4E0B-9E1D-5B2F0D7C4A11}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 EndGlobal

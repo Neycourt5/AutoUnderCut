@@ -40,5 +40,7 @@
     <Compile Include="../../src/SmartUndercutBot/Services/IMarketPurchaseService.cs" Link="Production/IMarketPurchaseService.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/VnavmeshService.cs" Link="Production/VnavmeshService.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/LifestreamService.cs" Link="Production/LifestreamService.cs" />
+    <!-- The offline trading simulation, whose results the review relies on. -->
+    <Compile Include="../SmartUndercutBot.Simulation/*.cs" Exclude="../SmartUndercutBot.Simulation/Program.cs" Link="Simulation/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

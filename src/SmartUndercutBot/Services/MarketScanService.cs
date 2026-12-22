@@ -117,6 +117,14 @@ public sealed class MarketScanService : IDisposable
     private TimeSpan DiscoveryInterval =>
         TimeSpan.FromHours(Math.Clamp(configuration.Current.MarketDiscoveryScanHours, 6, 168));
 
+    // Bargains on other worlds come and go within the hour. The home market's own sales
+    // history is most of the download and moves slowly.
+    private static readonly TimeSpan HomeInterval = TimeSpan.FromMinutes(30);
+
+    // Written by the scan and read before the next one starts, never at the same time.
+    private DateTimeOffset nextHomeRead = DateTimeOffset.MinValue;
+    private HashSet<(uint ItemId, bool HighQuality)> homeItems = [];
+
     // A source that did not answer once is asked again soon, not tomorrow.
     private static readonly TimeSpan DiscoveryRetry = TimeSpan.FromHours(1);
 
@@ -142,6 +150,7 @@ public sealed class MarketScanService : IDisposable
             // Snapshot everything the background task needs here, on the framework
             // thread: the rule list is edited by the controllers and the dashboard.
             var items = TrackedItems(config);
+            var readHome = force || now >= nextHomeRead || items.Any(x => !homeItems.Contains(x));
             var names = ownRetainerNames();
             var ids = ownRetainerIds();
             // Lines the player already has a rule for, discovered ones aside: those
@@ -161,7 +170,7 @@ public sealed class MarketScanService : IDisposable
                 discoveryUnfinished = true;
             }
             var target = memory();
-            running = Task.Run(() => RunAsync(target, home!, items, names, ids, tracked, discovery, context, stopping.Token));
+            running = Task.Run(() => RunAsync(target, home!, items, names, ids, tracked, readHome, discovery, context, stopping.Token));
         }
     }
 
@@ -194,14 +203,14 @@ public sealed class MarketScanService : IDisposable
         Economics: config.EconomicPolicy);
 
     private async Task RunAsync(PriceMemory target, string home, IReadOnlyList<(uint ItemId, bool HighQuality)> items,
-        IReadOnlySet<string> names, IReadOnlySet<ulong> ids, bool tracked, bool discovery, DiscoveryContext context,
+        IReadOnlySet<string> names, IReadOnlySet<ulong> ids, bool tracked, bool readHome, bool discovery, DiscoveryContext context,
         CancellationToken token)
     {
         var parts = new List<string>();
         try
         {
             if (tracked)
-                parts.Add(await ScanTrackedAsync(target, home, items, names, ids, context.AbsorptionDays, token).ConfigureAwait(false));
+                parts.Add(await ScanTrackedAsync(target, home, items, names, ids, context.AbsorptionDays, readHome, token).ConfigureAwait(false));
             if (discovery)
                 parts.Add(await ScanDiscoveryAsync(target, home, context, token).ConfigureAwait(false));
         }
@@ -219,18 +228,18 @@ public sealed class MarketScanService : IDisposable
 
     private async Task<string> ScanTrackedAsync(PriceMemory target, string home,
         IReadOnlyList<(uint ItemId, bool HighQuality)> items, IReadOnlySet<string> names, IReadOnlySet<ulong> ids,
-        decimal absorptionDays, CancellationToken token)
+        decimal absorptionDays, bool readHome, CancellationToken token)
     {
         if (items.Count == 0)
             return "No traded lines to price.";
-        int worlds = 0, homes = 0, failed = 0, requests = 0;
+        int worlds = 0, homes = 0, failed = 0, requests = 0, homeFailed = 0;
         foreach (var quality in new[] { true, false })
         {
             foreach (var batch in items.Where(x => x.HighQuality == quality).Select(x => x.ItemId).Distinct()
                          .Chunk(ItemsPerRequest))
             {
                 token.ThrowIfCancellationRequested();
-                requests += 2;
+                requests++;
                 var fetchedAt = timeProvider.GetUtcNow();
                 using (var region = await source.RegionListingsAsync(batch, Region, quality, RegionListings, token)
                            .ConfigureAwait(false))
@@ -245,10 +254,16 @@ public sealed class MarketScanService : IDisposable
                             worlds++;
                         }
                 }
+                if (!readHome)
+                    continue;
+                requests++;
                 using (var market = await source.WorldMarketAsync(batch, home, quality, token).ConfigureAwait(false))
                 {
                     if (market is null)
+                    {
                         failed++;
+                        homeFailed++;
+                    }
                     else
                         foreach (var snapshot in UniversalisMemoryParser.ParseHomeSnapshots(
                                      market.RootElement, quality, names, timeProvider.GetUtcNow(), ids, absorptionDays,
@@ -262,8 +277,10 @@ public sealed class MarketScanService : IDisposable
         }
         if (failed < requests)
             LastTrackedScanAt = timeProvider.GetUtcNow();
-        return $"{items.Count} traded line(s): {worlds} cheapest-world reading(s) across {Region}, " +
-               $"{homes} {home} market reading(s)" +
+        if (readHome && homeFailed == 0)
+            (nextHomeRead, homeItems) = (timeProvider.GetUtcNow() + HomeInterval, items.ToHashSet());
+        return $"{items.Count} traded line(s): {worlds} cheapest-world reading(s) across {Region}" +
+               (readHome ? $", {homes} {home} market reading(s)" : string.Empty) +
                (failed > 0 ? $"; {failed} of {requests} request(s) went unanswered." : ".");
     }
 

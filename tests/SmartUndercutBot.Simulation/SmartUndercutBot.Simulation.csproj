@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    An offline trading simulation. It runs the real pricing engine, purchase planner, trip
+    planner and listing sizes against synthetic markets and never talks to the game.
+
+    To compare with an older release, build the same source against that release's Core:
+      git worktree add <dir> v1.0.0.77
+      dotnet build tests/SmartUndercutBot.Simulation -c Release -p:OldCore=<dir>/src/SmartUndercutBot.Core/SmartUndercutBot.Core.csproj -o <out>
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <Core>..\..\src\SmartUndercutBot.Core\SmartUndercutBot.Core.csproj</Core>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(OldCore)' != ''">
+    <Core>$(OldCore)</Core>
+    <DefineConstants>$(DefineConstants);V77</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(Core)" />
+  </ItemGroup>
+</Project>

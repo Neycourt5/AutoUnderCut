@@ -263,7 +263,9 @@ public sealed record ProcurementPlanRequest(
     // Sub-limits within GilBudget/FreeSaleSlots. PreferredStock rules alone can
     // use the remainder; all purchases still consume the total budget and slots.
     uint? NonPreferredGilBudget = null,
-    int? NonPreferredSaleSlots = null);
+    int? NonPreferredSaleSlots = null,
+    // The moment the sales are counted back from; the clock's own time when null.
+    DateTimeOffset? Now = null);
 
 public sealed record LiveMarketPlanRequest(
     IReadOnlyList<ProcurementMarketItem> Markets,

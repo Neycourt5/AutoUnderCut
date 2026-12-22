@@ -2169,8 +2169,15 @@ public sealed partial class ProcurementController : IDisposable
         // The bar the order was planned against is kept as a floor, so a plan built
         // before the settings changed can never buy under a laxer rule than the one
         // now in force.
-        return Math.Max(order.RequiredRoiPercent, PortfolioPolicy.RequiredRoiPercent(
-            policy, rule is { PreferredStock: true } or { Consumable: true }, order.SalesPerDay, referenceValuePerSlot));
+        var usual = PortfolioPolicy.RequiredRoiPercent(
+            policy, rule is { PreferredStock: true } or { Consumable: true }, order.SalesPerDay, referenceValuePerSlot);
+        // The thinner margin for quick sales is judged on what is held now, not on what was
+        // held when the trip was planned.
+        if (policy.QuickSaleRoiPercent > 0)
+            usual = PortfolioPolicy.RoiPercentFor(policy, usual, PortfolioPolicy.MarginalDaysToClear(
+                (ulong)CollectOwnedStock().Where(x => x.ItemId == order.ItemId && x.IsHighQuality == order.IsHighQuality)
+                    .Sum(x => (long)x.Quantity), order.Quantity, order.OwnSalesPerDay));
+        return Math.Max(order.RequiredRoiPercent, usual);
     }
 
     private bool RetryListingRequest(string itemName)

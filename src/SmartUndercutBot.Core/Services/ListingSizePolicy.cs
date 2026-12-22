@@ -14,7 +14,8 @@ namespace SmartUndercutBot.Core.Services;
 /// <item>that stops at the size buyers take. Hardly anyone buys twenty of a dye.</item>
 /// </list>
 /// So the stock at hand is spread evenly over the slots there are, and no listing is made
-/// larger than home buyers have been seen to take. Food and potions keep the sizes chosen
+/// larger than home buyers have been seen to take. While slots stand empty that makes for
+/// small listings, which more buyers take. Food and potions keep the sizes chosen
 /// for them: fifties for popcorn and potage and full stacks of the raid potions also came
 /// out best in that measurement.
 /// </summary>
@@ -22,6 +23,12 @@ public static class ListingSizePolicy
 {
     /// <summary>The market board sells no more than this in one listing.</summary>
     public const int GameMaximum = 99;
+
+    /// <summary>
+    /// The least a listing sized by value is worth while there are slots to spare. Going
+    /// lower added nothing in the simulation and only makes more listings to look after.
+    /// </summary>
+    public const uint MinimumTargetValue = 50_000;
 
     /// <summary>Beyond this a listing ties up gil faster than it adds sales.</summary>
     public const uint MaximumTargetValue = 400_000;
@@ -35,7 +42,7 @@ public static class ListingSizePolicy
     /// <summary>What one listing should be worth: everything owned, spread over the slots.</summary>
     public static uint TargetValue(decimal stockValue, int saleSlots) => saleSlots <= 0
         ? ResaleStockPolicy.MinimumListingValue
-        : (uint)Math.Clamp(stockValue / saleSlots, ResaleStockPolicy.MinimumListingValue, MaximumTargetValue);
+        : (uint)Math.Clamp(stockValue / saleSlots, MinimumTargetValue, MaximumTargetValue);
 
     /// <summary>
     /// Units in one listing of this line at this price.
@@ -54,9 +61,7 @@ public static class ListingSizePolicy
         var least = rule.ListingStackSize > 0 ? chosen : 1;
         if (unitPrice == 0)
             return rule.ListingStackSize > 0 ? chosen : Math.Min(chosen, SizeWithoutAPrice);
-        var value = rule.ListByValue
-            ? Math.Max(targetValue, ResaleStockPolicy.MinimumListingValue)
-            : ResaleStockPolicy.MinimumListingValue;
+        var value = rule.ListByValue ? targetValue : ResaleStockPolicy.MinimumListingValue;
         var units = Math.Max(least, (int)Math.Min(GameMaximum, ((ulong)value + unitPrice - 1) / unitPrice));
         return largestWanted > 0 ? Math.Min(units, Math.Max(least, largestWanted)) : units;
     }

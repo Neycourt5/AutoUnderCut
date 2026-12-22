@@ -64,6 +64,19 @@ public static class PortfolioPolicy
     }
 
     /// <summary>
+    /// The bar for one lot: <paramref name="usual"/>, or the lower one the player allowed
+    /// for stock that is expected to be sold again within a day.
+    /// </summary>
+    /// <param name="daysToClear">Days our own sales need for this lot and everything held in front of it.</param>
+    public static decimal RoiPercentFor(ProcurementEconomicPolicy policy, decimal usual, decimal daysToClear)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.QuickSaleRoiPercent > 0 && daysToClear > 0 && daysToClear <= policy.QuickSaleDays
+            ? Math.Min(usual, policy.QuickSaleRoiPercent)
+            : usual;
+    }
+
+    /// <summary>
     /// The units whose worth decides which margin bar a lot has to clear. Food and
     /// potions are judged by the full stack they are traded in. Anything else has to be
     /// worth it as it is: a full lot of materia earns the ordinary bar, and twenty units

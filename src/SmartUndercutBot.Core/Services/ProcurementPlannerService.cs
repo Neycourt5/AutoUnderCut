@@ -53,7 +53,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
 
             foreach (var quality in EligibleQualities(rule, request.HighQualityOnly))
             {
-                var sales = RecentSales(market, quality);
+                var sales = RecentSales(market, quality, request.Now);
                 if (sales.Sum(x => (long)x.Quantity) < rule.MinimumWeeklyUnitsSold)
                     continue;
 
@@ -206,9 +206,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             request.OwnedStock ?? [], request.PortfolioCapacitySlots, useWeeklyShare: false);
     }
 
-    private static ProcurementSale[] RecentSales(ProcurementMarketItem market, bool quality)
+    private static ProcurementSale[] RecentSales(ProcurementMarketItem market, bool quality, DateTimeOffset? at = null)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = at ?? DateTimeOffset.UtcNow;
         return market.RecentSales.Where(x => x.IsHighQuality == quality && x.PricePerUnit > 0 && x.Quantity > 0 &&
             x.SoldAt >= now.AddDays(-7) && x.SoldAt <= now).ToArray();
     }
@@ -232,11 +232,11 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         var ceilings = new Dictionary<decimal, uint>();
         (decimal Roi, uint Ceiling) BarFor(uint quantity)
         {
-            // Food and potions share one bar whether pinned as core stock or not.
-            var roi = PortfolioPolicy.RequiredRoiPercent(context.Policy, rule.PreferredStock || rule.Consumable,
-                salesPerDay, (ulong)targetSalePrice * PortfolioPolicy.UnitsJudgedByBar(rule, quantity));
-            if (!reliableHistory && context.Policy.AbsoluteMinimumRoiPercent > 0)
-                roi = Math.Max(roi, context.Policy.StandardRoiPercent);
+            var roi = UsualBar(context.Policy, rule, salesPerDay, targetSalePrice, quantity);
+            roi = !reliableHistory && context.Policy.AbsoluteMinimumRoiPercent > 0
+                ? Math.Max(roi, context.Policy.StandardRoiPercent)
+                : PortfolioPolicy.RoiPercentFor(context.Policy, roi,
+                    PortfolioPolicy.MarginalDaysToClear(ownedUnits, quantity, salesPerDay * captureShare));
             if (!ceilings.TryGetValue(roi, out var highest))
             {
                 highest = context.Fees.MaximumUnitPrice(targetSalePrice, roi, minimumProfitPerUnit);
@@ -291,6 +291,12 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                 CaptureShare: captureShare));
         }
     }
+
+    // Food and potions share one bar whether pinned as core stock or not.
+    private static decimal UsualBar(
+        ProcurementEconomicPolicy policy, ProcurementRule rule, decimal salesPerDay, uint salePrice, uint quantity) =>
+        PortfolioPolicy.RequiredRoiPercent(policy, rule.PreferredStock || rule.Consumable, salesPerDay,
+            (ulong)salePrice * PortfolioPolicy.UnitsJudgedByBar(rule, quantity));
 
     /// <summary>
     /// Tier the candidate, apply the per-slot value gate, and score it. ROI is already
@@ -481,6 +487,17 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                         addedByKey.GetValueOrDefault(key) >= trialCap)
                     {
                         if (explain) notes.Add(Describe(candidate, false, "held back so cheaper stock could use the gil"));
+                        continue;
+                    }
+                    // The lots picked before it may have moved this one past a quick sale.
+                    if (policy.QuickSaleRoiPercent > 0 && candidate.MarginalDaysToClear > policy.QuickSaleDays &&
+                        UsualBar(policy, rule, candidate.SalesPerDay, candidate.TargetSalePrice, candidate.Quantity) is var usual &&
+                        candidate.NetRoiPercent < usual)
+                    {
+                        if (explain)
+                            notes.Add(Describe(candidate, false,
+                                $"a {candidate.NetRoiPercent:N0}% margin is only taken on stock that sells within " +
+                                $"{policy.QuickSaleDays:N1} day(s), and this would take {candidate.MarginalDaysToClear:N1}"));
                         continue;
                     }
                     var maximumSlots = EffectiveMaximumSlots(policy, rule, candidate);

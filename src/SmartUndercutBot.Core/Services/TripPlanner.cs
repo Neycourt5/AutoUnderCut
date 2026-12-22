@@ -62,10 +62,12 @@ public sealed record TripForecast(IReadOnlyList<TripStop> Stops, decimal BestKno
 public static class TripPlanner
 {
     /// <summary>
-    /// How long until half of the bargains seen on a board are gone. Only used to weigh
-    /// evidence of different ages; every purchase still reads the live board.
+    /// How long until half of the bargains seen on a board are gone. Of the profit in reach
+    /// on 109 markets in December 2026, 87% was still there an hour later, 80% after two
+    /// hours and 67% after four. Only used to weigh evidence of different ages; every
+    /// purchase still reads the live board.
     /// </summary>
-    public static readonly TimeSpan BargainHalfLife = TimeSpan.FromHours(12);
+    public static readonly TimeSpan BargainHalfLife = TimeSpan.FromHours(6);
 
     // Dropping the weakest worlds frees gil and demand for the ones that stay, so the
     // basket is planned again. It settles after a pass or two.

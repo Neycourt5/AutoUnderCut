@@ -158,7 +158,7 @@ public sealed class MarketScanServiceTests
         scan.Update();
         WaitFor(scan);
         var calls = source.Calls.Count;
-        clock.Advance(TimeSpan.FromMinutes(10));
+        clock.Advance(TimeSpan.FromMinutes(9));
         scan.Update();
         WaitFor(scan);
         Assert.Equal(calls, source.Calls.Count);
@@ -173,6 +173,44 @@ public sealed class MarketScanServiceTests
         offline.Update();
         Assert.False(offline.IsScanning);
         Assert.Empty(offlineSource.Calls);
+    }
+
+    [Fact]
+    public void OtherWorldsAreReadEveryTenMinutesAndTheHomeMarketEveryHalfHour()
+    {
+        var (scan, _, source, clock, _) = Create();
+        int Region() => source.Calls.Count(x => x.StartsWith("region"));
+        int Home() => source.Calls.Count(x => x.StartsWith("world"));
+        scan.Update();
+        WaitFor(scan);
+        var (region, home) = (Region(), Home());
+        Assert.True(region > 0 && home > 0);
+        for (var n = 1; n <= 2; n++)
+        {
+            clock.Advance(TimeSpan.FromMinutes(10));
+            scan.Update();
+            WaitFor(scan);
+            Assert.Equal(region * (n + 1), Region());
+            Assert.Equal(home, Home());
+        }
+        clock.Advance(TimeSpan.FromMinutes(10));
+        scan.Update();
+        WaitFor(scan);
+        Assert.Equal(home * 2, Home());
+    }
+
+    [Fact]
+    public void AnUnansweredHomeMarketIsAskedAgainAtTheNextLook()
+    {
+        var (scan, memory, source, clock, _) = Create();
+        source.Answer = false;
+        scan.Update();
+        WaitFor(scan);
+        source.Answer = true;
+        clock.Advance(TimeSpan.FromMinutes(10));
+        scan.Update();
+        WaitFor(scan);
+        Assert.NotNull(memory.LatestHome(49240, true, clock.GetUtcNow(), TimeSpan.FromHours(1)));
     }
 
     [Fact]

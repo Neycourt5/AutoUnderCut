@@ -49,7 +49,12 @@ public sealed record ProcurementEconomicPolicy(
     decimal CaptureShare = 1m,
     // Shares the sale tracker has measured, per item and quality. They replace the
     // assumption above for those lines.
-    IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), decimal>? MeasuredCaptureShares = null)
+    IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), decimal>? MeasuredCaptureShares = null,
+    // Optional and off at zero: the margin accepted on a lot that our own sales are
+    // expected to clear, stock in front of it included, within QuickSaleDays. The usual
+    // margins pay for the time a price can fall in; a lot gone by tonight needs less.
+    decimal QuickSaleRoiPercent = 0m,
+    decimal QuickSaleDays = 1m)
 {
     public static ProcurementEconomicPolicy Default { get; } = new();
 

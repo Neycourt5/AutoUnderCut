@@ -91,8 +91,8 @@ public sealed class LineProtectionTests
             ItemId = 5, ItemName = "Reagent", TargetStackSize = 99, ListByValue = true, AllowHighQuality = false,
         });
         run.Memory!.RecordHome(new HomeMarketSnapshot(5, false, PriceSource.Universalis, run.Now, 10_000, 5, 495, 100m, 3m, 10_000, 40));
-        // Nothing owned: a listing is worth the least one should be.
-        Assert.Equal(10, run.Controller.ListingUnits(5, false, "Reagent", 10_000));
+        // Nothing owned and every slot open: small listings, which most buyers take.
+        Assert.Equal(5, run.Controller.ListingUnits(5, false, "Reagent", 10_000));
 
         // Twelve million on sixty slots, none of them open.
         run.Repricing.LastKnownFreeSaleSlots = 0;
@@ -103,6 +103,9 @@ public sealed class LineProtectionTests
 
         run.Config.Current.ListingValueGoal = 150_000;
         Assert.Equal(15, run.Controller.ListingUnits(5, false, "Reagent", 10_000));
+        // A goal under the usual minimum used to be ignored.
+        run.Config.Current.ListingValueGoal = 30_000;
+        Assert.Equal(3, run.Controller.ListingUnits(5, false, "Reagent", 10_000));
     }
 
     [Fact]

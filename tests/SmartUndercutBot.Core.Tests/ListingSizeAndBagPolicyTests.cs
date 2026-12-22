@@ -16,7 +16,8 @@ public sealed class ListingSizeAndBagPolicyTests
     };
 
     [Theory]
-    [InlineData(0, 60, 100_000)] // nothing owned yet: the least a slot should hold
+    [InlineData(0, 60, 50_000)] // nothing owned yet: small listings, more buyers
+    [InlineData(4_500_000, 60, 75_000)]
     [InlineData(12_000_000, 60, 200_000)]
     [InlineData(90_000_000, 60, 400_000)] // no larger than the measurements support
     [InlineData(5_000_000, 0, 100_000)]

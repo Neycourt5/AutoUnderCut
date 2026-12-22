@@ -76,6 +76,11 @@ public sealed class Configuration : IPluginConfiguration
     public decimal ProcurementLowValueRoiPercent { get; set; } = 35m;
     // Nothing is ever bought below this net return, whatever the other bars say.
     public decimal ProcurementAbsoluteMinimumRoiPercent { get; set; } = 20m;
+    // The one exception, and off at zero: the margin accepted on stock that our own sales
+    // are expected to clear within this many days. The usual margins pay for the time a
+    // price can fall in, and a lot that is gone tomorrow needs less of it.
+    public decimal ProcurementQuickSaleRoiPercent { get; set; }
+    public decimal ProcurementQuickSaleDays { get; set; } = 1m;
     // Days of demand worth of cheap competing stock the market swallows before it
     // should move our resale anchor or provoke an undercut.
     public decimal ProcurementAnchorAbsorptionDays { get; set; } = 0.5m;
@@ -111,12 +116,13 @@ public sealed class Configuration : IPluginConfiguration
     public int MarketDiscoveryCacheHours { get; set; } = 24;
     public string MarketDiscoveryRegion { get; set; } = "NA";
     // The plugin's own price memory, refreshed without travelling: every traded
-    // line's cheapest North America listings and home market on this interval
-    // (a couple of small requests per twenty items), and a sales ranking of the
-    // home world once per discovery interval. Intelligence only - it changes where
-    // shopping looks first and what the Market tab shows, never what may be bought.
+    // line's cheapest North America listings on this interval (a small request per
+    // twenty items; a fifth of the bargains are gone within the hour), its home market
+    // every half hour, and a sales ranking of the home world once per discovery
+    // interval. Intelligence only - it changes where shopping looks first and what the
+    // Market tab shows, never what may be bought.
     public bool MarketScanEnabled { get; set; } = true;
-    public int MarketScanIntervalMinutes { get; set; } = 30;
+    public int MarketScanIntervalMinutes { get; set; } = 10;
     public int MarketDiscoveryScanHours { get; set; } = 24;
     // Food and medicine are the only lines added without asking. This also lets the scan
     // add other goods in which the buying rules find a trip's worth of profit.
@@ -165,8 +171,10 @@ public sealed class Configuration : IPluginConfiguration
     public int FullCircuitIntervalHours { get; set; } = 6;
     public DateTimeOffset? LastFullCircuitAt { get; set; }
     // Undercutting stands still during a trip, so a scheduled one has to be expected to
-    // earn at least this much, on stock the buying rules would then really buy.
-    public uint TargetedTripMinimumProfit { get; set; } = 75_000;
+    // earn at least this much, on stock the buying rules would then really buy. A trip to
+    // a known bargain takes five to ten minutes, in which the retainers would have earned
+    // a few thousand gil more.
+    public uint TargetedTripMinimumProfit { get; set; } = 25_000;
     // When a circuit is due, only the worlds without a recent price report are read.
     // On, it goes back to reading all thirty-one.
     public bool FullCircuitReadsEveryWorld { get; set; }
@@ -285,7 +293,9 @@ public sealed class Configuration : IPluginConfiguration
         EmergencyMaximumSlotsPerItem: ProcurementEmergencyMaximumSlotsPerItem,
         AnchorAbsorptionDays: ProcurementAnchorAbsorptionDays,
         BulkPreferredPurchases: ContinueShoppingWhenStocked,
-        CaptureShare: ProcurementCaptureSharePercent / 100m);
+        CaptureShare: ProcurementCaptureSharePercent / 100m,
+        QuickSaleRoiPercent: ProcurementQuickSaleRoiPercent,
+        QuickSaleDays: ProcurementQuickSaleDays);
 
     [IgnoreDataMember]
     public PortfolioGates PortfolioGates => new(
@@ -839,6 +849,9 @@ public sealed class Configuration : IPluginConfiguration
                          !rule.Consumable && ResaleStockPolicy.SecondaryLineIds.Contains(rule.ItemId))
                     rule.ListByValue = true;
             }
+            // The old default. Only the small request for the other worlds runs this often.
+            if (MarketScanIntervalMinutes == 30)
+                MarketScanIntervalMinutes = 10;
             Version = 47;
         }
         Version = Math.Max(Version, 47);
@@ -851,6 +864,8 @@ public sealed class Configuration : IPluginConfiguration
         ProcurementHighVolumeMinimumSalesPerDay = Math.Clamp(ProcurementHighVolumeMinimumSalesPerDay, 10m, 10_000m);
         ProcurementHighVolumeMinimumValuePerSlot = Math.Clamp(ProcurementHighVolumeMinimumValuePerSlot, 150_000u, 100_000_000u);
         ProcurementAbsoluteMinimumRoiPercent = Math.Clamp(ProcurementAbsoluteMinimumRoiPercent, 8m, 1_000m);
+        ProcurementQuickSaleRoiPercent = ProcurementQuickSaleRoiPercent <= 0 ? 0 : Math.Clamp(ProcurementQuickSaleRoiPercent, 8m, 1_000m);
+        ProcurementQuickSaleDays = Math.Clamp(ProcurementQuickSaleDays, 0.25m, 3m);
         ProcurementHighVolumeRoiPercent = Math.Clamp(ProcurementHighVolumeRoiPercent, 8m, 1_000m);
         ProcurementLowValueRoiPercent = Math.Clamp(ProcurementLowValueRoiPercent, 8m, 1_000m);
         ProcurementAnchorAbsorptionDays = Math.Clamp(ProcurementAnchorAbsorptionDays, 0m, 0.5m);
