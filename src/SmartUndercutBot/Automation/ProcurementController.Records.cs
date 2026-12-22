@@ -4,6 +4,11 @@ using SmartUndercutBot.Services;
 
 namespace SmartUndercutBot.Automation;
 
+/// <summary>The trip under way: its route, how far it got and what it has bought.</summary>
+/// <param name="Buying">False while it is still comparing prices.</param>
+public sealed record TripProgress(DateTimeOffset StartedAt, bool Buying, IReadOnlyList<string> Worlds, int WorldIndex,
+    int LotsBought, ulong Spent, decimal ForecastProfit);
+
 /// <summary>
 /// What shopping reports to the trade ledger: each trip with its worlds, spending and
 /// outcome, and the stock held for trade. Bookkeeping only; no decision reads it back.
@@ -20,6 +25,10 @@ public sealed partial class ProcurementController
     /// <summary>What the trip now under way was expected to find, from remembered prices.</summary>
     public decimal TripForecastProfit { get; private set; }
     public IReadOnlyList<string> TripWorldsVisited => tripWorlds;
+
+    public TripProgress? CurrentTrip => TripStartedAt is not { } started ? null : stockHuntScanning
+        ? new(started, false, stockHuntWorlds.ToArray(), stockHuntWorldIndex, confirmedPurchases, gilSpent, TripForecastProfit)
+        : new(started, true, worldGroups.Select(x => x.Key).ToArray(), worldIndex, confirmedPurchases, gilSpent, TripForecastProfit);
 
     private void BeginTripRecord(TripKind kind, IEnumerable<string> worlds, decimal forecastProfit)
     {

@@ -1,6 +1,5 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
-using Dalamud.Interface.Utility;
 using SmartUndercutBot.Core.Models;
 using SmartUndercutBot.Core.Services;
 using SmartUndercutBot.Services;
@@ -8,225 +7,157 @@ using SmartUndercutBot.Services;
 namespace SmartUndercutBot.Windows;
 
 /// <summary>
-/// The Market tab: what the price memory knows. Our own sales, where each traded
-/// line is cheapest right now, and what sells on the home world. Everything here
-/// is information; nothing on this tab can buy or price anything.
+/// What is known about the markets: where the traded lines are cheapest, and what else
+/// sells at home and could be traded. All of it is information; every purchase still reads
+/// the board live.
 /// </summary>
 public sealed partial class DashboardWindow
 {
-    private readonly PriceMemoryService priceMemory;
-    private readonly MarketScanService marketScan;
+    private readonly DataTable cheapestTable = new("cheapest", 5, true,
+        new("Item"),
+        new("Home price", 78, true, "What a unit should resell for: the lower of what buyers paid this week and just under the cheapest stock on offer."),
+        new("Sold / day", 66, true, "Units the home market buys in a day."),
+        new("Cheapest worlds", -1.25f),
+        new("Pays up to", 74, true, "The highest price elsewhere that still leaves the lowest margin you accept, after both fees."),
+        new("Units under it", 88, true, "Units on offer at that price or less, over all worlds."),
+        new("Seen", 74, true, "When the home price was last read."));
 
-    private void DrawMarket()
+    private readonly DataTable candidateTable = new("candidates", 2, true,
+        new("Item"),
+        new("Kind", 92),
+        new("In reach now", 90, true, "What your own buying rules would earn from what is on offer today. A dash: not worked out, or nothing passes."),
+        new("Would cost", 82, true),
+        new("Home price", 78, true),
+        new("Cheapest", 78, true, "The cheapest listing reported on another world. It may be a single unit."),
+        new("Sold / day", 66, true),
+        new("Trend", 72),
+        new("Yours", 70, false, "Whether you trade it. Trade adds it with the usual limits; you can remove it again under Settings > Items."));
+
+    private static readonly string[] CandidateFilters = ["Worth buying now", "Everything not traded", "All"];
+    private int candidateFilter;
+    private string candidateMessage = string.Empty;
+
+    private void DrawMarkets()
     {
-        var config = configuration.Current;
         var memory = priceMemory.Memory;
-        var now = DateTimeOffset.UtcNow;
-
-        ImGui.TextWrapped(marketScan.IsScanning ? "Scanning markets..." : marketScan.Status);
-        ImGui.TextDisabled(
-            $"Memory: {memory.WorldSnapshotCount:N0} world reading(s), {memory.HomeSnapshotCount:N0} home reading(s), " +
-            $"{memory.SaleCount:N0} recorded sale(s). " +
-            (priceMemory.LastSavedAt is { } saved ? $"Saved {Age(saved, now)} ago. " : string.Empty) +
-            (marketScan.LastTrackedScanAt is { } tracked ? $"Prices scanned {Age(tracked, now)} ago. " : string.Empty) +
-            (memory.CandidatesObservedAt is { } ranked ? $"Sales ranking {Age(ranked, now)} old." : string.Empty));
-        if (ImGui.Button("Scan now") && !marketScan.IsScanning)
+        Ui.State(marketScan.IsScanning ? Ui.Good : Ui.Muted, marketScan.IsScanning ? "Reading the markets now."
+            : marketScan.LastTrackedScanAt is { } scanned
+                ? $"Prices of your lines were read {Ui.Ago(scanned, now)}" +
+                  (configuration.Current.MarketScanEnabled ? $", next {Ui.Until(marketScan.NextTrackedScanAt, now)}." : ".")
+                : "Prices of your lines have not been read yet.", wrap: false);
+        Ui.Tip($"{marketScan.Status} Remembered: {memory.WorldSnapshotCount:N0} readings of other worlds, {memory.HomeSnapshotCount:N0} of home.");
+        ImGui.SameLine();
+        ImGui.BeginDisabled(marketScan.IsScanning);
+        if (ImGui.SmallButton("Read now"))
             marketScan.Update(force: true);
-        ImGui.SameLine();
-        var scanEnabled = config.MarketScanEnabled;
-        if (ImGui.Checkbox("Scan automatically", ref scanEnabled))
-        {
-            config.MarketScanEnabled = scanEnabled;
-            configurationDirty = true;
-        }
-        ImGui.SameLine();
-        var interval = config.MarketScanIntervalMinutes;
-        ImGui.SetNextItemWidth(110 * ImGuiHelpers.GlobalScale);
-        if (InputInt("min between price scans", ref interval, 10, 240))
-        {
-            config.MarketScanIntervalMinutes = interval;
-            configurationDirty = true;
-        }
-        var tracking = config.SaleTrackingEnabled;
-        if (ImGui.Checkbox("Record sales from the game's sale messages", ref tracking))
-        {
-            config.SaleTrackingEnabled = tracking;
-            configurationDirty = true;
-        }
-        ImGui.SameLine();
-        var relist = config.RelistAfterSale;
-        if (ImGui.Checkbox("Refill a sold slot within a minute", ref relist))
-        {
-            config.RelistAfterSale = relist;
-            configurationDirty = true;
-        }
+        ImGui.EndDisabled();
+        Ui.Tip("Asks Universalis for today's prices and Saddlebag for what sold at home this week. Nobody travels.");
 
-        if (ImGui.CollapsingHeader("Your sales", ImGuiTreeNodeFlags.DefaultOpen))
-            DrawOwnSales(memory, now);
-        if (ImGui.CollapsingHeader("Where your items are cheapest", ImGuiTreeNodeFlags.DefaultOpen))
-            DrawCheapestWorlds(memory, now);
-        if (ImGui.CollapsingHeader("What sells on your home world"))
-            DrawCandidates(memory, now);
+        if (!ImGui.BeginTabBar("MarketTabs"))
+            return;
+        if (ImGui.BeginTabItem("Your lines"))
+        {
+            if (IsDue(cheapestTable))
+                cheapestTable.Fill(CheapestRows(memory));
+            cheapestTable.Draw("No lines are being traded. Add some under Settings > Items.",
+                height: cheapestTable.Count == 0 ? 0 : MathF.Max(200 * Ui.Scale, ImGui.GetContentRegionAvail().Y));
+            ImGui.EndTabItem();
+        }
+        if (ImGui.BeginTabItem("Other markets"))
+        {
+            DrawCandidates(memory);
+            ImGui.EndTabItem();
+        }
+        ImGui.EndTabBar();
     }
 
-    private void DrawOwnSales(PriceMemory memory, DateTimeOffset now)
-    {
-        var day = memory.SummarizeSales(now, TimeSpan.FromDays(1));
-        var week = memory.SummarizeSales(now, TimeSpan.FromDays(7));
-        ImGui.TextUnformatted(
-            $"Last 24 hours: {day.Sum(x => x.Sales):N0} sale(s), {day.Aggregate(0UL, (s, x) => s + x.GilAfterFees):N0} gil after fees. " +
-            $"Last 7 days: {week.Sum(x => x.Sales):N0} sale(s), {week.Aggregate(0UL, (s, x) => s + x.GilAfterFees):N0} gil.");
-        if (week.Count == 0)
-        {
-            ImGui.TextDisabled("No sales recorded yet. Sales are read from the game's own \"has sold\" message while you are logged in.");
-            return;
-        }
-        if (!ImGui.BeginTable("OwnSales", 6, ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable))
-            return;
-        ImGui.TableSetupColumn("Item (7 days)");
-        ImGui.TableSetupColumn("Sales", ImGuiTableColumnFlags.WidthFixed, 55 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Units", ImGuiTableColumnFlags.WidthFixed, 65 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Gil after fees", ImGuiTableColumnFlags.WidthFixed, 110 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Per unit", ImGuiTableColumnFlags.WidthFixed, 75 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Last sold", ImGuiTableColumnFlags.WidthFixed, 75 * ImGuiHelpers.GlobalScale);
-        ImGui.TableHeadersRow();
-        foreach (var row in week)
-        {
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{row.ItemName}{(row.IsHighQuality ? " HQ" : string.Empty)}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{row.Sales:N0}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{row.Units:N0}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{row.GilAfterFees:N0}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(row.Units == 0 ? "-" : $"{row.GilAfterFees / row.Units:N0}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{Age(row.LastSaleAt, now)} ago");
-        }
-        ImGui.EndTable();
-    }
-
-    private sealed record CheapestRow(string Item, string HomeFloor, string HomeUnits, string Worlds, string Buyable, string HomeAge);
-
-    // The table walks the whole memory once per traded line; draw from a copy that
-    // is at most two seconds old instead of recomputing it every frame.
-    private (DateTimeOffset At, IReadOnlyList<CheapestRow> Rows)? cheapestRows;
-
-    private void DrawCheapestWorlds(PriceMemory memory, DateTimeOffset now)
-    {
-        if (cheapestRows is not { } cached || now - cached.At > TimeSpan.FromSeconds(2))
-            cheapestRows = cached = (now, BuildCheapestRows(memory, now));
-        if (cached.Rows.Count == 0)
-        {
-            ImGui.TextDisabled("No traded lines are enabled.");
-            return;
-        }
-        ImGui.TextDisabled("Cheapest remembered listings on other worlds (live reads and the regional scan), " +
-                           "with units priced at least 15% under the home floor after both taxes. Routing uses this; buying always re-reads the board.");
-        if (!ImGui.BeginTable("CheapestWorlds", 6,
-                ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollY,
-                new Vector2(0, 260 * ImGuiHelpers.GlobalScale)))
-            return;
-        ImGui.TableSetupColumn("Item");
-        ImGui.TableSetupColumn("Home floor", ImGuiTableColumnFlags.WidthFixed, 80 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Home units/day", ImGuiTableColumnFlags.WidthFixed, 95 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Best worlds (lowest, units at 15%+ margin, age)");
-        ImGui.TableSetupColumn("Buyable units", ImGuiTableColumnFlags.WidthFixed, 90 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Home age", ImGuiTableColumnFlags.WidthFixed, 70 * ImGuiHelpers.GlobalScale);
-        ImGui.TableHeadersRow();
-        foreach (var row in cached.Rows)
-        {
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(row.Item);
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(row.HomeFloor);
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(row.HomeUnits);
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(row.Worlds);
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(row.Buyable);
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(row.HomeAge);
-        }
-        ImGui.EndTable();
-    }
-
-    private IReadOnlyList<CheapestRow> BuildCheapestRows(PriceMemory memory, DateTimeOffset now)
+    private IEnumerable<Cell[]> CheapestRows(PriceMemory memory)
     {
         var config = configuration.Current;
         var fees = config.Fees;
-        var rows = new List<CheapestRow>();
+        // The thinnest margin any line may be bought at; most lines have to clear more.
+        var margin = config.ProcurementQuickSaleRoiPercent > 0
+            ? Math.Min(config.ProcurementQuickSaleRoiPercent, config.ProcurementAbsoluteMinimumRoiPercent)
+            : config.ProcurementAbsoluteMinimumRoiPercent;
         foreach (var (itemId, quality) in MarketScanService.TrackedItems(config))
         {
-            var name = config.ProcurementRules.FirstOrDefault(x => x.ItemId == itemId)?.ItemName ?? $"#{itemId}";
             var home = memory.LatestHome(itemId, quality, now, TimeSpan.FromDays(2));
             var worlds = memory.FreshWorlds(itemId, quality, now, TimeSpan.FromHours(6));
-            // The price at which a unit still clears a 15% margin after both taxes.
-            var ceiling = home is { LowestCompetitor: > 0 }
-                ? (uint)decimal.Floor(fees.NetUnitProceeds(home.LowestCompetitor) / (1m + fees.BuyerFeePercent / 100m) / 1.15m)
-                : 0u;
-            var best = worlds.Take(3).Select(w =>
-                $"{w.World} {w.Lowest:N0}" + (ceiling > 0 ? $" ({w.UnitsAtOrBelow(ceiling):N0}u)" : string.Empty) +
-                $" {Age(w.ObservedAt, now)}");
-            rows.Add(new(
-                $"{name}{(quality ? " HQ" : string.Empty)}",
-                home is { LowestCompetitor: > 0 } ? $"{home.LowestCompetitor:N0}" : "-",
-                home is null ? "-" : $"{home.UnitsPerDay:N0}",
-                worlds.Count == 0 ? "not scanned yet" : string.Join(" | ", best),
-                ceiling == 0 ? "-" : $"{worlds.Aggregate(0UL, (sum, w) => sum + w.UnitsAtOrBelow(ceiling)):N0}",
-                home is null ? "-" : Age(home.ObservedAt, now)));
+            var asked = home is null ? 0 : home.DepthFloor > 0 ? home.DepthFloor : home.LowestCompetitor;
+            var resale = home is null ? 0 : home.MedianSalePrice > 0 && asked > 0 ? Math.Min(home.MedianSalePrice, asked) : Math.Max(home.MedianSalePrice, asked);
+            var ceiling = resale == 0 ? 0u
+                : (uint)decimal.Floor(fees.NetUnitProceeds(resale) / (1m + fees.BuyerFeePercent / 100m) / (1m + margin / 100m));
+            var units = worlds.Aggregate(0UL, (sum, x) => sum + x.UnitsAtOrBelow(ceiling));
+            var best = worlds.Take(3).Select(x => $"{x.World} {x.Lowest:N0}").ToArray();
+            yield return
+            [
+                Ui.Item(ItemName(itemId), quality),
+                resale == 0 ? Cell.Unknown("No home price is known yet.") : Cell.Gil(resale),
+                home is null ? Cell.Unknown() : new($"{home.UnitsPerDay:N0}", home.UnitsPerDay),
+                best.Length == 0 ? Cell.Unknown("No price of the last six hours is known.")
+                    : new(string.Join(", ", best), worlds[0].Lowest, Tip: string.Join("\n", worlds.Take(8).Select(x =>
+                        $"{x.World}: {x.Lowest:N0} gil, {x.UnitsAtOrBelow(ceiling):N0} units cheap enough, seen {Ui.Ago(x.ObservedAt, now)}"))),
+                ceiling == 0 ? Cell.Unknown() : Cell.Gil(ceiling),
+                ceiling == 0 || worlds.Count == 0 ? Cell.Unknown() : new($"{units:N0}", units, units > 0 ? Ui.Good : null),
+                home is null ? Cell.Unknown() : new(Ui.Span(now - home.ObservedAt), now - home.ObservedAt),
+            ];
         }
-        return rows;
     }
 
-    private void DrawCandidates(PriceMemory memory, DateTimeOffset now)
+    private void DrawCandidates(PriceMemory memory)
     {
-        var candidates = memory.Candidates;
-        if (candidates.Count == 0)
+        if (memory.Candidates.Count == 0)
         {
-            ImGui.TextDisabled("The daily sales ranking has not run yet. It asks Saddlebag Exchange what sold on your home world this week.");
+            Ui.Wrapped("The daily look at what sells on your home world has not run yet.", Ui.Muted);
             return;
         }
-        var config = configuration.Current;
-        ImGui.TextDisabled("Home-world markets ranked by gil traded per day (Saddlebag, last 7 days), with the cheapest cached " +
-                           "listing elsewhere (Universalis). Margin is after both taxes at the cheapest cached price, which may be a single unit.");
-        if (!ImGui.BeginTable("MarketCandidates", 9,
-                ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollY,
-                new Vector2(0, 320 * ImGuiHelpers.GlobalScale)))
-            return;
-        ImGui.TableSetupColumn("Item");
-        ImGui.TableSetupColumn("Category", ImGuiTableColumnFlags.WidthFixed, 90 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Units/day", ImGuiTableColumnFlags.WidthFixed, 70 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Sales/day", ImGuiTableColumnFlags.WidthFixed, 70 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Per sale", ImGuiTableColumnFlags.WidthFixed, 60 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Home price", ImGuiTableColumnFlags.WidthFixed, 80 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Cheapest elsewhere");
-        ImGui.TableSetupColumn("Margin", ImGuiTableColumnFlags.WidthFixed, 60 * ImGuiHelpers.GlobalScale);
-        ImGui.TableSetupColumn("Trend / traded", ImGuiTableColumnFlags.WidthFixed, 130 * ImGuiHelpers.GlobalScale);
-        ImGui.TableHeadersRow();
-        foreach (var candidate in candidates)
+        ImGui.SetNextItemWidth(190 * Ui.Scale);
+        if (ImGui.Combo("Show##candidates", ref candidateFilter, CandidateFilters, CandidateFilters.Length))
+            Refill(candidateTable);
+        Ui.Help("The busiest markets of your home world over the last seven days, from Saddlebag Exchange, and what each would earn under your own " +
+            "buying rules, from Universalis. Only food and medicine are ever added on their own, unless you allow more under Settings > Items.");
+        if (memory.CandidatesObservedAt is { } ranked)
         {
-            var rule = config.ProcurementRules.FirstOrDefault(x => x.ItemId == candidate.ItemId);
-            var traded = rule is null ? "not traded"
-                : rule.LiquidateOnly ? "sell-off only"
-                : rule.PreferredStock ? "core" : rule.Enabled ? "traded" : "disabled";
-            var roi = candidate.NetRoiPercent(config.Fees.MarketTaxPercent, config.Fees.BuyerFeePercent);
-            ImGui.TableNextRow();
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{candidate.ItemName}{(candidate.IsHighQuality ? " (HQ)" : string.Empty)}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(candidate.Category);
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{candidate.UnitsPerDay:N0}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{candidate.SalesPerDay:N1}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{candidate.UnitsPerSale:N0}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{candidate.HomePrice:N0}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(candidate.CheapestElsewhere == 0 ? "-"
-                : $"{candidate.CheapestElsewhere:N0} on {candidate.CheapestWorld}");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted(roi is { } r ? $"{r:N0}%" : "-");
-            ImGui.TableNextColumn(); ImGui.TextUnformatted($"{candidate.Trend} / {traded}");
+            ImGui.SameLine();
+            ImGui.TextColored(Ui.Muted, $"Worked out {Ui.Ago(ranked, now)}.");
         }
-        ImGui.EndTable();
+        if (candidateMessage.Length > 0)
+            Ui.State(Ui.Good, candidateMessage);
+        if (IsDue(candidateTable))
+            candidateTable.Fill(memory.Candidates.Select(CandidateRow).OfType<Cell[]>());
+        candidateTable.Draw(candidateFilter == 0 ? "Nothing outside your own lines passes your buying rules right now." : "Nothing to show.",
+            height: candidateTable.Count == 0 ? 0 : MathF.Max(200 * Ui.Scale, ImGui.GetContentRegionAvail().Y));
     }
 
-    private static string Age(DateTimeOffset at, DateTimeOffset now)
+    private Cell[]? CandidateRow(MarketCandidate candidate)
     {
-        var age = now - at;
-        if (age < TimeSpan.Zero)
-            age = TimeSpan.Zero;
-        return age.TotalMinutes < 1 ? "now"
-            : age.TotalHours < 1 ? $"{age.TotalMinutes:N0}m"
-            : age.TotalDays < 1 ? $"{age.TotalHours:N0}h"
-            : $"{age.TotalDays:N0}d";
+        var rule = configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == candidate.ItemId);
+        var traded = rule is { Enabled: true, LiquidateOnly: false };
+        var reach = candidate.Reach is { Profit: > 0 } found ? found : null;
+        if (candidateFilter == 0 && (traded || reach is null) || candidateFilter == 1 && traded)
+            return null;
+        return
+        [
+            Ui.Item(candidate.ItemName, candidate.IsHighQuality),
+            candidate.Category,
+            reach is null ? Cell.Unknown() : Cell.Gil((long)reach.Profit,
+                $"{Count(reach.Lots, "lot")} on {Count(reach.Worlds, "world")}, best on {reach.BestWorld} ({Ui.Gil(reach.BestWorldProfit)}). Listed {reach.ListingUnits} at a time for about {reach.ResalePrice:N0} each."),
+            reach is null ? Cell.Unknown() : Cell.Gil(reach.Cost),
+            candidate.HomePrice == 0 ? Cell.Unknown() : Cell.Gil(candidate.HomePrice),
+            candidate.CheapestElsewhere == 0 ? Cell.Unknown() : Cell.Gil(candidate.CheapestElsewhere, $"On {candidate.CheapestWorld}."),
+            new($"{candidate.UnitsPerDay:N0}", candidate.UnitsPerDay, null, $"{candidate.SalesPerDay:N1} sales a day, {candidate.UnitsPerSale:N0} units each."),
+            candidate.Trend,
+            traded ? new(rule!.PreferredStock ? "Preferred" : "Traded", null, Ui.Muted)
+                : new(rule is null ? "Trade" : "Buy too", null, null,
+                    rule is { LiquidateOnly: true } ? "You only sell this one off now. This buys it as well."
+                    : rule is not null ? "You switched this line off. This switches it on again."
+                    : "Buy and sell it from now on, whenever the margin and demand rules allow it.", () => Trade(candidate)),
+        ];
+    }
+
+    private void Trade(MarketCandidate candidate)
+    {
+        candidateMessage = marketDiscovery.Trade(candidate);
+        Refill(candidateTable);
     }
 }

@@ -32,6 +32,9 @@ public interface IUniversalisService
 
     /// <summary>Local game data used to validate a discovered candidate.</summary>
     MarketItemFacts? LookupItem(uint itemId) => null;
+
+    /// <summary>Items the market board accepts that go by this name or number, the closest first.</summary>
+    IReadOnlyList<MarketItemFacts> FindItems(string text) => [];
 }
 
 public sealed class UniversalisService : IUniversalisService, IDisposable
@@ -185,6 +188,17 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
             AllowHighQuality = x.Row.CanBeHq,
             HuntOnTour = true, TourPriority = 2,
         }).OrderBy(x => x.ItemName).ToArray();
+
+    public IReadOnlyList<MarketItemFacts> FindItems(string text)
+    {
+        var wanted = text.Trim();
+        if (uint.TryParse(wanted, out var number))
+            return LookupItem(number) is { IsTradable: true } facts ? [facts] : [];
+        return wanted.Length < 3 ? [] : TradeableItems()
+            .Where(x => x.Name.Contains(wanted, StringComparison.CurrentCultureIgnoreCase))
+            .OrderBy(x => x.Name.Length).ThenBy(x => x.Name, StringComparer.CurrentCulture).Take(6)
+            .Select(x => LookupItem(x.Row.RowId)).OfType<MarketItemFacts>().ToArray();
+    }
 
     private IEnumerable<(Item Row, string Name)> TradeableItems() => dataManager.GetExcelSheet<Item>()
         .Where(x => !x.IsUntradable && x.ItemSearchCategory.RowId != 0)
@@ -426,6 +440,10 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
     public Task<JsonDocument?> AggregatedAsync(IReadOnlyList<uint> itemIds, string scope, CancellationToken token) =>
         GetJsonAsync($"https://universalis.app/api/v2/aggregated/{Uri.EscapeDataString(scope)}/" +
                      string.Join(',', itemIds.Take(100)), itemIds.Count, token);
+
+    /// <summary>What each city charges sellers on one world this week.</summary>
+    public Task<JsonDocument?> TaxRatesAsync(string world, CancellationToken token) =>
+        GetJsonAsync($"https://universalis.app/api/v2/tax-rates?world={Uri.EscapeDataString(world)}", 1, token);
 
     /// <summary>The world name for a world id, for routing hints. Null for unknown or non-public worlds.</summary>
     public string? ResolveWorldName(uint worldId) => WorldName(worldId);

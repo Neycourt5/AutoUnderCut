@@ -136,6 +136,10 @@ public sealed record DayRecord
     public ulong TripOtherGil { get; set; }
     public decimal RunningMinutes { get; set; }
     public decimal OccupiedSlotHours { get; set; }
+
+    /// <summary>The same realized profit as <see cref="TradeTotals.Profit"/>, for this day alone.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public long Profit => (long)CostedRevenue - (long)CostOfSales - (long)TripOtherGil;
 }
 
 /// <summary>A stack on a retainer, as last seen, with when it first appeared.</summary>

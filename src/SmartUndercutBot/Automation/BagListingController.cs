@@ -144,7 +144,7 @@ public sealed class BagListingController : IDisposable
         Status = new(BagListingState.Idle,
             distinctItems == 0
                 ? "No marketable bag items were found."
-                : $"Scanned {distinctItems} marketable item type(s). Only enabled resale stock will be listed.");
+                : $"{distinctItems} kind(s) of items in your bags could be sold. Only those marked Sell are listed.");
     }
 
     public void PrepareAutomaticRun()

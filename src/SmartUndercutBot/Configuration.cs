@@ -8,7 +8,7 @@ namespace SmartUndercutBot;
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 47;
+    public int Version { get; set; } = 48;
     public bool AutomationEnabled { get; set; }
     public bool ProcessAllRetainers { get; set; } = true;
     public bool RepeatBellRuns { get; set; }
@@ -251,8 +251,39 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public PendingPurchase? UnconfirmedPurchase { get; set; }
 
-    public PricingRule GetEffectiveRule(uint itemId) =>
-        PerItemRules.TryGetValue(itemId, out var rule) ? rule.Clone() : GlobalRule.Clone();
+    /// <summary>How this item is priced: its own rule or the general one, and what its stock cost.</summary>
+    public PricingRule GetEffectiveRule(uint itemId)
+    {
+        if (!PerItemRules.TryGetValue(itemId, out var own))
+            return GlobalRule.Clone();
+        if (!own.FollowsGeneralRule)
+            return own.Clone();
+        var rule = GlobalRule.Clone();
+        rule.FollowsGeneralRule = true;
+        if (own.CostBasis > 0 || own.AcquisitionFloor > 0)
+            (rule.CostBasis, rule.CostBasisUnits, rule.AcquisitionFloor) = (own.CostBasis, own.CostBasisUnits, own.AcquisitionFloor);
+        return rule;
+    }
+
+    /// <summary>
+    /// Give an item pricing of its own, starting from the general rule, or return it to
+    /// that rule. What its stock cost is kept either way: that protects it from being
+    /// sold at a loss.
+    /// </summary>
+    public void SetOwnPricing(uint itemId, bool own)
+    {
+        PerItemRules.TryGetValue(itemId, out var current);
+        if (own)
+        {
+            var rule = GetEffectiveRule(itemId);
+            rule.FollowsGeneralRule = false;
+            PerItemRules[itemId] = rule;
+        }
+        else if (current is { CostBasis: 0, AcquisitionFloor: 0 })
+            PerItemRules.Remove(itemId);
+        else if (current is not null)
+            current.FollowsGeneralRule = true;
+    }
 
     public static string QualityKey(uint itemId, bool highQuality) => $"{itemId}:{(highQuality ? 'H' : 'N')}";
 
@@ -384,6 +415,11 @@ public sealed class Configuration : IPluginConfiguration
         {
             if (!PerItemRules.TryGetValue(itemId, out var rule) || rule is null)
                 continue;
+            if (saved.MinimumPrice > 1 || saved.MinimumMarginPercent > 0)
+            {
+                SetOwnPricing(itemId, true);
+                rule = PerItemRules[itemId];
+            }
             rule.MinimumPrice = Math.Max(rule.MinimumPrice, saved.MinimumPrice);
             rule.MinimumMarginPercent = Math.Max(rule.MinimumMarginPercent, saved.MinimumMarginPercent);
             // A position bought since carries its own, current basis.
@@ -854,7 +890,17 @@ public sealed class Configuration : IPluginConfiguration
                 MarketScanIntervalMinutes = 10;
             Version = 47;
         }
-        Version = Math.Max(Version, 47);
+        if (Version < 48)
+        {
+            // Every purchase used to copy the general pricing rule into the item, which
+            // then ignored later changes to it. Copies nobody changed follow it from now
+            // on; what the stock cost stays with the item.
+            GlobalRule ??= new PricingRule();
+            foreach (var rule in (PerItemRules ??= []).Values.Where(x => x is not null))
+                rule.FollowsGeneralRule = rule.PricesLike(GlobalRule);
+            Version = 48;
+        }
+        Version = Math.Max(Version, 48);
         DismissedDiscoveries ??= [];
         ListingValueGoal = ListingValueGoal == 0 ? 0 : Math.Clamp(ListingValueGoal, 10_000u, 10_000_000u);
         ProcurementPreferredCoverageDays = Math.Clamp(ProcurementPreferredCoverageDays, 0.25m, 7m);

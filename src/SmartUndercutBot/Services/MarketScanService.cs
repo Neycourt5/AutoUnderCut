@@ -23,6 +23,9 @@ public interface IMarketScanSource
     /// <summary>Saddlebag Exchange's ranking of what sold on one world over a window.</summary>
     Task<JsonDocument?> MarketshareAsync(string world, int hours, int minimumSales, int minimumAveragePrice,
         IReadOnlyList<int> filters, string sortBy, CancellationToken token);
+
+    /// <summary>What each city charges sellers on one world this week. Shown as advice, never used in a calculation.</summary>
+    Task<JsonDocument?> TownFeesAsync(string world, CancellationToken token) => Task.FromResult<JsonDocument?>(null);
 }
 
 /// <summary>
@@ -104,6 +107,12 @@ public sealed class MarketScanService : IDisposable
     public DateTimeOffset? LastTrackedScanAt { get; private set; }
     public DateTimeOffset? LastDiscoveryScanAt { get; private set; }
     public DateTimeOffset NextTrackedScanAt => nextTrackedScan;
+
+    /// <summary>
+    /// What each city charges sellers this week, by the game's town numbers. For the advice
+    /// on the dashboard only: every purchase is judged by the fee the retainers really pay.
+    /// </summary>
+    public IReadOnlyDictionary<uint, decimal> TownFees { get; private set; } = new Dictionary<uint, decimal>();
     public string Status { get; private set; } = "Market scans have not run yet.";
 
     public bool IsScanning
@@ -287,6 +296,9 @@ public sealed class MarketScanService : IDisposable
     private async Task<string> ScanDiscoveryAsync(PriceMemory target, string home, DiscoveryContext context,
         CancellationToken token)
     {
+        using (var fees = await source.TownFeesAsync(home, token).ConfigureAwait(false))
+            if (fees is not null && SellerCities.ParseRates(fees.RootElement) is { Count: > 0 } rates)
+                TownFees = rates;
         using var ranking = await source.MarketshareAsync(home, DiscoveryWindowHours, DiscoveryMinimumWeeklySales,
             DiscoveryMinimumAveragePrice, [0], "marketValue", token).ConfigureAwait(false);
         if (ranking is null)

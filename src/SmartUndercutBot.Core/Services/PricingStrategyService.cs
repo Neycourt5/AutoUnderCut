@@ -29,7 +29,7 @@ public sealed class PricingStrategyService : IPricingStrategyService
         var floor = PositionCostPolicy.MinimumListingPrice(rule, context.Fees, listing.AcquisitionCost);
         if (floor > MaximumListingPrice)
             return Decision(PriceDecisionKind.InvalidData, listing, null, floor,
-                "The effective minimum cannot be reached within the game's listing-price limit.");
+                "Its lowest price is above the highest price the game allows.");
         var ownedRetainers = context.OwnedRetainerIds;
         var competitors = market.Listings
             .Where(x => x.Quantity > 0)
@@ -46,7 +46,7 @@ public sealed class PricingStrategyService : IPricingStrategyService
         if (competitors.Length == 0)
             return RaiseAsSoleSeller(context) ??
                    Decision(PriceDecisionKind.NoMarketData, listing, null, floor,
-                       $"No competitor listings matched {QualityDescription(rule.QualityFilter, listing.IsHighQuality)}.");
+                       $"Nobody else sells it in {QualityDescription(rule.QualityFilter, listing.IsHighQuality)}.");
 
         // Depth-aware: a one-unit undercut in a market that turns over hundreds of
         // units a day is gone long before our stack is reached, and chasing it just
@@ -73,17 +73,17 @@ public sealed class PricingStrategyService : IPricingStrategyService
             if (rule.PriceWarAction == PriceWarAction.LeaveUnchanged)
                 return Decision(PriceDecisionKind.PriceWar, listing, lowest, floor,
                     market.HistoricalMedianPrice is > 0
-                        ? "Lowest price breached the configured historical drop threshold."
-                        : "No sale history arrived and the lowest price is far below this listing; holding instead of following it.",
+                        ? "The cheapest rival asks far less than it recently sold for. Taken for a price collapse, so the price stays."
+                        : "The cheapest rival asks far less than this listing, and no recent sales arrived to compare with. The price stays.",
                     belowCost);
 
             var protectedFloor = Math.Max(floor, ProtectedHistoricalFloor(reference!.Value, rule.PriceWarDropPercent));
             if (listing.CurrentPrice == protectedFloor)
                 return Decision(PriceDecisionKind.NoChange, listing, lowest, protectedFloor,
-                    "Listing already matches the protected historical floor.", belowCost);
+                    "Already at the lowest price allowed in a price collapse.", belowCost);
 
             return new PriceDecision(PriceDecisionKind.Update, listing.CurrentPrice, protectedFloor, lowest, protectedFloor,
-                "Price war detected; using the protected historical floor.", belowCost);
+                "A price collapse: down to the lowest price allowed in one.", belowCost);
         }
 
         // Below cost, the stuck-stock policy lists at break-even straight away, and
@@ -105,40 +105,42 @@ public sealed class PricingStrategyService : IPricingStrategyService
             // queue; only a tie or a dearer ask still needs the undercut.
             if (listing.CurrentPrice < lowest)
                 return Decision(PriceDecisionKind.NoChange, listing, lowest, effectiveFloor,
-                    $"Current listing is already the cheapest in {QualityDescription(rule.QualityFilter, listing.IsHighQuality)}.",
+                    $"Already the cheapest in {QualityDescription(rule.QualityFilter, listing.IsHighQuality)}.",
                     belowCost);
         }
         else if (listing.CurrentPrice <= lowest)
             return Decision(PriceDecisionKind.NoChange, listing, lowest, floor,
-                $"Current listing is already at or below the lowest competitor in {QualityDescription(rule.QualityFilter, listing.IsHighQuality)}.",
+                $"Already as cheap as anybody in {QualityDescription(rule.QualityFilter, listing.IsHighQuality)}.",
                 belowCost);
 
         if (WithinTolerance(listing.CurrentPrice, lowest, rule))
             return Decision(PriceDecisionKind.WithinTolerance, listing, lowest, floor,
-                "Current price is inside the configured tolerance band.", belowCost);
+                "Close enough to the cheapest rival.", belowCost);
 
         if (belowCost)
         {
             if (context.StuckStock is null || desired >= listing.CurrentPrice)
                 return Decision(PriceDecisionKind.BelowFloor, listing, lowest, effectiveFloor,
-                    "Competitive target would fall below the effective minimum price.", true);
+                    $"The cheapest rival asks less than this may be sold for ({effectiveFloor:N0}).", true);
             return new PriceDecision(PriceDecisionKind.Update, listing.CurrentPrice, desired, lowest, effectiveFloor,
                 effectiveFloor < floor
-                    ? $"The market has stayed below this stock's cost for {HoursBelowCost(context):N0}h; following it " +
-                      $"down to at most {context.StuckStock.MaximumLossPercent:N0}% under cost."
-                    : "The market is below this stock's cost; listing at break-even instead of holding the old price.",
+                    ? $"The market has stayed below what this cost for {HoursBelowCost(context):N0} h. Following it down, " +
+                      $"at most {context.StuckStock.MaximumLossPercent:N0}% under cost."
+                    : "The market is below what this cost. Down to break-even.",
                 true);
         }
 
         var target = desired;
         if (target > MaximumListingPrice)
-            return Decision(PriceDecisionKind.InvalidData, listing, lowest, floor, "Calculated target exceeds the game's listing-price limit.");
+            return Decision(PriceDecisionKind.InvalidData, listing, lowest, floor, "The right price is above the highest the game allows.");
 
         if (target == listing.CurrentPrice)
-            return Decision(PriceDecisionKind.NoChange, listing, lowest, floor, "Calculated target equals the current price.");
+            return Decision(PriceDecisionKind.NoChange, listing, lowest, floor, "Already at the right price.");
 
         return new PriceDecision(PriceDecisionKind.Update, listing.CurrentPrice, target, lowest, floor,
-            $"{rule.Mode} target calculated from the lowest valid competitor price.");
+            (rule.Mode == PricingMode.MatchLowest ? "The same price as the cheapest rival"
+                : $"{rule.UndercutAmount:N0} gil under the cheapest rival") +
+            (competitors.Any(x => x.PricePerUnit < lowest) ? ", past a few cheaper units that will sell on their own." : "."));
     }
 
     private static PriceDecision Decision(
@@ -168,7 +170,7 @@ public sealed class PricingStrategyService : IPricingStrategyService
         var goal = belowCost ? desired : Math.Max(floor, RoundDown(front, rule.Rounding));
         return RaiseTo(context, goal, cheapest, floor, raise, belowCost) ??
                Decision(PriceDecisionKind.NoChange, context.Listing, cheapest, floor,
-                   "Current listing is already at the front of the queue.", belowCost);
+                   "Already first in line.", belowCost);
     }
 
     /// <summary>
@@ -201,8 +203,8 @@ public sealed class PricingStrategyService : IPricingStrategyService
             return null;
         if (context.Market.HistoricalMedianFor(listing.IsHighQuality) is not (> 0 and var median))
             return Decision(PriceDecisionKind.NoChange, listing, lowest, floor,
-                $"Priced under the market, but no {(listing.IsHighQuality ? "HQ" : "NQ")} sale history arrived to " +
-                "bound a raise; holding.", belowCost);
+                $"Cheaper than it needs to be, but no recent {(listing.IsHighQuality ? "HQ" : "NQ")} sales arrived to say how far it could go up.",
+                belowCost);
         var cap = (uint)Math.Min(MaximumListingPrice, decimal.Floor(median * raise.MedianCapPercent / 100m));
         var target = RoundDown(Math.Min(goal, cap), context.Rule.Rounding);
         if (target <= listing.CurrentPrice ||
@@ -211,11 +213,10 @@ public sealed class PricingStrategyService : IPricingStrategyService
         var quality = listing.IsHighQuality ? "HQ" : "NQ";
         return new PriceDecision(PriceDecisionKind.Update, listing.CurrentPrice, target, lowest, floor,
             !lowest.HasValue
-                ? $"No other {quality} seller; raised to {raise.MedianCapPercent:N0}% of the recent median sale ({median:N0})."
+                ? $"Raised: nobody else sells it in {quality}. At most {raise.MedianCapPercent:N0}% of what it recently sold for ({median:N0})."
                 : goal > cap
-                    ? $"Raised toward the cheapest competitor, capped at {raise.MedianCapPercent:N0}% of the recent " +
-                      $"{quality} median sale ({median:N0})."
-                    : "Raised to just under the cheapest competitor instead of selling cheaper than needed.",
+                    ? $"Raised toward the cheapest rival, at most to {raise.MedianCapPercent:N0}% of what it recently sold for ({median:N0})."
+                    : "Raised to just under the cheapest rival. It was cheaper than it needed to be.",
             belowCost);
     }
 

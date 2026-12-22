@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Dalamud.Memory;
 using Dalamud.Plugin.Services;
@@ -640,14 +641,19 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
         return true;
     }
 
+    private readonly List<(InventoryType Type, ushort Slot, uint ItemId, uint Quantity, bool HighQuality)> bagSlots = [];
+    private (InventoryType Type, ushort Slot, uint ItemId, uint Quantity, bool HighQuality)[] bagSlotsBefore = [];
+    private BagListingCandidate[]? bagCandidates;
+
     public IReadOnlyList<BagListingCandidate> ReadBagListingCandidates()
     {
         var manager = InventoryManager.Instance();
         if (manager == null)
             return [];
 
-        var results = new List<BagListingCandidate>();
-        var itemSheet = dataManager.GetExcelSheet<Item>();
+        // The slots are read every time, because purchase checks depend on what is really in
+        // them. Names, facts and sorting are only worked out again when something changed.
+        bagSlots.Clear();
         foreach (var type in PlayerInventoryTypes)
         {
             var inventory = manager->GetInventoryContainer(type);
@@ -656,21 +662,20 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
             for (ushort slot = 0; slot < inventory->Size; slot++)
             {
                 var item = inventory->GetInventorySlot(slot);
-                if (item == null || item->ItemId == 0 || item->Quantity <= 0 ||
-                    !itemSheet.TryGetRow(item->ItemId, out var row) || row.StackSize == 0 ||
-                    row.IsUntradable || row.ItemSearchCategory.RowId == 0)
-                    continue;
-                results.Add(new(
-                    type,
-                    slot,
-                    item->ItemId,
-                    row.Name.ToString(),
-                    (uint)item->Quantity,
-                    (item->Flags & InventoryItem.ItemFlags.HighQuality) != 0,
-                    row.StackSize));
+                if (item != null && item->ItemId != 0 && item->Quantity > 0)
+                    bagSlots.Add((type, slot, item->ItemId, (uint)item->Quantity, (item->Flags & InventoryItem.ItemFlags.HighQuality) != 0));
             }
         }
-        return results
+        if (bagCandidates is not null && CollectionsMarshal.AsSpan(bagSlots).SequenceEqual(bagSlotsBefore))
+            return bagCandidates;
+
+        bagSlotsBefore = bagSlots.ToArray();
+        var results = new List<BagListingCandidate>();
+        var itemSheet = dataManager.GetExcelSheet<Item>();
+        foreach (var (type, slot, itemId, quantity, highQuality) in bagSlots)
+            if (itemSheet.TryGetRow(itemId, out var row) && row.StackSize != 0 && !row.IsUntradable && row.ItemSearchCategory.RowId != 0)
+                results.Add(new(type, slot, itemId, row.Name.ToString(), quantity, highQuality, row.StackSize));
+        return bagCandidates = results
             .OrderBy(x => x.ItemName, StringComparer.OrdinalIgnoreCase)
             .ThenByDescending(x => x.IsHighQuality)
             .ThenBy(x => x.SourceType)

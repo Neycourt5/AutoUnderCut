@@ -22,7 +22,7 @@ public sealed class StockAutomationController(
         : !bagListing.IsRetainerListOpen ? "Open the summoning-bell retainer list to start."
         : procurement.TravelReadinessIssue
           ?? (!configuration.Current.ProcurementRules.Any(x => x.Enabled && x.ItemId != 0)
-              ? "Choose at least one item to buy in Shopping."
+              ? "Choose at least one item to trade under Settings > Items."
               : null);
 
     public bool Start()
@@ -38,7 +38,7 @@ public sealed class StockAutomationController(
         return true;
     }
 
-    public void Stop(string reason = "Stopped by user. Press Start keeping retainers stocked to resume.")
+    public void Stop(string reason = "Stopped by user. Press Start to resume.")
     {
         // Disarm scheduling as well as active work, including after a plugin reload.
         configuration.Current.DisableStockAutomation();

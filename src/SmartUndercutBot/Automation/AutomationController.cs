@@ -61,8 +61,17 @@ public sealed record AutomationStatus(
     int CurrentRetainer,
     int TotalRetainers);
 
+/// <summary>One look at one listing: what the market asked, and what was done about it and why.</summary>
+/// <param name="Before">The asking price when the listing was opened.</param>
+/// <param name="After">The asking price it was left at.</param>
+public sealed record PriceCheck(
+    DateTimeOffset At, ulong RetainerId, short Slot, uint ItemId, string ItemName, bool IsHighQuality,
+    uint Quantity, uint Before, uint After, uint? LowestRival, string Outcome, string Reason);
+
 public sealed class AutomationController : IRetainerAutomation, IDisposable
 {
+    private const int RememberedPriceChecks = 400;
+    private readonly Queue<PriceCheck> priceChecks = new();
     private static readonly TimeSpan SameItemMarketReuseWindow = TimeSpan.FromSeconds(30);
     private static readonly HashSet<string> CuratedAutoListItems = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -217,6 +226,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     /// <summary>Every listing seen on the last pass of each retainer, with its asking price.</summary>
     public IReadOnlyList<PortfolioListingEstimate> KnownListings => portfolioListings.Values.ToArray();
 
+    /// <summary>What the bag stock should fetch, as last worked out.</summary>
+    public IReadOnlyList<PortfolioBagStockEstimate> KnownBagStock => portfolioBagStock;
+
     /// <summary>Names of this character's retainers seen so far, for recognising our own rows in cached data.</summary>
     public IReadOnlySet<string> KnownRetainerNames => portfolioRetainers.Values
         .Select(x => x.RetainerName).Where(x => !string.IsNullOrWhiteSpace(x))
@@ -256,6 +268,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         retainerCount);
 
     public IReadOnlyList<AutomationQueueEntry> QueueSnapshot() => queue.ToArray();
+
+    /// <summary>The latest price checks, newest first, for explaining why a price moved or stayed.</summary>
+    public IReadOnlyList<PriceCheck> PriceChecks => priceChecks.Reverse().ToArray();
 
     public bool TryGetKnownSafePrice(uint itemId, out uint price)
     {
@@ -1676,8 +1691,29 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         return null;
     }
 
+    private void NotePriceCheck(AutomationQueueEntry entry)
+    {
+        var listing = entry.Listing;
+        var decision = entry.Decision;
+        var changed = entry.Status.StartsWith("Verified", StringComparison.Ordinal) && decision?.TargetPrice is not null;
+        priceChecks.Enqueue(new(timeProvider.GetUtcNow(), listing.RetainerId, listing.Slot, listing.ItemId, listing.ItemName,
+            listing.IsHighQuality, listing.Quantity, listing.CurrentPrice, changed ? decision!.TargetPrice!.Value : listing.CurrentPrice,
+            decision?.LowestMarketPrice, changed ? returnToAutoListingAfterCurrent ? "Listed" : "Changed" : decision is null || decision.ShouldUpdate ? entry.Status : decision.Kind switch
+            {
+                PriceDecisionKind.NoChange or PriceDecisionKind.WithinTolerance => "Kept",
+                PriceDecisionKind.BelowFloor => "Held at its limit",
+                PriceDecisionKind.PriceWar => "Held, price collapse",
+                PriceDecisionKind.NoMarketData => "No rival",
+                _ => "No usable prices",
+            }, decision?.Reason ?? "The listing could not be checked this time; the next pass tries again."));
+        while (priceChecks.Count > RememberedPriceChecks)
+            priceChecks.Dequeue();
+    }
+
     private void MoveToNextListing()
     {
+        if (currentIndex < queue.Count)
+            NotePriceCheck(queue[currentIndex]);
         if (returnToAutoListingAfterCurrent)
         {
             var entry = queue[currentIndex];

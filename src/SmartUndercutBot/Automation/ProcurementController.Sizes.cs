@@ -105,7 +105,7 @@ public sealed partial class ProcurementController
             rule.BagReserveQuantity = Math.Max(rule.BagReserveQuantity ?? 0, (uint)Math.Min(units, uint.MaxValue));
             log.Add(AutomationLogLevel.Information,
                 $"KEPT FOR YOU: the {units:N0} {rule.ItemName} already in your bags stay there. " +
-                "Lower the amount kept back on the Stock tab to sell them too.");
+                "Lower the amount kept under Stock > In your bags to sell them too.");
         }
         configuration.Save();
     }

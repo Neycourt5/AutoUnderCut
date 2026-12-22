@@ -101,7 +101,7 @@ public sealed partial class ProcurementController : IDisposable
     private bool retryReturnHome;
     private bool goingHomeOnly;
     private bool ownsRetainerPause;
-    private string detail = "Procurement is idle.";
+    private string detail = "Not shopping.";
     private uint gilSpent;
     private int localTravelAttempts;
     private int stockHuntWorldIndex;
@@ -1943,13 +1943,14 @@ public sealed partial class ProcurementController : IDisposable
     {
         var config = configuration.Current;
         var buyRule = config.ProcurementRules.FirstOrDefault(x => x.ItemId == bought.ItemId);
-        var pricingRule = config.PerItemRules.TryGetValue(bought.ItemId, out var existingRule)
-            ? existingRule
-            : config.GlobalRule.Clone();
+        // Only the cost is the item's own. Pricing keeps following the general rule unless
+        // the player gave this item one.
+        if (!config.PerItemRules.TryGetValue(bought.ItemId, out var position))
+            config.PerItemRules[bought.ItemId] = position = new PricingRule { FollowsGeneralRule = true };
         ClaimPositionCosts();
         // Preserve manual floors. The automatic floor is recomputed independently.
         // Unknown old quantities cannot safely justify lowering a legacy basis.
-        PositionCostPolicy.RecordPurchase(pricingRule, bought.PositionUnitsBefore,
+        PositionCostPolicy.RecordPurchase(position, bought.PositionUnitsBefore,
             bought.Quantity, bought.Cost, repricing.LastKnownFreeSaleSlots.HasValue && OwnsPositionCosts, config.Fees);
         var actual = order with
         {
@@ -1961,7 +1962,7 @@ public sealed partial class ProcurementController : IDisposable
             ExpectedProfit = (uint)Math.Clamp((decimal)config.Fees.NetProceeds(order.TargetSalePrice, bought.Quantity)
                 - bought.Cost, 0m, uint.MaxValue),
             TargetSalePrice = Math.Max(order.TargetSalePrice,
-                PositionCostPolicy.MinimumListingPrice(pricingRule, config.Fees)),
+                PositionCostPolicy.MinimumListingPrice(config.GetEffectiveRule(bought.ItemId), config.Fees)),
         };
         // Listed in the size its buyers take, not the size it was bought in.
         var stackSize = buyRule is null ? 99
@@ -1969,7 +1970,6 @@ public sealed partial class ProcurementController : IDisposable
         ledger.RecordPurchase(actual, stackSize);
         // Owned stock just changed, so the next cap check must not use the cache.
         portfolioSummary = null;
-        config.PerItemRules[actual.ItemId] = pricingRule;
         configuration.Save();
         tradeLedger?.Purchased(bought, actual.ExpectedProfit, ExpectedDaysToSell(bought), bought.TripId);
         return actual;

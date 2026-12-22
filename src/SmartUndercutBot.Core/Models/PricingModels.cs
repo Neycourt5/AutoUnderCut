@@ -109,6 +109,12 @@ public sealed record PriceRaisePolicy(
 
 public sealed class PricingRule
 {
+    /// <summary>
+    /// This entry only records what the stock cost; its pricing follows the general rule.
+    /// Purchases used to copy the general rule into the item, which then never followed a
+    /// change of that rule again.
+    /// </summary>
+    public bool FollowsGeneralRule { get; set; }
     public PricingMode Mode { get; set; } = PricingMode.Undercut;
     public uint UndercutAmount { get; set; } = 1;
     public uint MinimumPrice { get; set; } = 1;
@@ -141,6 +147,16 @@ public sealed class PricingRule
     public QualityFilterMode QualityFilter { get; set; } = QualityFilterMode.SameQuality;
 
     public PricingRule Clone() => (PricingRule)MemberwiseClone();
+
+    /// <summary>Whether both price alike, whatever the stock they describe has cost.</summary>
+    public bool PricesLike(PricingRule other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return (Mode, UndercutAmount, MinimumPrice, ApplyMinimumPriceToPurchasedStock, MinimumMarginPercent) ==
+               (other.Mode, other.UndercutAmount, other.MinimumPrice, other.ApplyMinimumPriceToPurchasedStock, other.MinimumMarginPercent) &&
+               (AbsoluteTolerance, PercentageTolerance, PriceWarDropPercent, PriceWarAction, Rounding, QualityFilter) ==
+               (other.AbsoluteTolerance, other.PercentageTolerance, other.PriceWarDropPercent, other.PriceWarAction, other.Rounding, other.QualityFilter);
+    }
 }
 
 public sealed record PricingContext(

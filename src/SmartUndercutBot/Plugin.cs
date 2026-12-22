@@ -172,7 +172,7 @@ public sealed class Plugin : IDalamudPlugin
             cleanup.Add("framework update", () => Framework.Update -= OnFrameworkUpdate);
             dashboard = new DashboardWindow(
                 configuration, automation, procurement, bagListing, universalis, procurementLedger, marketData,
-                automationLog, stockAutomation, wealthHistory, priceMemory, marketScan);
+                automationLog, stockAutomation, wealthHistory, priceMemory, marketScan, tradeLedger, marketDiscovery);
             guidedProcurement = new GuidedProcurementWindow(procurement);
             automation.RetainerInterfaceOpened += OnRetainerInterfaceOpened;
             cleanup.Add("retainer window event", () => automation.RetainerInterfaceOpened -= OnRetainerInterfaceOpened);
@@ -270,7 +270,7 @@ public sealed class Plugin : IDalamudPlugin
             }
             automationLog.Add(AutomationLogLevel.Information,
                 $"SELL-OFF matched {tome.Count}/{ResaleStockPolicy.TomeMaterialNames.Length} tomestone material name(s) " +
-                "in the item sheet; any missing name is listed in the Shopping item table.");
+                "in the item sheet.");
             configuration.Current.TomeMaterialRulesSeeded = true;
             configuration.Save();
         }
@@ -307,7 +307,7 @@ public sealed class Plugin : IDalamudPlugin
                     $"{Name(x.Key)} {x.Value.MinimumPrice:N0}" +
                     (x.Value.MinimumMarginPercent > 0 ? $" +{x.Value.MinimumMarginPercent:N0}%" : string.Empty) +
                     (x.Value.CostBasis > 0 ? $" (old cost {x.Value.CostBasis:N0})" : string.Empty))) +
-                ". Older versions wrote these automatically; Advanced > Pricing can restore them.");
+                ". Older versions wrote these automatically; Settings > Pricing can put them back.");
             configuration.Current.ClearedLegacyMinimumsReported = true;
             configuration.Save();
         }
