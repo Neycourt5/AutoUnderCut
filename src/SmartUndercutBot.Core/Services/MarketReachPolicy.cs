@@ -16,7 +16,7 @@ public static class MarketReachPolicy
     /// <summary>Markets looked into per scan. Three requests' worth for each quality.</summary>
     public const int MaximumChecks = 60;
 
-    /// <summary>Profit in reach that makes a line worth adding without being asked: the least a trip may earn.</summary>
+    /// <summary>Profit in reach that makes a line worth adding without being asked: a trip of its own, three times over.</summary>
     public const decimal MinimumProfitToAdd = 75_000m;
 
     /// <summary>

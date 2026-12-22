@@ -1,281 +1,161 @@
 # Smart Undercutter
 
-Smart Undercutter is a Dalamud SDK 15 plugin for guarded retainer-market repricing and opt-in procurement.
+A Dalamud plugin (SDK 15, .NET 10) that runs a retainer trading business: it keeps your sale
+slots listed and competitively priced, finds stock that is cheaper on other worlds, travels to
+buy it, and lists it at home. Buying is opt-in, and every limit is yours to set.
 
-## Keep retainers stocked
+## Quick start
 
-1. Enable Lifestream and vnavmesh, and open the summoning-bell retainer list.
-2. Open `/sub`. On **Home**, review reinvestment, travel gil, spare-stock limits,
-   minimum expected return, and the quantity to keep in your bags.
-3. Press **Start all automation** (or use `/sub start`). This enables
-   automatic price changes, purchases, listing, gil collection, and repeat checks.
+1. Install **Lifestream** and **vnavmesh**. They are only needed for shopping trips.
+2. Open a summoning bell, so the retainer list is showing.
+3. Type `/sub` and look through **Settings > Money**: how much gil may be spent, how much is
+   never touched, and the smallest margin and profit a purchase needs.
+4. Press **Start** and leave the retainer list open.
 
-The loop checks every retainer, fills empty slots from eligible bag stock, searches
-for profitable purchases when capacity remains, travels to buy them, then returns
-home to list them. Retainer checks repeat every 5 minutes by default, so sold
-slots are detected on the next check. Bag refills get priority before shopping.
-The default priority shopper checks recent home-world sales, then live home
-prices for every configured buyable flip with sufficient demand. Item priority
-comes first, then observed sales volume. It visits Aether, Primal, Crystal and
-Dynamis in that order, buying qualifying live deals during each visit. A home
-bargain may be bought immediately when recent sales and another competing listing
-support the resale price. One purchase per item per world favors variety.
+**Stop** or `/sub stop` stops everything at once and keeps it off, also after a restart.
+`/sub start` does the same as the button. `/sub guided` leads you from deal to deal on other
+worlds and leaves the buying to you.
 
-Shopping returns to the bell after four away worlds or a 20-minute checkpoint
-between item checks, or sooner when stock, spending or bag limits are reached.
-Travel already in progress and a pending purchase finish before returning. Home
-checks also have a 20-minute bound; home quotes older than 30 minutes trigger a
-refresh trip. The saved next world/item resumes after the retainer pass and next
-shopping interval. Retainer checks run while at home, and resume after each trip.
+## What it does
 
-Nearby boards and bells are used first. Local travel defaults to Limsa Lower
-Decks, replacing the old `/li mb` shortcut, which goes to Ul'dah. World travel
-requests Limsa as Lifestream's gateway through its public IPC; older Lifestream
-versions fall back to the world-name chat command and their configured gateway.
-Custom local travel commands remain configurable.
+Start repeats this until you stop it:
 
-At the board the shopper types the query, waits, submits Enter, waits for the exact
-item row and opens it once. A visible results window is insufficient: the server
-must declare its listing count, matching listing packets must arrive, and the
-rows must settle. Every selected row, quantity, tax, budget and profit is checked
-again before the purchase packet. Inventory must confirm receipt within 30 seconds;
-explicit server rejection skips the order, while an unknown outcome stops buying.
-**Shopping > Recent live price comparisons** and the session log record each
-world's prices, quantities and decisions. Own retainers are excluded from resale
-comparisons. The older cached-deal plan and full live tour remain optional tools.
+1. **Check prices.** Every listing is compared with the live market board, about every two
+   minutes. Your own retainers never count as competition.
+2. **List stock.** Open slots are filled from your bags. A sale is noticed from the game's own
+   message, and its slot is refilled within about a minute.
+3. **Collect gil** from the retainers, so it can be spent again.
+4. **Decide about a trip.** If the prices it remembers promise enough profit, it reads the home
+   prices again, leaves, compares the worlds it planned, buys the best lots and returns.
 
-By default **Reinvest available gil and sale income** is on, so each trip may spend
-the whole balance apart from the travel reserve (5,000 gil, configurable to 0) and
-sales compound into the next trip. Turn it off to fall back to the per-trip
-maximum, which applies per trip and resets on the next one.
+### Pricing
 
-Starting from nothing works: at zero spendable gil no trip begins, and if the
-wallet runs dry partway through a route the trip is abandoned and the character
-returns to the home-world summoning bell rather than touring with no money. Start
-keeps repeating retainer passes there, which collect gil from anything that sold
-and notice freed sale slots, so shopping wakes as soon as new spendable income is detected.
+- The usual price is 1 gil under the cheapest real competitor.
+- A few cheap units that the market buys up within half a day are ignored.
+- A price that is lower than it needs to be is raised, to at most 110% of recent sales.
+- Stock whose cost is known is never sold at a loss, with one exception: if the market stays
+  below its cost for 24 hours, it may go down to 5% under cost.
+- A price 60% below recent sales is treated as a mistake or a price war and not followed.
 
-How much of one item may be held is capped by **maximum stock to hold**, a share of
-that item's observed weekly sales (25% by default). The cap counts stacks already
-listed on the retainers plus everything held in the bags, so a cheap item is not
-re-bought every trip until it crowds out everything else. One full target stack is
-always allowed, so an item with no stock can always be restocked. Bag-space
-reserves, per-item slot limits, minimum profit, and sale capacity still apply. If
-no deal qualifies, slots stay empty and another search runs later.
+### Buying
 
-### The portfolio comes before the slot count
+- A lot must keep a margin after the 5% buyer tax and your retainers' own seller fee: 20% on
+  food and potions that sell fast, 25% on other goods, 35% on low-value lots.
+- It must also earn at least 25,000 gil.
+- How much is held depends on what your own listings sell, not on what the whole market sells:
+  7 days of it for preferred lines, less for everything else, at most 9 listings of one item.
+- Your share of each market is measured from your sales. Until then 30% is assumed.
+- Lots are ranked by the gil they should earn per day, so a quick modest sale beats a slow
+  large one.
 
-Filling retainer slots is not the objective; holding good stock is. Every
-prospective purchase and every holding sits in one of three tiers:
+### Trips
 
-- **Core / preferred** - the curated food and gemdraughts, plus anything automatic
-  discovery finds that matches them. Targets **75%** of the portfolio by default.
-- **Secondary** - not pinned by hand, but with real trading characteristics:
-  meaningful value in the occupied sale slot, meaningful profit, and genuine sales
-  velocity. It uses whatever capacity the core stock does not.
-- **Opportunistic** - dyes, materia and one-off arbitrage. Capped at **10%** by
-  default so a good-looking percentage cannot take over the retainers.
+- A trip goes straight to the few worlds where known prices show enough profit. It has to
+  promise at least 25,000 gil, and should be back within 40 minutes.
+- If there is nothing worth a trip, it stays at the bell and keeps your prices up to date.
+- A longer circuit only visits worlds without a recent price report, at most every six hours.
+- **Shop now** always travels. Oceania is never visited.
 
-Stock already listed on the retainers counts toward these percentages, so a
-backlog of listed dye actively blocks buying more of it and pushes the next
-purchases back toward preferred stock. ROI stays a safety guard rather than the
-objective: plans are compared by core deficit first, then the opportunistic cap,
-then the profit velocity of the good stock, then absolute profit, and only last by
-how many slots get filled. A 300% return on a stack worth two thousand gil loses
-to a large, fast-moving stack of raid food, and **an empty slot is preferred to a
-slot of junk**. The lower fill-up margin reaches preferred and high-liquidity
-stock only, and is off by default since 1.0.0.77 (it equals the standard bar).
+### Listing sizes
 
-**Shopping > Why each item was chosen or skipped** and the session log show the
-tier, units per day, expected profit, ROI, estimated turnover in days, and the
-reason for every decision, with a portfolio summary line on Home.
+- Gemdraughts are sold in 99s, Popcorn and Potage in 50s, Nachos in 20s.
+- Dyes, materia and other goods are sized by worth: your stock is spread evenly over the sale
+  slots, between 50,000 and 400,000 gil a listing, and never in larger stacks than buyers take.
 
-### Price memory, market scans and sale tracking
+### New lines
 
-The plugin keeps its own price memory per character
-(`pluginConfigs/SmartUndercutBot/price-memory-<character>.json`, with a `.bak`):
-- every live board it reads, on every world;
-- the home market for each traded line: floor, depth, units per day, and the median sale price and size;
-- every one of your sales;
-- the latest sales ranking of the home world.
+Once a day it looks at what sells well at home and is cheaper elsewhere. Food and medicine are
+added on their own, two at a time and six at most, and dropped again when they stop qualifying.
+Everything else is only suggested, under **Markets > Other markets**.
 
-Readings older than seven days are dropped, and sales after thirty.
+## The dashboard
 
-How it is used:
-- After a reload, the away-world prices from the last circuit that are younger than
-  "remember away-world prices" are restored instead of read again.
-- Trips go to the worlds where memory shows cheap stock (see targeted trips below).
-- Buying still needs a fresh live board read, a fresh home price and every profit
-  guard. A remembered or cached price only decides where to look.
+| Tab | What it answers |
+|---|---|
+| **Overview** | What did I earn, where is my gil, what happens next, does anything need me? |
+| **Stock** | What do I hold, what did it cost, how long will it last, what may be sold? |
+| **Shopping** | Where does the next trip go, and why was each item bought or skipped? |
+| **Markets** | What do my lines cost elsewhere, and what else sells well? |
+| **Results** | Which items, trips and days earned the most? |
+| **Settings** | Every limit, with an explanation when you point at it. |
+| **Activity** | What did the last price checks decide, and why? |
 
-**Market scans** run without travelling. Turn them off or change the interval on the Market tab.
-- Every 30 minutes, for each traded line, Universalis is asked:
-  - for the cheapest listings across North America, each dated by its world's last upload;
-  - for the home market.
-- This costs about two small requests per twenty items.
-- Once a day, Saddlebag Exchange is asked what sold on the home world over the
-  last week, and Universalis where each of those items is cheapest elsewhere.
+### How profit is counted
 
-**Sale tracking** reads the game's own "has sold" message (LogMessage 745/748)
-while you are logged in.
-- Each sale is recorded with its quantity and the gil received after fees.
-- The next retainer check is brought forward to about 30 seconds later, so a sold
-  slot is refilled within a minute instead of waiting for the next scheduled pass.
-- The first few sales of each session also log their raw message parameters, so a
-  game patch that changes the message shows up in the session log.
+**Net profit** is what your sales brought in after the seller fee, minus what those items cost
+with the buyer tax, minus teleport fees. Only sales of stock whose cost is known count. Unsold
+stock is shown at what it cost, and what it might bring is a separate, clearly marked estimate.
 
-The **Market** tab shows:
-- your sales for the last day and week;
-- where each traded line is cheapest, with the units buyable at a 15% margin;
-- what sells on the home world, with its cheapest price elsewhere.
+The books begin when this version first runs. Nothing from before is guessed.
 
-### Trading rules chosen on 2026-11-01 (1.0.0.77)
+## Settings worth knowing
 
-- **Stuck stock.** When the market falls below what stock cost, the listing goes to
-  break-even straight away instead of holding an ask nobody pays. If the market
-  stays below cost for 24 hours, the listing follows it down, never more than 5%
-  under cost and never while the price-war guard sees a crash. New bag stacks get
-  the same prices.
-- **Raises.** A listing cheaper than it needs to be moves up to 1 gil under the
-  cheapest competitor, capped at 110% of what the same quality recently sold for
-  in game. No same-quality history means no raise; a lone seller is raised to the
-  cap only when the board was read in full. Ties are undercut.
-- **Spread.** At most 9 listings per item across the retainers (15% of 60).
-  Holdings are sized on our share of each market: 30% until the sale tracker has
-  measured the real one (12 hours of listening and 5 sales of that line).
-- **Margins.** 20% net after both taxes for food and potions, 25% for everything
-  else, never below 20%, and at least 25,000 gil profit per purchased lot.
-- **Targeted trips.** A trip goes straight to up to 6 worlds that the price memory
-  shows holding stock cheap enough to clear those margins, and is back within about
-  40 minutes. A full circuit of every world runs only when memory knows fewer than
-  3 such worlds, and at most every 6 hours. With nothing worth a trip, a scheduled
-  trip stays home; **Shop now** still travels.
-- **Listing sizes.** Listings come in the sizes home buyers take: gemdraughts in
-  99s, Popcorn and Potage in 50s, Nachos in 20s. A line with a listing size is
-  raised until one listing is worth about 100,000 gil. Each rule's size is the
-  "Listing" column under Shopping.
-- **Lines.** Nachos HQ, Mason's Abrasive and Multifaceted Alchemic are secondary
-  lines. The daily home-world scan adds food and medicine that sell well at home
-  with a 30%+ spread: at most 2 a scan and 6 in all, retired to sell-off after 3
-  scans in a row without qualifying, and never pinned as core.
-- **Old minimums.** Minimums older versions set automatically were cleared on
-  update and kept; **Advanced > Pricing** can restore them.
-- **Passes.** 2 minutes between retainer passes.
+- **Food and potions you keep** (Listing): 100 of each stay in your bags. If you do not use
+  them yourself, lower this, because it is gil that earns nothing.
+- **Margin for quick sales** (Money, off): a thinner margin for lots that should sell within a
+  day. It earned more in every simulated situation, and carries more risk.
+- **Food and potions are used until** (Stock levels): enter the date of the next expansion, and
+  stock of current food and potions runs down in time.
+- **Other goods too** (Markets, off): lets the daily look add dyes, materials and gear as well.
+- **Your retainers' city** is not a setting here, but it matters a great deal: each city takes
+  its own fee, from 0 to 5%. The Overview tells you when another city would save you gil.
 
-### Optional market discovery
+## Safety
 
-Separately from the daily home-world scan above, a region-wide market-statistics
-feed can suggest additional high-value, high-volume food and medicine. Candidates are validated against the game's own item data (the item
-exists, is tradable, its high-quality capability, and its category) before a rule
-is created, and results are cached for 24 hours. This is intelligence, not
-authorization: a suggested item still has to pass fresh live market-board prices,
-the live buyer tax, ROI, budget and every portfolio gate before anything is bought.
-The six curated items stay pinned whether or not discovery is enabled or reachable,
-and a discovery failure never interrupts normal shopping.
+- Every purchase is decided on a live, complete read of the board, seconds before it is made.
+  Item, quality, quantity, price, tax, profit, budget and bag space are all checked again.
+  Remembered and public prices only decide where to look.
+- A purchase whose outcome is unknown is never repeated. Buying stops, and it keeps watching
+  for the item to arrive.
+- An empty or incomplete board is never taken for an empty market.
+- Only items with a rule are ever listed. Gear and everything without a rule is left alone, and
+  so is the amount you keep for yourself.
+- After an uncertain purchase or listing nothing restarts by itself. Passing problems, such as
+  a busy Lifestream, are retried with growing pauses.
+- If your settings cannot be read, nothing runs and nothing is overwritten.
 
-Scouting uses Universalis' cached aggregate endpoint
-(`/api/v2/aggregated/{scope}/{ids}`, up to 100 items per request) to decide which
-worlds and items deserve an expensive live scan. Cached observations are a
-deliberately separate type from market listings, so they cannot be mistaken for
-something the planner may buy. Detailed listings and sale history are still
-requested for the home world, which is the resale anchor.
+Automation may be restricted by the game's terms or server rules; the operator is responsible
+for checking those rules.
 
-The default buying list contains HQ Grade 4 gemdraughts, HQ Caramel Popcorn and HQ Popoto Potage. Configurations created before Popoto Potage became a default get its rule added once on the first start after updating.
-**Only buy high-quality stock** is on by default: wherever an item exists at both
-qualities, only the high-quality form is bought. Categories that have no
-high-quality form at all, such as dyes, stay tradeable. This applies to buying only
-- sell-only stock is still listed from the bags whatever its quality.
+## Data
 
-**Keep a comfortable stock in bags** is on by default. It targets about 20% of
-checked retainer capacity, bounded between 5 and 20 spare sale stacks: 60 sale
-slots means a target of 12. Per-item targets range from 1 to 3 spare sale stacks,
-based on how many of that item are listed. Stock gets topped up as it moves onto
-retainers. Sales-volume, profit and budget checks can leave the target partly empty.
-Preferred food and potion deals can exceed that small buffer when existing stock
-still leaves room within their demand and concentration limits.
+**Sent out:** item numbers and world names to [Universalis](https://universalis.app), and your
+home world to [Saddlebag Exchange](https://saddlebagexchange.com) for its sales ranking. Nothing
+about your character, retainers, gil or sales leaves your computer.
 
-Non-preferred spare purchases use up to 20% of available capital by default, counting the saved
-acquisition cost of trading stock already in bags. Repeated trips do not reset
-that allowance. Sale-only backlog and personal reserves do not count as trading
-stock. Real free bag space is always required. Open sale slots allow normal
-shopping after the listing pass when spendable gil meets the trip minimum.
-Full retainers with replacement stock hunt every six scan intervals (at least
-60 minutes), while two-minute listing/undercut checks continue between trips.
-New vacancies or missing preferred replacements lift the slower schedule.
-Disable comfortable-stock mode to use the fixed spare-stack and vacancy targets.
+**Kept on your computer**, in `pluginConfigs`:
 
-**Bag slots** means actual occupied inventory slots. **Units** means individual
-items. **Sale stacks** means future listings at each rule's selling quantity:
-397 HQ potions in one inventory slot, with 100 reserved, make three sale stacks
-of 99. Home and Stock show these separately instead of calling every small
-future sale lot a physical bag stack.
+| File | Contents |
+|---|---|
+| `SmartUndercutBot.json` | Settings, rules and what your stock cost |
+| `SmartUndercutBot/trade-ledger-*.json` | Purchases, sales, trips and daily results |
+| `SmartUndercutBot/price-memory-*.json` | Prices seen in the last seven days |
+| `SmartUndercutBot/portfolio-*.json` | What is on your retainers and in your bags |
+| `SmartUndercutBot/wealth-history-*.json` | The wealth graph |
+| `SmartUndercutBot/logs` | One log for each session |
 
-Configure additional buying rules in **Shopping**. Dyes, materia and ethers are
-seeded as **sell-only**: everything held is listed from the bags with nothing kept
-back, and they are never bought as stock. The high-volume `General-purpose` and
-`Wide Spectrum` dye lines (either spelling, with or without a hyphen) are the exception - those are traded like any other stock. Sell-only items are also left out of the
-Universalis deal scan - asking about hundreds of items the plugin would never buy
-is what made that scan time out with a 504.
+Each has a `.bak` copy, except the logs.
 
-Universalis requests retry transient failures (504, 502, 429, timeouts) up to three
-times with a growing delay, and a scan keeps whatever batches did answer instead of
-discarding all of them. A scan fails only when nothing answered at all, and then it
-retries on the procurement interval. The **Stock** tab lists every bag item and marks
-each row Sell or Ignored, so it is visible what automatic listing will and will not
-touch - gear and anything without a rule is never listed.
+## Install
 
-Leave the game running and the retainer list open between trips. **Home** shows
-the current action, last checked capacity, and next check. **Stock** shows bag
-inventory, **Shopping** contains buying rules and manual routes, **Earnings**
-shows valuation estimates, and **Advanced** contains pricing, individual switches,
-timing, and the activity log. Settings save automatically.
+Add this address in the Dalamud settings under **Experimental > Custom Plugin Repositories**:
 
-**Stop all automation** or `/sub stop` stops every controller and disarms recurring
-work, including after a plugin reload. To resume, return to the bell and press
-Start. Initial retainer loading waits for the game data; transient menu failures
-return to the bell and retry after a minute. Bag refills preserve the next full
-retainer-check deadline. When a purchase or listing could not be verified, check it in the game
-before restarting. Temporary failures while returning home schedule another home
-attempt; they do not start another shopping route on the visited world.
+```text
+https://github.com/Neycourt5/AutoUnderCut/releases/latest/download/repo.json
+```
 
-## What is implemented
+Save, then search for **Smart Undercutter** in the plugin installer.
 
-- Starts when the summoning-bell retainer list opens, or manually with `/sub`.
-- Visits every available retainer and opens every occupied market listing.
-- Uses the in-game Compare Prices request and Dalamud market-board events for live listings and sale history.
-- Reuses a complete live result for matching same-item rows for 30 seconds; distinct-item requests are throttled and transient failures retry the same row with backoff.
-- Resolves the stabilized Adjust Price item before every request and preserves duplicate-stack slot alignment even when market data fails.
-- Excludes all of the player's retainers before choosing the lowest competitor.
-- Defaults to undercutting the lowest real competitor by one gil with no tolerance band.
-- Detects extreme crash listings (60% below recent history by default) and leaves the item unchanged without blocking normal market swings.
-- Submits through the real Adjust Price numeric control and confirm callback, then verifies the server-updated retainer slot.
-- Uses randomized 250-450 ms action delays and stops on movement, logout, changed listings, or unknown write outcomes; known menu/read failures have bounded recovery.
-- Supports price floors, cost-basis margins, HQ/NQ filtering, match-lowest mode, optional tolerance bands, and 99/999 rounding.
-- Provides an ImGui status dashboard, per-retainer progress, queue with live/target prices, configuration, and audit log.
-- Saves retainer holdings and gil per character across bell closes, travel, and plugin restarts, refreshing each retainer when scanned. Earnings history uses atomic saves with backup recovery; frequent scans retain the graph's starting point, and even its first observation is visible.
-- Includes eligible unlisted bag stock after reserves and sale tax in projected wealth. Home-price estimates take priority, paid cost is a labeled fallback, and unpriced units are reported separately. Unsold value is not earned gil.
-- Automatically filters bag stock to HQ Grade 4 gemdraughts and HQ Caramel Popcorn, prices them from the current-world market, and fills free retainer slots with complete 99-stacks while preserving 100 of each item for personal use by default.
-- Consolidates inventory stacks before bag filling, skips retainers already at 20/20 during fill-only runs, validates the exact visible safety-seeded row before every write, and returns to the main bell list before idling.
-- Builds diversified purchase plans from home-world Universalis sale history and competing listings, constrained by gil, bag slots, confirmed retainer sale slots, weekly sales, ROI, and per-item limits.
-- Searches North America by default. Oceania is excluded from saved search scopes, automatic plans, guided routes, live tours and outgoing shopping travel.
-- Full live tours are limited to 8 low-stock items; regular automation uses targeted deal routes.
-- Uses Lifestream for world and cross-data-center travel and vnavmesh for local approaches, then revalidates every candidate against the live in-game listing before submitting a purchase.
-- Offers a guided deal route that prioritizes Universalis opportunities by world, travels to each market board, flashes the FFXIV taskbar icon, shows expected prices and guarded ceilings, and waits for a manual Done / Next command.
-- Returns home, opens a summoning bell, distributes purchased stacks into open retainer slots, and feeds them through the normal live repricing pass.
-- The curated procurement set is HQ Grade 4 gemdraughts plus HQ Caramel Popcorn and HQ Popoto Potage, each priced on every world of a circuit; legacy Grade 3 gemdraught and food defaults are removed during migration.
-- Persists the landed unit cost of automatic purchases, including the buyer fee. Purchased stock can follow any competitive price that earns a profit after seller tax; older buying-margin targets no longer prevent profitable cuts. An optional explicit minimum-price override remains available.
+## Development
 
-Dry-run mode remains available. Repricing writes, purchases, automatic listing, and recurring procurement each have separate controls. Automatic curated bag refills are enabled during idle bell runs; market-board purchases remain separately armed.
+- `src/SmartUndercutBot.Core`: the rules (pricing, purchases, trips, books), without the game.
+- `src/SmartUndercutBot`: the plugin itself (automation, game access, web services, dashboard).
+- `tests/SmartUndercutBot.Core.Tests`: tests of the rules, and of the real controllers against a
+  simulated game with a controllable clock.
+- `tests/SmartUndercutBot.Simulation`: [an offline trading simulation](tests/SmartUndercutBot.Simulation/README.md)
+  that compares two versions of the rules on made-up markets.
 
-## Projects
-
-- `src/SmartUndercutBot.Core`: pure pricing, procurement, and portfolio valuation models and services.
-- `src/SmartUndercutBot`: Dalamud plugin, automation controller, live market-data service, game UI adapter, and dashboard.
-- `tests/SmartUndercutBot.Core.Tests`: pricing, procurement, portfolio valuation, Universalis parsing, and automation regression tests. The route tests run the production controller with simulated game services and a controllable clock.
-
-## Build
-
-Install the .NET 10 SDK and set up a normal Dalamud development environment, then run:
+With the .NET 10 SDK and a normal Dalamud development environment:
 
 ```powershell
 dotnet restore SmartUndercutBot.sln
@@ -283,30 +163,10 @@ dotnet test SmartUndercutBot.sln -c Release
 dotnet build SmartUndercutBot.sln -c Release
 ```
 
-## Install through Dalamud
+[PURCHASING_RESALE_LOGIC.md](PURCHASING_RESALE_LOGIC.md) describes every rule in detail, and
+[PLAN.md](PLAN.md) the state of the work.
 
-Add this URL under Dalamud Settings -> Experimental -> Custom Plugin Repositories:
-
-```text
-https://github.com/Neycourt5/AutoUnderCut/releases/latest/download/repo.json
-```
-
-Save it, then search for **Smart Undercutter** in the plugin installer.
-
-Use `/sub guided` to start a fresh guided Universalis deal route, or launch it from **Shopping**. Guided routes wait for manual buying; they are separate from the automatic stocking loop.
-
-## Operational notes
-
-Game structures and UI callbacks can change after an FFXIV patch. Rebuild against the current Dalamud release after patches and test in dry-run mode first. Do not interact with the retainer UI while a run is active. Use `/sub stop` or the dashboard's Stop all automation button to abort. Automated tests simulate game services; a successful build does not verify travel plugins or native UI callbacks in a running game.
-
-The procurement workflow expects Lifestream and vnavmesh to be installed. Its default Lifestream shortcut is `/li mb`; this can be changed in Shopping. Automatic procurement only starts while the character is idle at an open summoning-bell retainer list. A completed retainer pass supplies the current free-slot count; newly empty slots trigger a bag refill first, followed by a guarded deal scan if capacity remains. Shopping skips scans while no unreserved sale slots or bag space are available.
-
-A user stop, an uncertain purchase submission, and an unverified listing stay halted until explicitly started again. Closing and reopening the retainer window does not clear a safety stop. Passing procurement failures such as Lifestream being busy or a failed Universalis scan schedule a retry after the procurement interval. Failed returns home also retry the home journey while automatic procurement remains enabled. Stop all automation and `/sub stop` cancel owned Lifestream travel, vnavmesh movement/pathfinding, and pending bag-listing scans. Retainer, bag-listing, and procurement controllers coordinate access to the game UI. Purchases recheck the destination world, open board, purchase arming, inventory reserve, budget, and profit after live buyer tax immediately before submission.
-
-World transfers wait for market windows to close and allow up to ten minutes for cross-data-center queues. Approach and interaction failures have bounded retries. The live tour includes larger home-world stacks when calculating the resale floor, even when those stacks exceed the configured purchase size.
-
-The live hunt scans all worlds before starting its buying pass. Item searches ignore leftover manual category filters and retry timed-out searches up to three attempts, with 15 seconds per attempt plus up to 10 seconds for the server to answer once the result row is open.
-
-Live listings are read from the game's own market board once it stops changing: every declared row on the board, a short final page, or a quiet period. Rows are accepted from every page stream the server sends for the request, and an empty board is only believed after 2.5 seconds of silence. An empty board never becomes a home resale price or marks a world as checked, so it is read again. Every read writes one `MARKET READ` line to the session log with the declared count, pages, request ids, rows and timing, so a change in the game's packet flow shows up in the log. Completion reports confirmed purchases and skipped orders; an empty plan distinguishes missing home-world resale data from deals rejected by the configured guards. The audit log records loaded listing counts, purchase requests sent, and inventory-confirmed purchases separately.
-
-Automation may be restricted by the game's terms or server rules; the operator is responsible for checking those rules.
+Automated tests simulate game services; a successful build does not verify travel plugins or
+native UI callbacks in a running game. After a game patch, rebuild against the current Dalamud
+release and try it first with **Change prices** and **Buy** switched off under
+**Settings > Automation**.

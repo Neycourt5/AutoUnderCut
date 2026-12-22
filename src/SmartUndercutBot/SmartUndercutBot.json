@@ -1,8 +1,8 @@
 {
   "Author": "AutoUnderCut",
   "Name": "Smart Undercutter",
-  "Punchline": "Keep retainers stocked with automatic repricing and shopping.",
-  "Description": "Use /sub to review your limits and start keeping retainers stocked. Checks every retainer, fills from curated HQ bag stock, travels to buy qualifying deals, returns home to list purchases, and repeats. Requires Lifestream and vnavmesh for travel. Automatic buying is opt-in; uncertain purchases and listings stop for review. Use /sub stop to stop all automation.",
+  "Punchline": "Runs your retainers as a trading business: prices, stock, shopping trips and real profit.",
+  "Description": "Keeps every retainer listing competitively priced, fills open sale slots from your bags, and travels to buy stock that is cheaper on other worlds. The dashboard shows what you really earned after fees, where your gil is, and why each item was bought or skipped. Type /sub, set your limits and press Start; /sub stop stops everything. Needs Lifestream and vnavmesh for travel. Buying is opt-in, and an uncertain purchase stops it until you have looked.",
   "ApplicableVersion": "any",
   "Tags": [
     "market board",

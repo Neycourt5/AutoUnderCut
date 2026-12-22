@@ -25,7 +25,7 @@ public sealed record TripDecision(
 ///
 /// Repricing stands still while the character is away, and stock that is not the
 /// cheapest hardly sells, so a trip has to earn its time. The price memory already
-/// knows most of the region: every traded line's cheapest listings each half hour, and
+/// knows most of the region: every traded line's cheapest listings every ten minutes, and
 /// every board read on a trip. Those remembered offers go through the same planner that
 /// decides the purchases, so a trip only leaves for stock that would then be bought.
 ///

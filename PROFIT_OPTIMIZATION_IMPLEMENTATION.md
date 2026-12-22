@@ -1,5 +1,9 @@
 # Profit Optimization — Implementation Report
 
+> **Historical.** This report describes the work up to version 1.0.0.68. Margins, limits and
+> defaults have changed since. The rules in force are in
+> [PURCHASING_RESALE_LOGIC.md](PURCHASING_RESALE_LOGIC.md).
+
 **What this is.** A record of the rework of AutoUndercutter's purchasing and allocation
 strategy, from the percentage-driven, fixed-slot model documented in
 `PURCHASING_RESALE_LOGIC.md` (commit `ad1fa36`) to a demand-driven model whose objective is

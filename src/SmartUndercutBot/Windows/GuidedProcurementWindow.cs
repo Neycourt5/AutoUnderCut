@@ -58,7 +58,7 @@ public sealed class GuidedProcurementWindow : Window
         }
 
         var lastWorld = procurement.CurrentGuidedWorldNumber >= procurement.GuidedWorldCount;
-        if (ImGui.Button(lastWorld ? "Done here — return home" : "Done here — next world"))
+        if (ImGui.Button(lastWorld ? "Done here, go home" : "Done here, next world"))
             procurement.CompleteGuidedWorldReview();
         ImGui.SameLine();
         if (ImGui.Button("Stop guided route"))
