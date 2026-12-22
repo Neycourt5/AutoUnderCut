@@ -50,59 +50,59 @@ here than it does in the game.
 
 | Situation | Profit a day, 1.0.0.77 | now | Change | Range | Better, of 20 | Hours away, 1.0.0.77 | now | Slots used, 1.0.0.77 | now |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| An ordinary fortnight | 620,710 | 697,451 | +12% | +58,114 to +95,367 | 19 | 194 | 17 | 24% | 34% |
+| An ordinary fortnight | 620,710 | 696,193 | +12% | +58,099 to +92,867 | 19 | 194 | 17 | 24% | 34% |
 | Hardly any cheap stock on other worlds, as in December 2026 | 191,171 | 213,683 | +12% | +12,776 to +32,248 | 17 | 110 | 4 | 11% | 13% |
-| Steady prices and strong demand | 1,072,405 | 1,225,966 | +14% | +128,878 to +178,245 | 20 | 210 | 26 | 29% | 43% |
-| Prices falling 5% a day | 514,450 | 606,122 | +18% | +68,786 to +114,556 | 20 | 208 | 24 | 40% | 52% |
+| Steady prices and strong demand | 1,072,405 | 1,227,987 | +15% | +130,679 to +180,485 | 20 | 210 | 27 | 29% | 43% |
+| Prices falling 5% a day | 514,450 | 606,097 | +18% | +68,772 to +114,523 | 20 | 208 | 24 | 40% | 52% |
 | Many competitors who undercut constantly | 295,599 | 325,717 | +10% | +16,085 to +44,149 | 16 | 151 | 8 | 21% | 24% |
-| Few competing listings at home | 758,740 | 867,512 | +14% | +80,688 to +136,856 | 20 | 221 | 21 | 26% | 39% |
+| Few competing listings at home | 758,740 | 867,077 | +14% | +80,579 to +136,094 | 20 | 221 | 21 | 26% | 39% |
 | Strong demand, little stock to buy | 396,043 | 433,905 | +10% | +22,079 to +53,646 | 16 | 144 | 11 | 10% | 17% |
-| Home prices jump by 80% for half a day, three times | 638,044 | 700,861 | +10% | +41,401 to +84,232 | 18 | 194 | 17 | 25% | 34% |
-| Food and potions lose 40% on day four and stay there | 416,580 | 495,876 | +19% | +61,291 to +97,302 | 20 | 194 | 15 | 31% | 41% |
-| Demand for food and potions halves on day five, dyes and materia double | 538,625 | 626,137 | +16% | +69,134 to +105,890 | 19 | 203 | 18 | 30% | 42% |
-| Plenty of cheap stock that hardly anyone wants | 456,059 | 492,063 | +8% | +15,306 to +56,702 | 16 | 237 | 16 | 49% | 56% |
-| Starting over with 1.2 million gil | 506,404 | 582,141 | +15% | +43,367 to +108,106 | 16 | 158 | 15 | 14% | 24% |
-| 60 million gil to put to work | 620,710 | 697,451 | +12% | +58,114 to +95,367 | 19 | 194 | 17 | 24% | 34% |
-| Every slot taken and bags full of spares | 649,833 | 705,636 | +9% | +37,918 to +73,687 | 18 | 196 | 16 | 39% | 47% |
+| Home prices jump by 80% for half a day, three times | 638,044 | 701,386 | +10% | +41,219 to +85,463 | 18 | 194 | 17 | 25% | 34% |
+| Food and potions lose 40% on day four and stay there | 416,580 | 495,145 | +19% | +60,969 to +96,161 | 20 | 194 | 15 | 31% | 41% |
+| Demand for food and potions halves on day five, dyes and materia double | 538,625 | 626,093 | +16% | +69,131 to +105,805 | 19 | 203 | 18 | 30% | 42% |
+| Plenty of cheap stock that hardly anyone wants | 456,059 | 491,897 | +8% | +15,030 to +56,645 | 16 | 237 | 16 | 49% | 56% |
+| Starting over with 1.2 million gil | 506,404 | 581,702 | +15% | +42,631 to +107,964 | 16 | 158 | 15 | 14% | 24% |
+| 60 million gil to put to work | 620,710 | 696,193 | +12% | +58,099 to +92,867 | 19 | 194 | 17 | 24% | 34% |
+| Every slot taken and bags full of spares | 649,833 | 705,725 | +9% | +37,944 to +73,841 | 18 | 196 | 16 | 39% | 47% |
 | Nothing on sale, five million gil | 570,341 | 643,406 | +13% | +56,034 to +90,096 | 20 | 194 | 17 | 17% | 27% |
 | Most of the money in popcorn | 622,396 | 687,371 | +10% | +46,519 to +83,431 | 19 | 193 | 17 | 19% | 29% |
-| Price reports eight times older than usual | 573,103 | 588,878 | +3% | +2,342 to +29,209 | 14 | 182 | 46 | 22% | 28% |
-| Every third world cannot be reached | 577,687 | 667,236 | +16% | +70,610 to +108,488 | 19 | 211 | 24 | 22% | 32% |
-| The slots full of stock that hardly sells | 468,130 | 519,509 | +11% | +28,792 to +73,967 | 18 | 154 | 15 | 92% | 96% |
+| Price reports eight times older than usual | 573,103 | 591,091 | +3% | +3,803 to +32,175 | 14 | 182 | 46 | 22% | 29% |
+| Every third world cannot be reached | 577,687 | 665,777 | +15% | +69,698 to +106,483 | 19 | 211 | 24 | 22% | 32% |
+| The slots full of stock that hardly sells | 468,130 | 518,736 | +11% | +28,245 to +72,967 | 18 | 154 | 15 | 92% | 96% |
 | Buyers want a third of the usual quantity | 103,039 | 129,214 | +25% | +14,932 to +37,420 | 16 | 234 | 9 | 74% | 80% |
-| Stock elsewhere only comes in large lots | 698,168 | 972,350 | +39% | +224,740 to +323,624 | 20 | 217 | 19 | 30% | 45% |
-| The game runs six hours a day | 392,614 | 439,345 | +12% | +30,422 to +63,040 | 18 | 52 | 9 | 19% | 23% |
+| Stock elsewhere only comes in large lots | 698,168 | 971,216 | +39% | +224,144 to +321,951 | 20 | 217 | 19 | 30% | 45% |
+| The game runs six hours a day | 392,614 | 438,994 | +12% | +30,139 to +62,622 | 18 | 52 | 9 | 19% | 23% |
 
 The ordinary fortnight in full, with the optional quick-sale margin in the last column:
 
 | | 1.0.0.77 | Now | Now, quick sales at 12% |
 |---|--:|--:|--:|
-| Realized profit | 8,689,947 | 9,764,309 | 11,500,242 |
-| Profit a day | 620,710 | 697,451 | 821,446 |
-| Gain in wealth | 7,206,839 | 8,524,362 | 10,369,010 |
-| Revenue | 41,818,173 | 49,212,766 | 64,362,218 |
-| Profit per slot-day | 43,880 | 34,946 | 37,304 |
-| Slots in use | 24.3% | 34.2% | 37.5% |
-| Sales | 234.2 | 305.1 | 373.2 |
+| Realized profit | 8,689,947 | 9,746,708 | 11,485,545 |
+| Profit a day | 620,710 | 696,193 | 820,396 |
+| Gain in wealth | 7,206,839 | 8,478,326 | 10,345,408 |
+| Revenue | 41,818,173 | 49,167,324 | 64,329,468 |
+| Profit per slot-day | 43,880 | 35,115 | 37,263 |
+| Slots in use | 24.3% | 33.9% | 37.5% |
+| Sales | 234.2 | 305.5 | 372.6 |
 | Hours to sell | 17.6 | 18.0 | 16.6 |
 | Days to turn stock over | 1.2 | 1.1 | 1.0 |
-| Wealth in stock | 21.3% | 23.2% | 25.7% |
-| Most wealth in stock | 66.2% | 66.7% | 67.3% |
+| Wealth in stock | 21.3% | 23.1% | 25.8% |
+| Most wealth in stock | 66.2% | 66.7% | 67.2% |
 | Largest drop in wealth | 5.3% | 5.3% | 5.1% |
-| Sold at a loss of | 6,964 | 13,047 | 14,276 |
-| Stock left at cost | 1,786,443 | 2,365,123 | 2,854,278 |
-| Stock left at today's price | 2,616,932 | 3,438,773 | 4,036,643 |
-| Spent on stock | 26,437,344 | 33,114,448 | 46,562,672 |
-| Trips | 706.9 | 172.7 | 217.1 |
-| Trips that bought nothing | 594.5 | 9.1 | 11.8 |
+| Sold at a loss of | 6,964 | 13,430 | 14,276 |
+| Stock left at cost | 1,786,443 | 2,283,250 | 2,830,161 |
+| Stock left at today's price | 2,616,932 | 3,328,464 | 4,003,621 |
+| Spent on stock | 26,437,344 | 33,006,098 | 46,521,484 |
+| Trips | 706.9 | 172.4 | 216.7 |
+| Trips that bought nothing | 594.5 | 9.0 | 11.8 |
 | Hours away | 193.9 | 16.9 | 21.5 |
-| Worlds visited | 2,971 | 186 | 237 |
-| Lots bought | 147.1 | 181.2 | 233.8 |
+| Worlds visited | 2,971 | 186 | 236 |
+| Lots bought | 147.1 | 180.9 | 233.4 |
 | Lots gone on arrival | 5.9 | 1.1 | 1.1 |
-| Profit offered elsewhere | 34,318,764 | 33,862,581 | 33,191,036 |
-| Part of it bought | 24.1% | 26.5% | 27.9% |
+| Profit offered elsewhere | 34,318,764 | 33,827,286 | 33,190,619 |
+| Part of it bought | 24.1% | 26.4% | 27.9% |
 | Part gone before anyone reported it | 23.8% | 29.6% | 29.4% |
-| Share of sales while listed | 35.0% | 32.2% | 34.5% |
+| Share of sales while listed | 35.0% | 32.7% | 34.5% |
 
 ## The optional quick-sale margin
 
@@ -111,28 +111,28 @@ within a day be bought at 12% instead of 20 to 35%.
 
 | Situation | Profit a day without | with | Change | Better, of 20 |
 |---|--:|--:|--:|--:|
-| An ordinary fortnight | 697,451 | 821,446 | +18% | 20 |
+| An ordinary fortnight | 696,193 | 820,396 | +18% | 20 |
 | Hardly any cheap stock on other worlds, as in December 2026 | 213,683 | 247,474 | +16% | 20 |
-| Steady prices and strong demand | 1,225,966 | 1,468,679 | +20% | 20 |
-| Prices falling 5% a day | 606,122 | 676,941 | +12% | 20 |
+| Steady prices and strong demand | 1,227,987 | 1,471,001 | +20% | 20 |
+| Prices falling 5% a day | 606,097 | 677,844 | +12% | 20 |
 | Many competitors who undercut constantly | 325,717 | 426,713 | +31% | 20 |
-| Few competing listings at home | 867,512 | 1,007,716 | +16% | 20 |
+| Few competing listings at home | 867,077 | 1,006,299 | +16% | 20 |
 | Strong demand, little stock to buy | 433,905 | 512,978 | +18% | 20 |
-| Home prices jump by 80% for half a day, three times | 700,861 | 830,988 | +19% | 20 |
-| Food and potions lose 40% on day four and stay there | 495,876 | 591,653 | +19% | 20 |
-| Demand for food and potions halves on day five, dyes and materia double | 626,137 | 722,202 | +15% | 20 |
-| Plenty of cheap stock that hardly anyone wants | 492,063 | 508,808 | +3% | 18 |
-| Starting over with 1.2 million gil | 582,141 | 705,433 | +21% | 20 |
-| 60 million gil to put to work | 697,451 | 821,883 | +18% | 20 |
-| Every slot taken and bags full of spares | 705,636 | 823,796 | +17% | 20 |
+| Home prices jump by 80% for half a day, three times | 701,386 | 830,900 | +18% | 20 |
+| Food and potions lose 40% on day four and stay there | 495,145 | 591,159 | +19% | 20 |
+| Demand for food and potions halves on day five, dyes and materia double | 626,093 | 723,167 | +16% | 20 |
+| Plenty of cheap stock that hardly anyone wants | 491,897 | 508,520 | +3% | 17 |
+| Starting over with 1.2 million gil | 581,702 | 705,433 | +21% | 20 |
+| 60 million gil to put to work | 696,193 | 820,630 | +18% | 20 |
+| Every slot taken and bags full of spares | 705,725 | 825,026 | +17% | 20 |
 | Nothing on sale, five million gil | 643,406 | 783,531 | +22% | 20 |
 | Most of the money in popcorn | 687,371 | 820,676 | +19% | 20 |
-| Price reports eight times older than usual | 588,878 | 697,882 | +19% | 20 |
-| Every third world cannot be reached | 667,236 | 788,704 | +18% | 20 |
-| The slots full of stock that hardly sells | 519,509 | 585,282 | +13% | 18 |
+| Price reports eight times older than usual | 591,091 | 696,119 | +18% | 20 |
+| Every third world cannot be reached | 665,777 | 788,393 | +18% | 20 |
+| The slots full of stock that hardly sells | 518,736 | 585,401 | +13% | 18 |
 | Buyers want a third of the usual quantity | 129,214 | 165,825 | +28% | 18 |
-| Stock elsewhere only comes in large lots | 972,350 | 1,110,807 | +14% | 19 |
-| The game runs six hours a day | 439,345 | 522,272 | +19% | 20 |
+| Stock elsewhere only comes in large lots | 971,216 | 1,112,820 | +15% | 19 |
+| The game runs six hours a day | 438,994 | 521,382 | +19% | 20 |
 
 It accepts thinner margins than the approved ones, which is why it is not switched on. In 90
 days of real sales on the home world, a lot bought at 12% and sold within a day would have

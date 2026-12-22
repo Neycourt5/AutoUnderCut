@@ -19,7 +19,7 @@ Historical (v73 session logs, aggregates only):
 
 Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 
-- The six core lines have no listing that clears 20% net right now. The margin bars are not what limits profit; the narrow list of traded lines is.
+- The six core lines have no listing in North America that clears 20% net right now. The margin bars are not what limits profit; the narrow list of traded lines is.
 - The resale anchor on the main planning path is close to unbiased (median error +0.1% over three days). It needs a guard on thin boards, not a redesign.
 - Current seller fees by city: Limsa, Gridania and Ul'dah 5%, Ishgard and Tuliyollal 3%, Kugane, Crystarium and Old Sharlayan 0%.
 - Seeded dyes and materia buy lots of at most 20 units, yet a lot must earn 25,000 gil. For cheap units both cannot be true. The lot limit was the part that hurt: with any lot allowed and the 25,000 gil kept, the materia lines had 414,000 gil of profit in reach instead of 224,000 (one snapshot, one line at a time). Dropping the 25,000 instead would have added about 100,000.
@@ -80,6 +80,7 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - The planner, the stock count, the purchase record and the bag lister all ask for the same size, so a lot is judged by the listings it really becomes. A scrap under half a listing goes up with the last full one. Other leftovers only take slots that would stand empty, three kept free (`BagListingPolicy`).
   - A margin bar is chosen by what the lot itself is worth, not by a full stack of the line. Larger lots would otherwise have loosened the bar for small ones. Food and potions keep the full-stack measure.
   - Before a line has a record of its own, its expected share counts only the demand a listing of our size serves. A first lot our share would need more than ten days to clear is refused.
+  - Lots are chosen twice, by the best score and by the best score for each sale slot, and the plan that is worth more is used. Ranking lots by their total alone let one large lot of a slow item take the last nine slots. Real boards of both regions at a 5% fee, expected gil a day: 10 open slots 379,000 to 511,000 (+35%), 20 slots +27%, 40 slots +15%, 60 slots +10%. The simulator, where slots are rarely short, does not change.
   - Lines the plugin adds keep back whatever the player already held when they were added (`ReserveHeldUnits`).
   - The daily ranking runs its 60 best untraded markets through the real buying rules, so a suggestion says what it would earn (`MarketReachPolicy`). The user decides; the plugin still only adds food and medicine by itself.
 - [x] E. Repricing (14). The planned write retry was dropped: no write was ever lost.
@@ -106,7 +107,11 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - Buying order: the data center the character stands in, then the rest of that region, then the others by profit, and the home data center last. The published order went by profit alone and could cross between the regions for every stop. One published test described that order; it now provokes the same case (a home stop between two failed European visits) through the second attempt.
   - A refused visit on the buying leg is noticed after a minute instead of ten, in both regions.
   - Trips, surveys, the daily ranking and its reach all read both regions while Europe is shopped. Everything that counted 60 slots counts 20 for each retainer.
+  - Travel to Europe is temporary by Square Enix's own announcement, without an end date. When it closes, two failed starts in a row leave it out for six hours at a time, and nothing else has to change.
 - [ ] J. Validation: full suite, migration on a copy of the live settings, independent review of this change.
+  - Migration rehearsed on a private copy of the live settings, read and written the way Dalamud does: from settings 44 (v1.0.0.73) and from what v1.0.0.79 makes of the same file (47). Both arrive at the same settings 49, value for value. No arming switch turns on, no cost of tracked stock is lost, a second start changes nothing.
+  - First independent review (the branch before the merge), 8 findings, all fixed: a purchase in flight was lost in a crash; a lot counted for more listings than its item may have; a sale message matched to another retainer's stack booked a sale twice; gil taken out by hand hid the next offline sales; messages were dropped after three days; pricing of untraded items was lost; a double click on "Trade"; a tooltip that claimed purchases on the spot.
+  - Second independent review (books, upgrade, the rest), 13 findings, 11 fixed: among them a failed settings save that could interrupt a stop, settings changes that were never retried, a sale booked twice through the message of another city, a seller fee learned from the wrong stack, and a dismissed retainer that stayed in the books for ever. In a random world with 38 mixes and 20 seeds each, sales booked twice went from up to 30 to 0 of 48,000, wrongly learned fees from up to 3,636 to 0.
 - [ ] K. Release per AGENTS.md.
 
 # Completed: v1.0.0.79 run overnight, shop Europe, fill every retainer
