@@ -18,6 +18,8 @@ public static class SaleReconciler
     // Every extra listing doubles the combinations and with them the odds that a wrong
     // set matches by chance. Eight keeps that well under one in a hundred.
     private const int MaximumSubsetSize = 8;
+    // Of more than that, how many may turn out not to have been sold.
+    private const int MaximumLeftOut = 3;
 
     public static ulong Proceeds(uint unitPrice, uint quantity, decimal feePercent)
     {
@@ -43,39 +45,68 @@ public static class SaleReconciler
     }
 
     /// <summary>
-    /// The listings among <paramref name="gone"/> whose sale explains exactly
-    /// <paramref name="gil"/>, or null when nothing or more than one thing does.
-    /// Everything having sold is tried first and preferred: a listing that vanished
-    /// was nearly always bought.
+    /// The seller fee at which all of these sales together brought exactly this much, or null.
+    /// To be tried first: a listing that vanished was nearly always bought.
     /// </summary>
-    public static (IReadOnlyList<TrackedListing> Sold, decimal FeePercent)? Explain(
-        IReadOnlyList<TrackedListing> gone, ulong gil)
+    public static decimal? FeeForAll(IReadOnlyList<TrackedListing> gone, ulong gil)
     {
         ArgumentNullException.ThrowIfNull(gone);
-        var priced = gone.Where(x => x.UnitPrice > 0 && x.Quantity > 0).ToArray();
+        return gil > 0 && gone.Count > 0 && gone.All(HasPrice) ? SingleRate(gone, gil) : null;
+    }
+
+    /// <summary>
+    /// The listings among <paramref name="gone"/> whose sale explains exactly
+    /// <paramref name="gil"/>, or null when nothing or more than one thing does.
+    /// </summary>
+    /// <param name="knownFee">
+    /// The rate the retainer is known to pay. With a dozen stacks of a few lines at nearly the
+    /// same price, some of them come to almost any amount at some other rate.
+    /// </param>
+    public static (IReadOnlyList<TrackedListing> Sold, decimal FeePercent)? Explain(
+        IReadOnlyList<TrackedListing> gone, ulong gil, decimal? knownFee = null)
+    {
+        if (FeeForAll(gone, gil) is { } all)
+            return (gone.ToArray(), all);
+        var priced = gone.Where(HasPrice).ToArray();
         if (gil == 0 || priced.Length == 0)
-            return null;
-        if (priced.Length == gone.Count && SingleRate(priced, gil) is { } all)
-            return (priced, all);
-        if (priced.Length > MaximumSubsetSize)
             return null;
 
         (TrackedListing[] Sold, decimal Fee)? found = null;
-        for (var mask = 1; mask < 1 << priced.Length; mask++)
+        for (var fee = 0; fee <= MaximumFeePercent; fee++)
         {
-            var subset = priced.Where((_, i) => (mask & 1 << i) != 0).ToArray();
-            for (var fee = 0; fee <= MaximumFeePercent; fee++)
+            if (knownFee is { } known && known != fee)
+                continue;
+            var proceeds = priced.Select(x => (long)Proceeds(x.UnitPrice, x.Quantity, fee)).ToArray();
+            // Of a few stacks any may be unsold, of many only some: after a night away a few may
+            // have been taken down, or their gil may be late.
+            var most = priced.Length <= MaximumSubsetSize ? priced.Length : MaximumLeftOut;
+            foreach (var unsold in Unsold(proceeds, proceeds.Sum() - (long)gil, most))
             {
-                if (Total(subset, fee) != gil)
-                    continue;
-                // Two identical stacks are the same answer whichever of them sold.
-                if (found is { } other && (other.Fee != fee || !SameStacks(other.Sold, subset)))
+                var sold = priced.Where((_, i) => !unsold.Contains(i)).ToArray();
+                // Two alike stacks are the same answer whichever of them sold: the same goods
+                // for the same gil, even if the prices on them were a gil apart.
+                if (found is { } other && (other.Fee != fee || !SameGoods(other.Sold, sold)))
                     return null;
-                found ??= (subset, fee);
+                found ??= (sold, fee);
             }
         }
         return found;
     }
+
+    /// <summary>Every choice of up to <paramref name="most"/> stacks, by position, that would have brought exactly the missing gil.</summary>
+    private static IEnumerable<int[]> Unsold(long[] proceeds, long missing, int most, int from = 0)
+    {
+        if (missing == 0)
+            yield return [];
+        if (missing <= 0 || most == 0)
+            yield break;
+        for (var i = from; i < proceeds.Length; i++)
+            if (proceeds[i] <= missing)
+                foreach (var others in Unsold(proceeds, missing - proceeds[i], most - 1, i + 1))
+                    yield return [i, .. others];
+    }
+
+    private static bool HasPrice(TrackedListing x) => x.UnitPrice > 0 && x.Quantity > 0;
 
     private static decimal? SingleRate(IReadOnlyList<TrackedListing> listings, ulong gil)
     {
@@ -94,8 +125,8 @@ public static class SaleReconciler
     private static ulong Total(IEnumerable<TrackedListing> listings, int fee) =>
         listings.Aggregate(0UL, (sum, x) => sum + Proceeds(x.UnitPrice, x.Quantity, fee));
 
-    private static bool SameStacks(IEnumerable<TrackedListing> a, IEnumerable<TrackedListing> b) =>
-        a.Select(Key).Order().SequenceEqual(b.Select(Key).Order());
+    private static bool SameGoods(IEnumerable<TrackedListing> a, IEnumerable<TrackedListing> b) =>
+        a.Select(Goods).Order().SequenceEqual(b.Select(Goods).Order());
 
-    private static (uint, bool, uint, uint) Key(TrackedListing x) => (x.ItemId, x.IsHighQuality, x.Quantity, x.UnitPrice);
+    private static (uint, bool, uint) Goods(TrackedListing x) => (x.ItemId, x.IsHighQuality, x.Quantity);
 }

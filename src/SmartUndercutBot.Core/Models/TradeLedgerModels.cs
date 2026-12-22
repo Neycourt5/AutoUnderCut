@@ -179,11 +179,12 @@ public sealed record RetainerState
     /// <summary>Visits in a row that left some of the gil unexplained.</summary>
     public int UnsettledVisits { get; set; }
     /// <summary>
-    /// What the retainer held when that was less than <see cref="ExplainedGil"/>. Either its
-    /// gil had not caught up with a sale yet, or the player had taken some out. Which of the
-    /// two it was shows at the next visit, so both are kept until then.
+    /// What the retainer held when that was not <see cref="ExplainedGil"/>, so that what comes
+    /// in next can be told from what is still open. If it was less, either the gil had not
+    /// caught up with a sale or the player had taken some out, and this is the least it held
+    /// since. If it was more, nothing explains the rest so far, and this is what it held last.
     /// </summary>
-    public long? ShortGil { get; set; }
+    public long? SeenGil { get; set; }
 }
 
 /// <summary>A sale message whose stack has not been seen to be gone yet.</summary>

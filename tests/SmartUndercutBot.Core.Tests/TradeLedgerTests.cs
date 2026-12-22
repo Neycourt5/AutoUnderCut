@@ -309,6 +309,66 @@ public sealed class TradeLedgerTests
         Assert.Equal(Food, Assert.Single(found.NewSales).ItemId);
     }
 
+    /// <summary>A stack put up and sold between two looks leaves gil that nothing accounts for.</summary>
+    [Fact]
+    public void GilNothingExplainsDoesNotHideTheNextSale()
+    {
+        var books = Books();
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0), Listing(1, Food)], Start, newVisit: true);
+        var strange = books.ObserveRetainer(RetainerA, Limsa, 123_456, [Listing(0), Listing(1, Food)], Start.AddHours(1), newVisit: true);
+
+        var paid = SaleReconciler.Proceeds(4_000, 99, 5);
+        var next = books.ObserveRetainer(RetainerA, Limsa, 123_456 + (uint)paid, [Listing(1, Food)], Start.AddHours(2), newVisit: true);
+        var last = books.ObserveRetainer(RetainerA, Limsa, 123_456 + (uint)paid, [Listing(1, Food)], Start.AddHours(3), newVisit: true);
+
+        Assert.Empty(strange.NewSales);
+        Assert.Equal(paid, Assert.Single(next.NewSales).GilAfterFees);
+        Assert.Equal((0UL, 123_456UL), (next.UnexplainedGil, last.UnexplainedGil));
+        Assert.Equal((1, paid), (books.Totals(Start.AddHours(3), 1).Sales, books.Totals(Start.AddHours(3), 1).Revenue));
+    }
+
+    [Fact]
+    public void AStackTakenDownDoesNotHideWhatSoldOvernight()
+    {
+        var books = Books();
+        // Lines priced a gil or two apart, as undercutting leaves them.
+        var stacks = Enumerable.Range(0, 12).Select(x => Listing((short)x, x % 2 == 0 ? Potion : Food, price: 4_000 + (uint)x)).ToArray();
+        books.ObserveRetainer(RetainerA, Limsa, 0, stacks, Start, newVisit: true);
+        var first = (uint)SaleReconciler.Proceeds(stacks[11].UnitPrice, 99, 5);
+        books.ObserveRetainer(RetainerA, Limsa, first, stacks[..11], Start.AddHours(1), newVisit: true);
+
+        // The player took one of them down before going to bed.
+        var overnight = stacks[..11].Where(x => x.Slot != 4).Sum(x => (long)SaleReconciler.Proceeds(x.UnitPrice, 99, 5));
+        var found = books.ObserveRetainer(RetainerA, Limsa, first + (uint)overnight, [], Start.AddHours(10), newVisit: true);
+
+        Assert.Equal(10, found.NewSales.Count);
+        Assert.Equal(overnight, found.NewSales.Sum(x => (long)x.GilAfterFees));
+    }
+
+    [Fact]
+    public void AStackTakenDownDoesNotHideThatTheFeeHasChanged()
+    {
+        var books = Books();
+        books.ObserveRetainer(RetainerA, Limsa, 0, [Listing(0), Listing(1), Listing(2, Food, price: 4_010)], Start, newVisit: true);
+        var before = (uint)SaleReconciler.Proceeds(4_000, 99, 3);
+        books.ObserveRetainer(RetainerA, Limsa, before, [Listing(1), Listing(2, Food, price: 4_010)], Start.AddHours(1), newVisit: true);
+        Assert.Equal(3m, books.SellerFee(RetainerA, Start.AddHours(1)));
+
+        var after = books.ObserveRetainer(RetainerA, Limsa, before + (uint)SaleReconciler.Proceeds(4_000, 99, 5), [],
+            Start.AddHours(2), newVisit: true);
+
+        Assert.Equal(5m, Assert.Single(after.NewSales).FeePercent);
+        Assert.Equal(5m, books.SellerFee(RetainerA, Start.AddHours(2)));
+    }
+
+    [Fact]
+    public void TheSameGoodsForTheSameGilAreOneAnswer()
+    {
+        // The first and last together, or the two in the middle.
+        var stacks = new uint[] { 4_000, 4_002, 4_002, 4_004 }.Select((x, i) => Listing((short)i, price: x)).ToArray();
+        Assert.Equal(2, SaleReconciler.Explain(stacks, 99 * 8_004UL)!.Value.Sold.Count);
+    }
+
     [Fact]
     public void AnAmbiguousAmountProvesNothing()
     {

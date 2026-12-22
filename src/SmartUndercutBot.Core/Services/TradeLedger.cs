@@ -286,29 +286,52 @@ public sealed class TradeLedger
             var found = new List<LedgerSale>();
             var confirmed = 0;
             var announced = 0L;
-            // What may have come in: the rise over what the books expect, over what it was last
-            // seen to hold when that was less, or all of it if the player has emptied it since.
-            // Gil taken out by hand leaves no other trace. An unchanged balance says that
+            // What may have come in: the rise over what the books expect, over what it held at the
+            // last look when that was something else, or all of it if the player has emptied it
+            // since. Gil taken out by hand leaves no other trace. An unchanged balance says that
             // nothing came in, however well a stack would fit it.
-            var rises = gil == state.ExplainedGil ? [] : new[]
+            var expected = state.ExplainedGil;
+            var rises = gil == expected ? [] : new[]
             {
-                gil - state.ExplainedGil,
-                state.ShortGil is { } low ? gil - low : 0,
-                state.ExplainedGil > 0 ? gil : 0,
+                gil - expected, state.SeenGil is { } seen ? gil - seen : 0, expected > 0 ? gil : 0,
             }.Where(x => x > 0).Distinct().ToArray();
-            decimal? Prove() => rises.Select(rise => BookProvenSales(retainerId, state, gil, rise - announced, now, found,
-                ref confirmed)).FirstOrDefault(x => x is not null);
+            var usualFee = FeeReading(retainerId, now) is { FromWindow: false } known ? known.Percent : (decimal?)null;
+            decimal? Prove()
+            {
+                // The likely case first: everything open was sold, or everything that has gone
+                // since the last look. Only then a part of it, at the usual fee if at all possible.
+                gone.RemoveAll(x => !state.Unpaid.Any(y => ReferenceEquals(x, y)));
+                var open = rises.Where(x => x > announced).Select(x => (Rise: x, Gil: (ulong)(x - announced))).ToArray();
+                foreach (var stacks in new[] { state.Unpaid, gone })
+                    foreach (var (rise, amount) in open)
+                        if (SaleReconciler.FeeForAll(stacks, amount) is { } all)
+                            return Book(rise, stacks.ToArray(), all);
+                foreach (var rate in new[] { usualFee, null }.Distinct())
+                    foreach (var (rise, amount) in open)
+                        if (SaleReconciler.Explain(state.Unpaid, amount, rate) is { } proof)
+                            return Book(rise, proof.Sold, proof.FeePercent);
+                return null;
+            }
+
+            decimal Book(long rise, IReadOnlyList<TrackedListing> sold, decimal rate)
+            {
+                BookProvenSales(retainerId, state, sold, rate, now, found, ref confirmed);
+                // What was already open at the last look stays open.
+                state.ExplainedGil = state.SeenGil is { } seen && seen > expected && rise == gil - seen ? expected + rise : gil;
+                return rate;
+            }
 
             var fee = Prove();
-            if (fee is null && (announced = MatchMessages(retainerId, state, rises, now, ref confirmed)) > 0)
+            if (fee is null && rises.Length > 0 &&
+                (announced = MatchMessages(retainerId, state, rises[0], usualFee, ref confirmed)) > 0)
                 fee = Prove();
 
             // Still at the lower figure at the next visit, or up from it by exactly the announced
             // sales: the gil was taken out and is not coming.
-            if (gil < state.ExplainedGil && state.ShortGil is { } before && gil == before + announced && (newVisit || announced > 0))
+            if (gil < state.ExplainedGil && state.SeenGil is { } before && gil == before + announced && (newVisit || announced > 0))
                 state.ExplainedGil = gil;
             var residual = gil - state.ExplainedGil;
-            state.ShortGil = residual >= 0 ? null : Math.Min(gil, (state.ShortGil ?? gil) + announced);
+            state.SeenGil = residual == 0 ? null : residual > 0 ? gil : Math.Min(gil, (state.SeenGil ?? gil) + announced);
 
             // Each stack gets its own few visits. While sales kept coming, one shared count wrote
             // off stacks that had only just gone.
@@ -317,7 +340,7 @@ public sealed class TradeLedger
                     listing.VisitsUnpaid++;
             var withdrawn = state.Unpaid.RemoveAll(x => x.VisitsUnpaid >= UnsettledVisitLimit);
             var unexplained = 0UL;
-            if (residual == 0 || confirmed + found.Count > 0)
+            if (residual == 0)
                 state.UnsettledVisits = 0;
             else if (newVisit && ++state.UnsettledVisits >= UnsettledVisitLimit)
             {
@@ -327,7 +350,7 @@ public sealed class TradeLedger
                     Day(now).UnexplainedIncome += unexplained;
                 }
                 state.ExplainedGil = gil;
-                state.ShortGil = null;
+                state.SeenGil = null;
                 state.UnsettledVisits = 0;
             }
             state.At = now;
@@ -346,8 +369,8 @@ public sealed class TradeLedger
             if (data.Retainers.TryGetValue(retainerId, out var state))
             {
                 state.ExplainedGil -= amount;
-                if (state.ShortGil is { } low)
-                    state.ShortGil = Math.Max(0, low - amount);
+                if (state.SeenGil is { } seen)
+                    state.SeenGil = Math.Max(0, seen - amount);
             }
             Day(now).Collected += amount;
             Changed(now);
@@ -355,19 +378,16 @@ public sealed class TradeLedger
     }
 
     /// <summary>
-    /// Book the vanished stacks whose proceeds come to exactly this much. One that a message
-    /// had announced is in the books already and is only ticked off.
+    /// Book vanished stacks that the gil proves were sold. One that a message had announced is
+    /// in the books already and is only ticked off.
     /// </summary>
-    /// <returns>The seller fee they were sold at, or null when the amount proves nothing.</returns>
-    private decimal? BookProvenSales(ulong retainerId, RetainerState state, uint gil, long amount, DateTimeOffset now,
-        List<LedgerSale> found, ref int confirmed)
+    private void BookProvenSales(ulong retainerId, RetainerState state, IReadOnlyList<TrackedListing> proven, decimal fee,
+        DateTimeOffset now, List<LedgerSale> found, ref int confirmed)
     {
-        if (amount <= 0 || SaleReconciler.Explain(state.Unpaid, (ulong)amount) is not { } proof)
-            return null;
-        foreach (var listing in proof.Sold)
+        state.Unpaid.RemoveAll(x => proven.Any(y => ReferenceEquals(x, y)));
+        foreach (var listing in proven)
         {
-            state.Unpaid.RemoveAll(x => ReferenceEquals(x, listing));
-            var paid = SaleReconciler.Proceeds(listing.UnitPrice, listing.Quantity, proof.FeePercent);
+            var paid = SaleReconciler.Proceeds(listing.UnitPrice, listing.Quantity, fee);
             var message = data.OpenMessages.FindIndex(x => x.ItemId == listing.ItemId && x.Quantity == listing.Quantity &&
                 x.GilAfterFees == paid && CanBeFrom(x, retainerId));
             if (message >= 0)
@@ -380,38 +400,34 @@ public sealed class TradeLedger
             // biased guess at how long it took.
             var seen = listing.LastSeenAt ?? state.At;
             found.Add(AddSale(now, listing.ItemId, listing.ItemName, listing.IsHighQuality, listing.Quantity, paid,
-                SaleEvidence.RetainerGil, listing, proof.FeePercent, seen + (now - seen) / 2, messageSeen: false));
+                SaleEvidence.RetainerGil, listing, fee, seen + (now - seen) / 2, messageSeen: false));
         }
-        state.ExplainedGil = gil;
-        var reading = new SellerFeeReading(proof.FeePercent, now, now + FeeLife);
+        var reading = new SellerFeeReading(fee, now, now + FeeLife);
         if (state.TownId != 0)
             data.TownFees[state.TownId] = reading;
         else
             data.RetainerFees[retainerId] = reading;
-        return proof.FeePercent;
     }
 
     /// <summary>
     /// Set announced sales against vanished stacks where the gil alone does not settle it.
     /// The certain ones first, so that a likely one never takes another message's stack.
     /// </summary>
-    /// <param name="rises">
-    /// What may have come in. A message is left alone until its gil is there: the stack may have
-    /// been taken down, and the message be about one on another retainer.
+    /// <param name="rise">
+    /// What came in. No more messages are used than it can pay for: a stack may have been taken
+    /// down, and the message be about one on another retainer.
     /// </param>
     /// <returns>What those sales brought.</returns>
-    private long MatchMessages(ulong retainerId, RetainerState state, IReadOnlyCollection<long> rises, DateTimeOffset now,
-        ref int confirmed)
+    private long MatchMessages(ulong retainerId, RetainerState state, long rise, decimal? usualFee, ref int confirmed)
     {
         var brought = 0L;
-        var fee = FeeReading(retainerId, now) is { FromWindow: false } proven ? proven.Percent : (decimal?)null;
         foreach (var exactly in new[] { true, false })
             foreach (var message in data.OpenMessages.Where(x => CanBeFrom(x, retainerId)).ToArray())
             {
                 var paid = brought + (long)message.GilAfterFees;
                 var index = exactly
-                    ? rises.Any(x => x >= paid) ? FindExactly(state.Unpaid, message, fee) : -1
-                    : rises.Any(x => x == paid || x > paid && message.RetainerId == retainerId)
+                    ? rise >= paid ? FindExactly(state.Unpaid, message, usualFee) : -1
+                    : rise == paid || rise > paid && message.RetainerId == retainerId
                         ? state.Unpaid.FindIndex(x => x.ItemId == message.ItemId && x.Quantity == message.Quantity &&
                                                       x.IsHighQuality == message.IsHighQuality)
                         : -1;

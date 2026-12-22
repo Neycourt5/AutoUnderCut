@@ -64,31 +64,72 @@ public sealed class TradeLedgerTruthTests(ITestOutputHelper output)
         Assert.All(runs, x => Assert.True(x.Booked.Sales <= x.Real.Sales && x.Booked.Gil <= x.Real.Gil));
     }
 
+    /// <summary>Full retainers that nobody looks at for a day, so that a dozen stacks sell in between.</summary>
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(0.5)]
+    [InlineData(0.0)]
+    public void ADayAwayIsBookedAsWellAsAnHour(double announced)
+    {
+        var runs = Enumerable.Range(1, Runs).Select(seed => Trade(seed, announced, slots: 20, visits: 0.1)).ToArray();
+        Report(runs);
+        Assert.All(runs, x => Assert.Equal((x.Real, 0UL), (x.Booked, x.Unexplained)));
+    }
+
+    /// <summary>
+    /// Only the player takes stacks down, and nothing says so. One that looks like a stack
+    /// that was sold can be taken for it, so this is the one case that is not quite exact.
+    /// </summary>
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(0.5)]
+    [InlineData(0.0)]
+    public void StacksThePlayerTakesDownAreHardlyEverTakenForSales(double announced)
+    {
+        var runs = Enumerable.Range(1, Runs).Select(seed => Trade(seed, announced, slots: 20, takenDown: 0.003)).ToArray();
+        Report(runs);
+        Assert.InRange(runs.Sum(x => x.Booked.Gil), 0.98 * runs.Sum(x => x.Real.Gil), 1.002 * runs.Sum(x => x.Real.Gil));
+    }
+
+    /// <summary>Cities change their fee. What sold on both sides of that between two visits cannot be told apart.</summary>
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(0.5)]
+    [InlineData(0.0)]
+    public void ANewFeeHidesNoMoreThanTheSalesAroundIt(double announced)
+    {
+        var runs = Enumerable.Range(1, Runs).Select(seed => Trade(seed, announced, slots: 20, newFees: true)).ToArray();
+        Report(runs);
+        Assert.InRange(runs.Sum(x => x.Booked.Gil), 0.96 * runs.Sum(x => x.Real.Gil), 1.002 * runs.Sum(x => x.Real.Gil));
+    }
+
     private void Report(IReadOnlyCollection<Result> runs)
     {
         foreach (var run in runs.Where(x => x.Booked != x.Real).Take(5)) output.WriteLine($"{run}");
-        output.WriteLine($"{runs.Sum(x => x.Booked.Sales)} of {runs.Sum(x => x.Real.Sales)} sales booked");
+        output.WriteLine($"{runs.Sum(x => x.Booked.Sales)} of {runs.Sum(x => x.Real.Sales)} sales booked, " +
+            $"{(double)runs.Sum(x => x.Booked.Gil) / runs.Sum(x => x.Real.Gil):P2} of the gil");
     }
 
     private sealed record Result(int Seed, (int Sales, long Gil) Real, (int Sales, long Gil) Booked, ulong Unexplained);
 
-    private sealed class Retainer(ulong id, uint town, int fee)
+    private sealed class Retainer(ulong id, uint town, int fee, int slots)
     {
         public ulong Id { get; } = id;
         public uint Town { get; } = town;
-        public int Fee { get; } = fee;
+        public int Fee { get; set; } = fee;
         public uint Gil { get; set; }
         public uint LastSale { get; set; }
-        public TrackedListing?[] Slots { get; } = new TrackedListing?[8];
+        public TrackedListing?[] Slots { get; } = new TrackedListing?[slots];
     }
 
-    private static Result Trade(int seed, double announced, double emptiedAfterVisit = 0, double emptiedAnyTime = 0, double late = 0)
+    private static Result Trade(int seed, double announced, double emptiedAfterVisit = 0, double emptiedAnyTime = 0, double late = 0,
+        int slots = 8, double visits = 0.6, double takenDown = 0, bool newFees = false)
     {
         var random = new Random(seed);
         var now = Start;
         var books = new TradeLedger(null, TimeZoneInfo.Utc);
         // Two in one city and one in another with a lower fee.
-        Retainer[] retainers = [new(11, 1, 5), new(12, 1, 5), new(13, 4, 3)];
+        Retainer[] retainers = [new(11, 1, 5, slots), new(12, 1, 5, slots), new(13, 4, 3, slots)];
         uint[] items = [100, 200, 300];
         var (sales, gil) = (0, 0L);
         foreach (var item in items) books.RecordPurchase(now, item, $"Item {item}", true, 90_000, 90_000_000, "Leviathan");
@@ -132,6 +173,8 @@ public sealed class TradeLedgerTruthTests(ITestOutputHelper output)
         for (var step = 0; step < 250; step++)
         {
             now = now.AddMinutes(random.Next(2, 90));
+            if (newFees && step == 120)
+                (retainers[0].Fee, retainers[1].Fee, retainers[2].Fee) = (3, 3, 0);
             foreach (var x in retainers)
                 for (var slot = 0; slot < x.Slots.Length; slot++)
                     if (x.Slots[slot] is { } sold && random.NextDouble() < 0.05)
@@ -144,12 +187,17 @@ public sealed class TradeLedgerTruthTests(ITestOutputHelper output)
                         if (random.NextDouble() < announced)
                             books.RecordSaleMessage(new(now, sold.ItemId, true, sold.Quantity, paid, x.Town, sold.ItemName));
                     }
+            if (takenDown > 0)
+                foreach (var x in retainers)
+                    for (var slot = 0; slot < x.Slots.Length; slot++)
+                        if (x.Slots[slot] is not null && random.NextDouble() < takenDown)
+                            x.Slots[slot] = null;
             if (random.NextDouble() < emptiedAnyTime)
             {
                 var emptied = retainers[random.Next(retainers.Length)];
                 emptied.Gil = emptied.LastSale = 0;
             }
-            if (random.NextDouble() < 0.6)
+            if (random.NextDouble() < visits)
                 Visit(retainers[random.Next(retainers.Length)]);
             if (random.NextDouble() < 0.05)
                 books = new(JsonSerializer.Deserialize<TradeLedgerData>(JsonSerializer.Serialize(books.ToData())), TimeZoneInfo.Utc);

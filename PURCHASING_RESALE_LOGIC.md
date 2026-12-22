@@ -231,9 +231,12 @@ averaged in, and it is cleared when the last tracked unit is sold.
   (`SaleReconciler`), or the game's own message. Where both exist the gil decides which stack was
   meant, so two retainers selling the same line a gil apart are not mixed up.
 - A listing that is gone gets three visits for its gil to show up. After that it counts as taken
-  down.
+  down. One you take down yourself can very rarely pass for a sale, if another just like it sold.
 - Gil you take out of a retainer yourself does not hide later sales. If you take it out before a
-  check has seen it, those sales are missing unless the game announced them. Nothing is made up.
+  check has seen it, those sales are missing unless the game announced them.
+- Gil that no listing explains is shown as that after three visits, and does not hide the sales
+  after it. It happens when a city changes its fee and sales from before and after the change are
+  found at the same visit, or when a listing goes up and sells between two visits.
 - Stock that is gone without a sale is shown as that, not as profit or loss.
 - Unsold stock is shown at cost. What it might bring is a separate estimate at today's price.
 
