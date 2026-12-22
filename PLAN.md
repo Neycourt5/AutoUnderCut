@@ -1,4 +1,4 @@
-# In progress: travel as patch 7.58 left it (v1.0.0.81)
+# Completed: travel as patch 7.58 left it (v1.0.0.81)
 
 Started 2026-12-22. The user asked to check the first session log of v1.0.0.80. There is none yet, so what its first run will meet was checked instead: the current game, the plugins it travels with, and what happens when the longest journey goes wrong.
 
@@ -25,6 +25,13 @@ No setting was added and settings stay at version 49. No buying, pricing or marg
 - 40 of the new tests are random half days on the real shopping controller (`TravelChaosTests`): visits that stall, end in another world or never end, lost connections, login queues, plugins that vanish, purchases without an answer or with a late one, and Stop at any moment. On every tick nothing may be bought twice, while logged out or after Stop, and no journey may begin after Stop. Afterwards buying and visits to Europe have to resume by themselves. Run once with 3,000 days: 467,822 visits, 204,466 of them across the ocean, and 430,968 purchases, no promise broken.
 - Ten deliberate breakages of the travel code were each caught by a test.
 - Not proven: nothing of this has run in the game. Lifestream's public source ends with the code of 2.6.0.13, so newer versions are known from their release notes only. Whether it can bring the character home while a world list is still open on the character screen is unknown. If it cannot, the trip stops after five attempts and says to log in.
+
+## Publication
+
+- [x] Released on 2026-12-22 and verified from the public download URLs. Commit 942178d pushed to origin/main, annotated tag v1.0.0.81 on it. Release workflow 51098576507 and Build 51098569032 both succeeded on that commit.
+- The latest release is v1.0.0.81, published 15:41 UTC, not a draft or prerelease. The public latest `repo.json` and the ZIP manifest report 1.0.0.81 / API 15, with the install and update URLs unchanged.
+- Both DLLs and the manifest are at the ZIP root. The ZIP is 1,211,631 bytes, and its SHA-256 matches GitHub's digest: 8F6CF12E30D68CCE6F5BCC0B1881F86D63F6F7B7452662F71542AD201F330EA6.
+- Ready through the Dalamud installer. Nothing in this version has run in the game yet. What to look at in its first log is listed under v1.0.0.80 below.
 
 # Completed: independent review, realized profit and trip economics (v1.0.0.80)
 
