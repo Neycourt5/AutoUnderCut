@@ -1,4 +1,4 @@
-# Current: independent review, realized profit and trip economics (v1.0.0.80)
+# Completed: independent review, realized profit and trip economics (v1.0.0.80)
 
 Started 2026-12-21 on branch `feat/realized-profit-and-trip-economics`. The user asked for an independent engineering and economic review of v1.0.0.77, the worthwhile improvements implemented and tested, and a release. Rules for this pass: preserve the financial safeguards and approved trading rules; anything that would relax one ships switched off, with its evidence; keep logs, prices paid, character and retainer names out of the repository; never run live game actions during development.
 
@@ -121,7 +121,23 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - What it confirmed: 80 random nights of ten hours each on the real controllers (895 purchases, 15,793 retainer checks, 52 reloads, 185 stops, faults injected throughout) never bought another item, never paid more than was seen, kept the reserve and the trip budget, bought nothing twice after an unclear answer, wrote no price to another item and did nothing after a stop. 3,000 random markets kept every limit of the planner.
   - Fourth independent review (the fixes of the third), five findings, all minor. Fixed: a retainer the game lists but will not open lost its stock in the count; a character that logs in while another's purchase is open was told to press Start, which then did nothing for up to 15 minutes, and now reads when it can begin; gil that went on a trip without a purchase on record is pointed out in the log, for a stack that arrives later than anyone waits. Left as it is: two stacks repriced by hand to the same total, sold while another retainer sells the same line, are booked twice. Using messages that several retainers could have caused would settle that, but in random worlds of single units it booked 15 sales twice instead of 1 of 28,500. Also left: one random market in 400,000 where the plan scores 2.6% below the version before.
   - What it confirmed: 2,750 random runs with disconnects, two characters, stops and reloads never bought before a Start, after a Stop, for the wrong character or twice, and never beyond the plan; 740,000 random markets kept every limit of the planner; 4,000 random sequences of starts, stops, failed saves and crashes never came back armed after a stop. Repeated on the final code: 4,400 more random runs of the shopping controller and 190,000 random markets, nothing found.
-- [ ] K. Release per AGENTS.md.
+- [x] K. Released on 2026-12-22 and verified from the public download URLs.
+  - 31 commits up to bce6376 pushed to origin/main; annotated tag v1.0.0.80 on bce6376. Release workflow 51066206598 and Build 51066188637 both succeeded on that commit.
+  - The latest release is v1.0.0.80, published 13:13 UTC, not a draft or prerelease. The public latest `repo.json` and the ZIP manifest report 1.0.0.80 / API 15, with the install and update URLs unchanged.
+  - Both DLLs and the manifest are at the ZIP root. The ZIP is 1,204,716 bytes, and its SHA-256 matches GitHub's digest: 6DF31D39D9C1FE7C4DA35868557E17CE381951F106F666CBFAB5466FB75AB8F7.
+  - Ready through the Dalamud installer. Nothing in this version has run in the game yet.
+
+## To look at in the first live session
+
+The game ran v1.0.0.73 last, so this list covers everything since. All of it is in the session log unless noted.
+
+- `MARKET READ` lines: whether price reads complete at the first try (the rewrite of v1.0.0.74 was inferred from logs).
+- Results > Items: whether the learned seller fee equals the one the retainer vocate shows, and whether booked sales match the retainers' sale history.
+- The first purchase: that it is on record at the price paid, and that the plan lists it in the sizes given on the Stock page.
+- The first trip to another data center, then the first one to Europe: arrival, the way back, and that the trip is still this character's.
+- `RETAINER SALE raw` lines: whether the game's sale message has the layout the parser expects.
+- An unattended night: whether recovery gets back to the bell, and how often (`UNATTENDED RECOVERY`).
+- `GIL WITHOUT A PURCHASE` should never appear; if it does, a stack arrived later than the plugin waits.
 
 ## Measured, and left for later
 
