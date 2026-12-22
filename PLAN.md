@@ -31,7 +31,7 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 
 | # | Finding | Impact | Confidence | Status |
 |---|---|---|---|---|
-| 1 | Realized profit does not exist anywhere: no sale is matched to its cost, no trip is judged against its forecast | High | Certain | ledger done, dashboard next |
+| 1 | Realized profit does not exist anywhere: no sale is matched to its cost, no trip is judged against its forecast | High | Certain | done |
 | 2 | The trip gate counts stock the planner refuses (coverage, lots, slots, rules), so a trip can repeat for up to 24 h and buy nothing | High | Certain in code | done |
 | 3 | Stock over the 9-listing cap still counts as filling free slots, so nothing else is bought for them | High | Certain in code | done |
 | 4 | Seller fee assumed at 5% when 3% was charged: floors about 2% too high, returns understated | High | Exact match | done |
@@ -45,9 +45,11 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 | 12 | Refused world transfers, dead boards and failures away from home each idle for ten minutes | Medium | Logs and code | done |
 | 13 | Rows already bought, or gone from a board, keep attracting trips | Medium | Certain in code | done |
 | 14 | A pass that listed new stacks opened the wrong rows afterwards: it left the new slots out of its queue but opens rows by position. 20 of 466 repricing visits, about 49 of 285 older stacks passed over. It also explains all 18 "server verification" errors, which first looked like lost writes: the price had landed on an identical neighbour | Medium | Logs | done |
-| 15 | Whole-bag scans every frame, disk flushes per repriced row, a config save per drag frame | Medium | Certain in code | open |
-| 16 | Discovered lines the player removes come back; sizes edited by hand are overwritten | Medium | Certain in code | rules done, dashboard next |
-| 17 | The dashboard presents estimated wealth change as income, and describes behavior that no longer exists | Medium | Certain in code | open |
+| 15 | Whole-bag scans every frame, disk flushes per repriced row, a config save per drag frame | Medium | Certain in code | done |
+| 16 | Discovered lines the player removes come back; sizes edited by hand are overwritten | Medium | Certain in code | done |
+| 17 | The dashboard presents estimated wealth change as income, and describes behavior that no longer exists | Medium | Certain in code | done |
+| 22 | Every purchase copied the general pricing rule into the item. A later change of the general rule never reached anything bought once: 30 items in the live settings | Medium | Certain in code | done |
+| 23 | Stock listed at break-even above the market counted at its asking price in the wealth figures | Low | Certain in code | done |
 | 19 | Buying stops at the price of the first chosen lot. Dearer lots the comparison also chose on that world are dropped without a word: 3 of 109 in the logs | Low | Logs and test | done |
 | 20 | Lines the plugin adds by itself list everything of that item in the bags, the player's own supply included | Safety | Certain in code | done |
 | 21 | One unanswered request postpones the daily sales ranking by a day, and half an answer replaces the last full one | Low | Certain in code | done |
@@ -62,9 +64,10 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - Each proof also gives the seller fee, because price x quantity minus the fee is an exact integer. Purchases are planned at the highest fee proven among the retainers in use, and at 5% where nothing recent proves one.
   - The capture share is now learned from time on sale and what it sold (gamma-Poisson mean, the configured share counting as three sales). The previous estimate needed five sales first, so it could never correct a line that does not sell, and it only counted hours online. It, its watch spans and the never-called `SellThroughObserver` are gone.
 - [x] C. Trips (2, 5, 12, 13, 18).
-  - `TripPlanner` (Core) runs the remembered offers through the planner that decides the purchases, under the same `PlanLimits` (gil, slots, stock held, margins). The scheduler, the route and the dashboard read the one `NextTrip` decision. A trip needs 75,000 gil of expected profit (`TargetedTripMinimumProfit`) and each stop the lot minimum.
+  - `TripPlanner` (Core) runs the remembered offers through the planner that decides the purchases, under the same `PlanLimits` (gil, slots, stock held, margins). The scheduler, the route and the dashboard read the one `NextTrip` decision. A trip needs 25,000 gil of expected profit (`TargetedTripMinimumProfit`), the least one lot may earn, and each stop the lot minimum. The first draft asked for 75,000; the simulator showed that this left 7% of the profit behind.
   - A trip of fewer than three worlds takes along spares: where it would go if the planned stock were gone.
   - When a circuit is due, only the worlds nobody has priced for six hours are visited (a survey). `FullCircuitReadsEveryWorld` restores the old behavior. Public readings of the traded lines have a median age of 1.4 hours, so a full circuit mostly re-read known prices.
+  - Public prices are read every 10 minutes instead of 30 (config v47), the home market still every 30. About half of a bargain's worth is gone after six hours, and a fifth after two.
   - The home board is read before leaving only for what the trip is for, and again before buying only for lines that would be bought and whose quote would run out first.
   - A refused visit is noticed after a minute while buying too, and tried once more behind the others. Two unanswered items end a world. A closed board costs that world, not the trip. A failure away from home starts the way back after 30 seconds. A listing the server refuses to sell no longer ends the sweep.
   - Trips that buy nothing space out the next ones: 3, 6, then 12 times the interval.
@@ -72,7 +75,7 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - The forecast takes 3 to 4 ms on 51 lines x 31 worlds, once a minute on the game thread (30 ms before the planner re-scored only the line it had just picked). Same plans on 20,000 random markets.
 - [x] D. Buying (3, 9, 10, 11, 19, 20).
   - Slot accounting, cap-aware bag stock, thin boards and whole-plan sweeps.
-  - The purchase lot and the listing size are separate for every line (config v47). Dyes and materia are bought in any lot up to the board's 99. A listing is worth the stock at hand divided by the sale slots, between 100,000 and 400,000 gil, and never larger than home buyers have been seen to take every other day (`ListingSizePolicy`, `ProcurementController.Sizes`). Food and potions keep the sizes the user chose; the measurements agree with them.
+  - The purchase lot and the listing size are separate for every line (config v47). Dyes and materia are bought in any lot up to the board's 99. A listing is worth the stock at hand divided by the sale slots, between 50,000 and 400,000 gil (the simulator preferred the lower end to 100,000), and never larger than home buyers have been seen to take every other day (`ListingSizePolicy`, `ProcurementController.Sizes`). Food and potions keep the sizes the user chose; the measurements agree with them.
   - The planner, the stock count, the purchase record and the bag lister all ask for the same size, so a lot is judged by the listings it really becomes. A scrap under half a listing goes up with the last full one. Other leftovers only take slots that would stand empty, three kept free (`BagListingPolicy`).
   - A margin bar is chosen by what the lot itself is worth, not by a full stack of the line. Larger lots would otherwise have loosened the bar for small ones. Food and potions keep the full-stack measure.
   - Before a line has a record of its own, its expected share counts only the demand a listing of our size serves. A first lot our share would need more than ten days to clear is refused.
@@ -82,11 +85,18 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - A pass opens every visible row, stacks it has just listed included, so those get the live price in the same visit instead of the one they were queued with. A write counts as verified when the matched slot or an identical stack carries the new price.
   - A free slot goes to the stack that earns most per day (`SaleSlotPolicy`: price x quantity over the days until it clears, behind the units already up), not to the first one in the bags.
   - Board readings are shared per item for 30 seconds. They used to be shared only between neighbouring rows, so 699 of 1,344 reads were repeats.
+  - Items follow the general pricing rule unless given pricing of their own; a purchase only leaves its cost with the item (config v48).
   - The update limit ends the writing, not the session. An unexpected error starts the pass over from the bell once per half hour; a second one stops for the player, as before.
-- [ ] F. Optional settings, off by default: `MarketDiscoveryAnyCategory` (add any goods with 75,000 gil in reach), `ConsumableSeasonEnds` (wind food and potions down before the expansion), `ListingValueGoal` (a fixed listing value), `FullCircuitReadsEveryWorld`. In code; the dashboard controls are part of I.
-- [ ] G. Simulator: v77 Core against the new Core on identical synthetic markets, several seeds.
-- [ ] H. Performance (15) and discovery edits (16).
-- [ ] I. Dashboard around realized profit (17).
+- [x] F. Optional settings, off by default: `ProcurementQuickSaleRoiPercent` (a thinner margin for lots expected to sell within a day), `MarketDiscoveryAnyCategory` (add any goods with 75,000 gil in reach), `ConsumableSeasonEnds` (wind food and potions down before the expansion), `ListingValueGoal` (a fixed listing value), `FullCircuitReadsEveryWorld`.
+- [x] G. Simulator (`tests/SmartUndercutBot.Simulation`): v77 Core against the new Core on identical synthetic markets, 22 situations, 20 seeds, 14 days. Method, limits and all results are in its README.
+  - Synthetic: profit a day rises in all 22 situations, by 3 to 39% (12% on an ordinary market), and every 95% range is above zero. Hours away fall from 194 to 17 in a fortnight, because 594 of v77's 707 trips bought nothing.
+  - Synthetic: a quick-sale margin of 12% adds 3 to 31% more (18% on an ordinary market). It lowers an approved margin, so it is off and left to the user.
+  - Synthetic sweeps confirm 7 days of stock, 9 listings, a 30% share, undercutting by 1 gil, 5% loss on stuck stock and the 110% raise cap as good values. Matching instead of undercutting costs 14%, undercutting by 50 gil 28%.
+  - Real boards (two snapshots, all traded lines, the real planner): at a 0% seller fee the same rules find 80 to 85% more profit than at 5%. The city the retainers sell in matters more than any margin setting.
+  - Real 90-day Siren history: stock bought at 12% and sold within a day would have lost money 10% of the time; stock bought at 20% and held a week 11%.
+  - Tried and rejected: ignoring small undercutters for a while, a higher bar for slow sellers, weekday stock targets.
+- [x] H. Performance (15) and discovery edits (16). Logs, holdings and settings are written off the game thread; unchanged bags are not rebuilt. The dashboard takes about 0.1 ms and 4 KB a frame, against 0.16 ms and 27 KB for the old front page (measured offline).
+- [x] I. Dashboard around realized profit (17): Overview, Stock, Shopping, Markets, Results, Settings, Activity. Drawn and clicked through offline with invented data; not yet seen in the game.
 - [ ] J. Validation: full suite, migration on a copy of the live settings, independent review of this change.
 - [ ] K. Release per AGENTS.md.
 
