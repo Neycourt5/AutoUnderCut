@@ -61,6 +61,25 @@ public sealed class ProcurementPlannerServiceTests
     }
 
     [Fact]
+    public void ALotCountsForNoMoreSlotsThanItsItemMayUse()
+    {
+        // 99 units sold in threes make 33 listings, but the item may only hold eight at a time
+        // and the rest waits in the bags. Counted in full, that one lot used up all twenty open
+        // slots and the plan ended there.
+        ProcurementMarketItem Market(uint id, uint bought, uint sold) => new(id, $"Item {id}",
+            [new(id, id, 20, "Cactuar", 2, bought, 99, true)],
+            Enumerable.Range(1, 5).Select(i => new ProcurementSale(sold, 5_000, true, DateTimeOffset.UtcNow.AddHours(-i))).ToArray());
+        ProcurementRule Rule(uint id, int size) =>
+            new() { ItemId = id, RequireHighQuality = true, MaximumSaleSlots = 8, ListingStackSize = size };
+
+        var plan = planner.BuildPlan(new([Market(1, 10_000, 40_000), Market(2, 1_000, 3_000)], [Rule(1, 3), Rule(2, 50)],
+            50_000_000, 20, 20, 20m, 0));
+
+        Assert.Equal([(1u, 8), (2u, 2)], plan.Orders.Select(x => (x.ItemId, x.Listings)).Order());
+        Assert.Equal(10, plan.SaleSlots);
+    }
+
+    [Fact]
     public void SmallLotsOfOneItemShareAListing()
     {
         // Nine lots of ten units make one listing of 99, so two open slots take them all.

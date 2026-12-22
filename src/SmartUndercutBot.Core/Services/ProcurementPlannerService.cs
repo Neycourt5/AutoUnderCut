@@ -569,7 +569,12 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                 break;
 
             var chosen = best;
-            orders.Add(chosen);
+            // What the item may not list at once waits in the bags for its next free slot, and
+            // leaves the other open ones to other goods. An item with no room left was dropped above.
+            var room = EffectiveMaximumSlots(policy, context.Rules[chosen.ItemId], chosen) -
+                       itemSlots.GetValueOrDefault(chosen.ItemId);
+            var filled = Math.Min(chosen.Listings, Math.Max(1, room));
+            orders.Add(chosen with { Listings = filled });
             if (explain)
                 notes.Add(Describe(chosen, true, SelectionReason(chosen, policy.CoverageDaysFor(chosen.Tier))));
             var chosenKey = (chosen.ItemId, chosen.IsHighQuality);
@@ -578,7 +583,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             // stock and the per-item limit are both measured in.
             itemSlots[chosen.ItemId] = itemSlots.GetValueOrDefault(chosen.ItemId) + ConcentrationSlots(chosen);
             tierSlots[chosen.Tier] = tierSlots.GetValueOrDefault(chosen.Tier) + ConcentrationSlots(chosen);
-            listingsAdded += chosen.Listings;
+            listingsAdded += filled;
             boughtUnits[chosenKey] = boughtUnits.GetValueOrDefault(chosenKey) + chosen.Quantity;
             addedByKey[chosenKey] = addedByKey.GetValueOrDefault(chosenKey) + 1;
             heldUnits[chosenKey] = heldUnits.GetValueOrDefault(chosenKey) + chosen.Quantity;
@@ -586,7 +591,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             if (!context.Rules[chosen.ItemId].PreferredStock)
             {
                 nonPreferredSpent += chosen.CapitalAtRisk;
-                nonPreferredSlots += ConcentrationSlots(chosen);
+                nonPreferredSlots += Math.Max(1, filled);
             }
             if (chosen.Tier == PortfolioTier.Opportunistic) opportunisticSpent += chosen.CapitalAtRisk;
             profit += chosen.ExpectedProfit;
