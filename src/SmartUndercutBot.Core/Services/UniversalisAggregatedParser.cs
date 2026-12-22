@@ -51,6 +51,28 @@ public static class UniversalisAggregatedParser
         return hints.DistinctBy(x => (x.ItemId, x.WorldName, x.IsHighQuality, x.PricePerUnit)).ToArray();
     }
 
+    /// <summary>
+    /// Each quality's figures on the world that was asked about, and on that world only:
+    /// where the world has no sales of one quality the data centre's say nothing about it.
+    /// </summary>
+    public static IReadOnlyDictionary<(uint ItemId, bool HighQuality), WorldQualityFigures> ParseWorld(JsonElement root)
+    {
+        var figures = new Dictionary<(uint, bool), WorldQualityFigures>();
+        foreach (var (itemId, entry) in Results(root, null))
+            foreach (var quality in new[] { false, true })
+            {
+                if (!entry.TryGetProperty(quality ? "hq" : "nq", out var side) || side.ValueKind != JsonValueKind.Object)
+                    continue;
+                decimal World(string metric, string field) =>
+                    side.TryGetProperty(metric, out var value) && value.ValueKind == JsonValueKind.Object &&
+                    value.TryGetProperty("world", out var world) && world.ValueKind == JsonValueKind.Object
+                        ? GetDecimal(world, field) ?? 0m : 0m;
+                figures[(itemId, quality)] = new((uint)World("minListing", "price"), (uint)World("averageSalePrice", "price"),
+                    World("dailySaleVelocity", "quantity"));
+            }
+        return figures;
+    }
+
     /// <summary>Velocity and broad pricing, for ranking and discovery.</summary>
     public static IReadOnlyList<MarketStatistic> ParseStatistics(
         JsonElement root, DateTimeOffset observedAt, IReadOnlyDictionary<uint, string>? itemNames = null)

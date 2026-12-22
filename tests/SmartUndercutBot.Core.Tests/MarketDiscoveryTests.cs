@@ -177,6 +177,36 @@ public sealed class MarketDiscoveryTests
     }
 
     [Fact]
+    public void AQualityIsOnlyJudgedByWhatTheWorldItselfSoldOfIt()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse("""
+        {"results":[{"itemId":7,
+          "nq":{"minListing":{"world":{"price":1000},"dc":{"price":685,"worldId":99}},
+                "averageSalePrice":{"world":{"price":955.28}},"dailySaleVelocity":{"world":{"quantity":9.4}}},
+          "hq":{"minListing":{"world":{"price":123123},"dc":{"price":1133,"worldId":65}},
+                "averageSalePrice":{"world":{"price":2068.9}},"dailySaleVelocity":{"world":{"quantity":65.7}}}},
+         {"itemId":8,
+          "hq":{"minListing":{"dc":{"price":1133,"worldId":65}},"averageSalePrice":{"dc":{"price":1100}},
+                "dailySaleVelocity":{"region":{"quantity":400}}}},
+         {"itemId":9,"hq":"not an object"}]}
+        """);
+        var figures = UniversalisAggregatedParser.ParseWorld(document.RootElement);
+        Assert.Equal(3, figures.Count);
+        Assert.Equal(new(1_000, 955, 9.4m), figures[(7, false)]);
+        Assert.Equal(new(123_123, 2_068, 65.7m), figures[(7, true)]);
+        // Sold all over the region, but never here.
+        Assert.Equal(new(0, 0, 0m), figures[(8, true)]);
+
+        var ranked = new MarketCandidate(7, "Dish", true, "Meals", 75.1m, 5m, 1_000, 799, "Cactuar", "", PriceSource.Saddlebag, DateTimeOffset.UnixEpoch);
+        var own = ranked.InOwnQuality(123_123, 2_068, 65.7m);
+        // Nobody pays what the only listing asks.
+        Assert.Equal((2_068u, 65.7m), (own.HomePrice, own.UnitsPerDay));
+        Assert.Equal(ranked.UnitsPerSale, own.UnitsPerSale, 6);
+        Assert.Equal((2_100u, 3m), (ranked.InOwnQuality(2_100, 0, 6m, 3m).HomePrice, ranked.InOwnQuality(2_100, 0, 6m, 3m).SalesPerDay));
+        Assert.Equal((0u, 0m), (ranked.InOwnQuality(0, 0, 0m).HomePrice, ranked.InOwnQuality(0, 0, 0m).SalesPerDay));
+    }
+
+    [Fact]
     public void UnknownWorldIdsAndMalformedAggregatesAreIgnored()
     {
         using var document = System.Text.Json.JsonDocument.Parse("""

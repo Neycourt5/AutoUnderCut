@@ -151,7 +151,23 @@ public sealed record MarketCandidate(
 
     /// <summary>Average units per sale, the stack size buyers actually take.</summary>
     public decimal UnitsPerSale => SalesPerDay <= 0 ? 0m : UnitsPerDay / SalesPerDay;
+
+    /// <summary>
+    /// The same market by the figures of the quality that would be traded. The home ranking
+    /// counts both qualities of an item as one and names the cheapest listing of either, so a
+    /// few normal-quality units on sale made a high-quality market look worthless.
+    /// </summary>
+    /// <param name="salesPerDay">Left out when unknown: then a sale is as large as both qualities' sales are together.</param>
+    public MarketCandidate InOwnQuality(uint lowestPrice, uint soldFor, decimal unitsPerDay, decimal? salesPerDay = null) => this with
+    {
+        HomePrice = lowestPrice > 0 && soldFor > 0 ? Math.Min(lowestPrice, soldFor) : Math.Max(lowestPrice, soldFor),
+        UnitsPerDay = unitsPerDay,
+        SalesPerDay = salesPerDay ?? (UnitsPerDay <= 0 ? 0m : SalesPerDay * Math.Min(1m, unitsPerDay / UnitsPerDay)),
+    };
 }
+
+/// <summary>What one quality of an item goes for on one world. Zero where nothing is listed or was sold.</summary>
+public sealed record WorldQualityFigures(uint LowestPrice, uint AverageSalePrice, decimal UnitsPerDay);
 
 /// <summary>The persisted shape of the price memory.</summary>
 public sealed class PriceMemoryData

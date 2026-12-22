@@ -342,6 +342,7 @@ public sealed class MarketScanService : IDisposable
         }
         // Where each candidate is cheapest elsewhere, from the cached aggregate.
         var cheapest = new Dictionary<(uint, bool), (uint Price, string World)>();
+        var atHome = new Dictionary<uint, WorldQualityFigures>();
         var unanswered = 0;
         foreach (var batch in candidates.Select(x => x.ItemId).Distinct().Chunk(100))
         {
@@ -352,6 +353,9 @@ public sealed class MarketScanService : IDisposable
                 unanswered++;
                 continue;
             }
+            foreach (var (item, figures) in UniversalisAggregatedParser.ParseWorld(aggregate.RootElement))
+                if (item.HighQuality)
+                    atHome[item.ItemId] = figures;
             foreach (var hint in UniversalisAggregatedParser.ParseHints(aggregate.RootElement, worldName))
             {
                 if (hint.WorldName.Equals(home, StringComparison.OrdinalIgnoreCase))
@@ -365,10 +369,15 @@ public sealed class MarketScanService : IDisposable
         // for a day. What yesterday found says more than half of today's answer.
         if (unanswered > 0 && target.Candidates.Count > 0)
             return $"{unanswered} spread request(s) went unanswered; the last scan's candidates stand and the scan is repeated within the hour.";
-        var priced = candidates.Select(c => cheapest.TryGetValue((c.ItemId, c.IsHighQuality), out var at)
-            ? c with { CheapestElsewhere = at.Price, CheapestWorld = at.World } : c).ToArray();
+        // An item that comes in one quality only is what the ranking says it is.
+        var priced = candidates.Select(c => c.IsHighQuality && atHome.TryGetValue(c.ItemId, out var own)
+                ? c.InOwnQuality(own.LowestPrice, own.AverageSalePrice, own.UnitsPerDay) : c)
+            .Select(c => cheapest.TryGetValue((c.ItemId, c.IsHighQuality), out var at)
+                ? c with { CheapestElsewhere = at.Price, CheapestWorld = at.World } : c).ToArray();
         var (reach, unread) = await MeasureReachAsync(priced, home, context, token).ConfigureAwait(false);
-        priced = priced.Select(c => reach.TryGetValue((c.ItemId, c.IsHighQuality), out var found) ? c with { Reach = found } : c)
+        priced = priced.Select(c => reach.TryGetValue((c.ItemId, c.IsHighQuality), out var found)
+                ? c.InOwnQuality(found.Home.LowestCompetitor, found.Home.MedianSalePrice, found.Home.UnitsPerDay, found.Home.SalesPerDay)
+                    with { Reach = found.Reach } : c)
             .OrderByDescending(x => x.Reach?.Profit ?? 0m).ThenByDescending(x => x.HomeGilPerDay).ToArray();
         target.ReplaceCandidates(priced, observedAt);
         LastDiscoveryScanAt = observedAt;
@@ -406,10 +415,10 @@ public sealed class MarketScanService : IDisposable
     /// What the buying rules would take of the most promising markets not traded yet. Two
     /// requests per twenty items and quality, once a day.
     /// </summary>
-    private async Task<(Dictionary<(uint, bool), MarketReach> Reach, int Unanswered)> MeasureReachAsync(
+    private async Task<(Dictionary<(uint, bool), (MarketReach Reach, HomeMarketSnapshot Home)> Found, int Unanswered)> MeasureReachAsync(
         IReadOnlyList<MarketCandidate> candidates, string home, DiscoveryContext context, CancellationToken token)
     {
-        var reach = new Dictionary<(uint, bool), MarketReach>();
+        var reach = new Dictionary<(uint, bool), (MarketReach, HomeMarketSnapshot)>();
         var unanswered = 0;
         var shortlist = MarketReachPolicy.Shortlist(candidates, context.Traded, context.Fees, context.Limits.HighQualityOnly,
             lookup, context.Limits.MinimumRoiPercent);
@@ -433,9 +442,9 @@ public sealed class MarketScanService : IDisposable
                     .ToDictionary(x => x.ItemId);
                 foreach (var candidate in batch)
                     if (lookup(candidate.ItemId) is { } facts && homes.TryGetValue(candidate.ItemId, out var line))
-                        reach[(candidate.ItemId, quality)] = MarketReachPolicy.Measure(planner, context.Limits,
+                        reach[(candidate.ItemId, quality)] = (MarketReachPolicy.Measure(planner, context.Limits,
                             MarketReachPolicy.RuleFor(candidate, facts), line, worlds[candidate.ItemId].ToArray(),
-                            context.ListingValue, fetchedAt);
+                            context.ListingValue, fetchedAt), line);
             }
         return (reach, unanswered);
     }

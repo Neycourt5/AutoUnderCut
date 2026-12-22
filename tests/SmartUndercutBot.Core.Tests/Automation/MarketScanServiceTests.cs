@@ -22,6 +22,8 @@ public sealed class MarketScanServiceTests
         public HashSet<string> Silent { get; } = [];
         // A second market in the ranking: a reagent nobody trades yet.
         public bool WithReagent { get; set; }
+        // A dish sold in both qualities, with a few normal-quality units listed at half price.
+        public bool WithSteak { get; set; }
         public List<string> Calls { get; } = [];
 
         public Task<JsonDocument?> RegionListingsAsync(IReadOnlyList<uint> itemIds, string region, bool highQuality,
@@ -29,6 +31,10 @@ public sealed class MarketScanServiceTests
         {
             Calls.Add($"region {region} {string.Join(',', itemIds)} hq={highQuality}");
             if (Silent.Contains("region") && itemIds.Contains(Reagent)) return Task.FromResult<JsonDocument?>(null);
+            if (itemIds.Contains(Steak)) return Reply("""
+            {"items":{"45":{"itemID":45,"worldUploadTimes":{"64":1793507000000},"listings":[
+              {"lastReviewTime":1793506900,"pricePerUnit":800,"quantity":50,"worldName":"Leviathan","worldID":64,"hq":true}]}}}
+            """);
             if (itemIds.Contains(Reagent)) return Reply("""
             {"items":{"43":{"itemID":43,"worldUploadTimes":{"64":1793507000000},"listings":[
               {"lastReviewTime":1793506900,"pricePerUnit":1000,"quantity":99,"worldName":"Leviathan","worldID":64,"hq":false},
@@ -44,6 +50,12 @@ public sealed class MarketScanServiceTests
             CancellationToken token)
         {
             Calls.Add($"world {world} {string.Join(',', itemIds)} hq={highQuality}");
+            if (itemIds.Contains(Steak)) return Reply("""
+            {"items":{"45":{"itemID":45,"lastUploadTime":1793507900000,"hqSaleVelocity":90,
+              "listings":[{"pricePerUnit":2100,"quantity":20,"hq":true,"retainerName":"Other"}],
+              "recentHistory":[SALES]}}}
+            """.Replace("SALES", string.Join(",", Enumerable.Range(1, 42).Select(i =>
+                $"{{\"hq\":true,\"pricePerUnit\":2000,\"quantity\":15,\"timestamp\":{1793507900 - i * 14_000}}}"))));
             if (itemIds.Contains(Reagent)) return Reply("""
             {"items":{"43":{"itemID":43,"lastUploadTime":1793507900000,"nqSaleVelocity":700,
               "listings":[{"pricePerUnit":2000,"quantity":99,"hq":false,"retainerName":"Other"}],
@@ -65,6 +77,10 @@ public sealed class MarketScanServiceTests
             return Reply("""
             {"results":[{"itemId":49240,"hq":{"minListing":{"world":{"price":2895},"dc":{"price":1899,"worldId":40},
               "region":{"price":1450,"worldId":404}}}},
+              {"itemId":45,"nq":{"minListing":{"world":{"price":1000},"dc":{"price":900,"worldId":40},"region":{"price":500,"worldId":404}},
+                "averageSalePrice":{"world":{"price":1050.5}},"dailySaleVelocity":{"world":{"quantity":6.1}}},
+               "hq":{"minListing":{"world":{"price":2100},"dc":{"price":1500,"worldId":40},"region":{"price":800,"worldId":404}},
+                "averageSalePrice":{"world":{"price":2068.7}},"dailySaleVelocity":{"world":{"quantity":85.2}}}},
               {"itemId":43,"nq":{"minListing":{"world":{"price":2000},"dc":{"price":1900,"worldId":40},
               "region":{"price":1000,"worldId":404}}}}]}
             """);
@@ -82,6 +98,9 @@ public sealed class MarketScanServiceTests
         {
             Calls.Add($"marketshare {world} {hours}h");
             if (Silent.Contains("marketshare")) return Task.FromResult<JsonDocument?>(null);
+            if (WithSteak) return Reply("""
+            {"data":[{"avg":1790,"itemID":"45","marketValue":1194000,"median":2000,"minPrice":1000,"name":"Rroneek Steak","purchaseAmount":46,"quantitySold":672,"state":"stable"}]}
+            """);
             if (WithReagent) return Reply("""
             {"data":[{"avg":2672,"itemID":"49240","marketValue":39103799,"median":2694,"minPrice":2895,"name":"Caramel Popcorn","purchaseAmount":248,"quantitySold":14567,"state":"stable"},
                      {"avg":2000,"itemID":"43","marketValue":9800000,"median":2000,"minPrice":2000,"name":"Everkeep Resin","purchaseAmount":50,"quantitySold":4950,"state":"stable"},
@@ -98,6 +117,7 @@ public sealed class MarketScanServiceTests
     }
 
     private const uint Reagent = 43;
+    private const uint Steak = 45;
 
     private static (MarketScanService Scan, PriceMemory Memory, FakeSource Source, Clock Clock, AutomationLog Log)
         Create(string? home = "Siren", Action<IReadOnlyList<ProcurementRule>>? offer = null, bool anyCategory = false)
@@ -121,6 +141,7 @@ public sealed class MarketScanServiceTests
                 49240 => new MarketItemFacts(id, "Caramel Popcorn", true, true, true, 999, "Meals"),
                 43 => new MarketItemFacts(id, "Everkeep Resin", true, false, false, 999, "Reagents"),
                 44 => new MarketItemFacts(id, "Timeworn Map", true, false, false, 1, "Miscellany", true),
+                45 => new MarketItemFacts(id, "Rroneek Steak", true, true, true, 999, "Meals"),
                 _ => null,
             },
             id => worlds.GetValueOrDefault(id), log, clock, offer);
@@ -288,6 +309,26 @@ public sealed class MarketScanServiceTests
         open.Update();
         WaitFor(open);
         Assert.Equal(43u, Assert.Single(any!).ItemId);
+    }
+
+    [Fact]
+    public void ACheapNormalQualityListingDoesNotHideAHighQualityMarket()
+    {
+        IReadOnlyList<ProcurementRule>? offered = null;
+        var (scan, memory, source, _, _) = Create(offer: x => offered = x);
+        source.WithSteak = true;
+        scan.Update();
+        WaitFor(scan);
+
+        // The ranking counts both qualities as one and names the cheapest listing of either:
+        // 1,000 gil, which leaves nothing on a unit bought for 800. The high quality, which
+        // is all that would be bought, sells for 2,000.
+        var steak = Assert.Single(memory.Candidates);
+        Assert.Equal((true, 2_000u, 800u), (steak.IsHighQuality, steak.HomePrice, steak.CheapestElsewhere));
+        Assert.InRange(steak.UnitsPerDay, 85m, 95m);
+        Assert.InRange(steak.UnitsPerSale, 14m, 16m);
+        Assert.InRange(steak.Reach!.Profit, 45_000m, 55_000m);
+        Assert.Equal(45u, Assert.Single(offered!).ItemId);
     }
 
     [Theory]
