@@ -205,6 +205,30 @@ public sealed class TradeLedgerFeedTests : IDisposable
         Assert.Equal(1_000ul, service.Books.Totals(DateTimeOffset.UtcNow, 1).Revenue);
     }
 
+    [Fact]
+    public void ASaleAtAPriceSetJustBeforeTheVisitBrokeOffIsStillProven()
+    {
+        using var run = Stocked();
+        // The simulated competitor only sells normal quality.
+        for (var i = 0; i < run.Game.Listings.Count; i++)
+            run.Game.Listings[i] = run.Game.Listings[i] with { IsHighQuality = false };
+        run.Config.Current.AllowAutomaticWrites = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 200 && !run.Log.Messages.Any(x => x.StartsWith("VERIFIED", StringComparison.Ordinal)); i++) run.Tick(1);
+        var changed = Assert.Single(run.Game.Commits);
+
+        // The visit ends in an error, so its closing look never happens. No message either.
+        run.Game.FailingReads = 1;
+        for (var i = 0; i < 20 && run.Game.FailingReads > 0; i++) run.Tick(1);
+        var paid = SaleReconciler.Proceeds(changed.Price, 99, 5);
+        run.Game.Listings.RemoveAll(x => x.Slot == changed.Slot);
+        run.Game.RetainerWallets[1] += (uint)paid;
+        run.CompletePass();
+
+        var today = run.Books!.Books.Totals(run.Now, 1);
+        Assert.Equal((1, paid, 0UL), (today.Sales, today.Revenue, today.UnexplainedIncome));
+    }
+
     private Session Stocked()
     {
         var run = new Session(ledgerDirectory: directory);

@@ -137,6 +137,13 @@ public sealed class ProcurementLedger
         }
     }
 
+    /// <summary>Forget everything: the bags it was meant for are not the ones at hand any more.</summary>
+    public void Clear()
+    {
+        lock (sync)
+            entries.Clear();
+    }
+
     public void ClearCompleted()
     {
         lock (sync)

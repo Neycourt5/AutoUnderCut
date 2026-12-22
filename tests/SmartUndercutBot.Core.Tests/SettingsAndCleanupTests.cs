@@ -122,6 +122,22 @@ public sealed class SettingsAndCleanupTests : IDisposable
     }
 
     [Fact]
+    public void AStopThatCouldNotBeSavedIsRememberedUntilTheSettingsSayIt()
+    {
+        File.WriteAllText(SettingsFile, "everything on");
+        var guard = Load(readable: true);
+        Assert.False(guard.StopNoted);
+        using (File.Open(SettingsFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            guard.NoteStop();
+
+        var next = Load(readable: true, restart: 1);
+        Assert.True(next.StopNoted);
+        next.ForgetStop();
+        Assert.False(Load(readable: true, restart: 2).StopNoted);
+        next.ForgetStop();
+    }
+
+    [Fact]
     public void CleanupRunsEveryStepNewestFirstEvenWhenOneFails()
     {
         var order = new List<string>();

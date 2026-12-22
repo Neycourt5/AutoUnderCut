@@ -909,6 +909,18 @@ public sealed class ProcurementControllerTests
         Assert.Equal(0, run.Game.Scans);
     }
 
+    [Fact]
+    public void AStopThatCannotBeSavedIsNotedForTheNextStart()
+    {
+        using var run = new Route();
+        var stock = new StockAutomationController(run.Config, run.Repricing, run.Controller, new BagListingController());
+        Assert.True(stock.Start());
+        run.Config.SaveProblem = "The disk is full.";
+        stock.Stop();
+        Assert.Equal(ProcurementState.Halted, run.Controller.State);
+        Assert.True(run.Config.UnsavedStop);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, true)]
@@ -2006,11 +2018,12 @@ public sealed class ProcurementControllerTests
         public PriceMemory? Memory { get; }
         public TradeLedgerService? Books { get; }
         public DateTimeOffset Now => clock.GetUtcNow();
+        public ulong Character { get; set; } = 7;
         public Route(bool priority = false, IMarketStatisticsProvider? statistics = null, PriceMemory? memory = null,
             int startOffsetSeconds = 0, string? ledgerDirectory = null)
         {
             if (ledgerDirectory is not null)
-                Books = new(ledgerDirectory, () => 7, Log, clock);
+                Books = new(ledgerDirectory, () => Game.IsLoaded ? Character : 0, Log, clock);
             Memory = memory;
             clock.Advance(startOffsetSeconds);
             Config.Current.PriorityShoppingEnabled = priority;
@@ -2055,7 +2068,7 @@ public sealed class ProcurementControllerTests
                 Discovery = new(statistics, Game.LookupItem, Config, Log, clock);
             Controller = new(Game, Game, Game, Game, Game, new ProcurementPlannerService(),
                 Game, Game, Game, Game, Ledger, Repricing, Config, Log, clock, Discovery,
-                memory is null ? null : () => memory, tradeLedger: Books);
+                memory is null ? null : () => memory, characterId: () => Game.IsLoaded ? Character : 0, tradeLedger: Books);
         }
         public void Tick(int seconds = 0) { clock.Advance(seconds); Game.Tick(); }
         public void Begin()

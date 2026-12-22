@@ -291,9 +291,10 @@ the high quality sells for.
 | Stopped on another world | Tries to get home: after 30 seconds, one minute, two minutes and so on |
 | Lifestream or vnavmesh missing | No trips. Prices and listings go on |
 | Character moved, or logged out | The checks stop. It never logs in by itself |
+| Another character logged in | The trip ends and shopping waits for Start. Nothing bought on it is listed out of the new character's bags, and the books of the two stay apart |
 | Settings cannot be read | Nothing runs, the file is kept, and the backup is not overwritten |
 | Settings cannot be saved | No trips and no purchases. The rest goes on, and saving is tried again |
-| Stop pressed | Everything ends, travel included, and stays off after a restart |
+| Stop pressed | Everything ends, travel included, and stays off after a restart, even if the settings could not be saved at that moment |
 
 Fresh starts belong to **Settings > Automation > Recover on its own**†. With it off, each of them
 stops and waits for you instead. A fresh check reads every listing, price and gil balance again and

@@ -101,8 +101,11 @@ namespace SmartUndercutBot.Services
             Current.Normalize();
             if (SaveProblem is not null) return false;
             SavedPurchase = Current.UnconfirmedPurchase;
+            UnsavedStop = false;
             return true;
         }
+        public bool UnsavedStop { get; private set; }
+        public void NoteUnsavedStop() => UnsavedStop = true;
     }
     public enum AutomationLogLevel { Debug, Information, Warning, Error }
     public sealed class AutomationLog

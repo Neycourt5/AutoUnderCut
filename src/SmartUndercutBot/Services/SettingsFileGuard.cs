@@ -77,5 +77,27 @@ public sealed class SettingsFileGuard(string path, Func<DateTime>? localNow = nu
         return true;
     }
 
+    /// <summary>
+    /// Whether automation was stopped without the settings file hearing of it. The file still
+    /// says that everything is on, and the next start would take up work again.
+    /// </summary>
+    public bool StopNoted => File.Exists(StopNotePath);
+
+    /// <summary>
+    /// Note a stop that could not be saved, as an empty file beside the settings. That can
+    /// usually still be made when the settings file is locked or the disk is full.
+    /// </summary>
+    public void NoteStop() => BestEffort(() => File.Create(StopNotePath).Dispose());
+
+    /// <summary>The settings file says it by itself now.</summary>
+    public void ForgetStop() => BestEffort(() => File.Delete(StopNotePath));
+
+    private static void BestEffort(Action action)
+    {
+        try { action(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException) { }
+    }
+
+    private string StopNotePath => path + ".stopped";
     private string Dated(string label) => $"{path}.{label}-{localNow?.Invoke() ?? DateTime.Now:yyyyMMdd-HHmmss}";
 }

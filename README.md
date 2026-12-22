@@ -88,7 +88,8 @@ It is meant to be left alone, so it recovers from most trouble by itself:
 
 After five recoveries in a row without a finished check it stops and waits for you. The same
 goes for shopping, at home, after more than five purchases in a row without an answer. It also
-stops when you move the character or log out, and it never logs back in by itself.
+stops when you move the character or log out, and it never logs back in by itself. If you log in
+with another character, the trip of the first one ends there and shopping waits for **Start**.
 
 ## The dashboard
 
@@ -134,7 +135,8 @@ The books begin when this version first runs. Nothing from before is guessed.
 - An empty or incomplete board is never taken for an empty market.
 - Only items with a rule are ever listed. Gear and everything without a rule is left alone, and
   so is the amount you keep for yourself.
-- **Stop** always stops everything. Recovery is limited, and never undoes a stop of yours.
+- **Stop** always stops everything, and it stays stopped after a restart. Recovery is limited,
+  and never undoes a stop of yours.
 - If your settings cannot be read, nothing runs and nothing is overwritten.
 
 Automation may be restricted by the game's terms or server rules; the operator is responsible

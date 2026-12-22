@@ -71,7 +71,7 @@ public sealed class TradeLedgerService : IDisposable
         Books = new(data, localTime);
         lastPruneAt = now;
         var saved = Books.Revision;
-        Books.CloseOpenTrips("Cut off: the plugin or the game was closed during the trip", now);
+        Books.CloseOpenTrips("Cut off: the game or the plugin was closed, or another character logged in", now);
         Books.Prune(now);
         if (data is not null)
             log.Add(AutomationLogLevel.Information,

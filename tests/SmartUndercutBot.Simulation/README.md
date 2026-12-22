@@ -61,7 +61,7 @@ here than it does in the game.
 | Food and potions lose 40% on day four and stay there | 416,580 | 495,145 | +19% | +60,969 to +96,161 | 20 | 194 | 15 | 31% | 41% |
 | Demand for food and potions halves on day five, dyes and materia double | 538,625 | 626,093 | +16% | +69,131 to +105,805 | 19 | 203 | 18 | 30% | 42% |
 | Plenty of cheap stock that hardly anyone wants | 456,059 | 491,897 | +8% | +15,030 to +56,645 | 16 | 237 | 16 | 49% | 56% |
-| Starting over with 1.2 million gil | 506,404 | 581,702 | +15% | +42,631 to +107,964 | 16 | 158 | 15 | 14% | 24% |
+| Starting over with 1.2 million gil | 506,404 | 581,593 | +15% | +42,530 to +107,848 | 16 | 158 | 15 | 14% | 24% |
 | 60 million gil to put to work | 620,710 | 696,193 | +12% | +58,099 to +92,867 | 19 | 194 | 17 | 24% | 34% |
 | Every slot taken and bags full of spares | 649,833 | 705,725 | +9% | +37,944 to +73,841 | 18 | 196 | 16 | 39% | 47% |
 | Nothing on sale, five million gil | 570,341 | 643,406 | +13% | +56,034 to +90,096 | 20 | 194 | 17 | 17% | 27% |
@@ -122,14 +122,14 @@ within a day be bought at 12% instead of 20 to 35%.
 | Food and potions lose 40% on day four and stay there | 495,145 | 591,159 | +19% | 20 |
 | Demand for food and potions halves on day five, dyes and materia double | 626,093 | 723,167 | +16% | 20 |
 | Plenty of cheap stock that hardly anyone wants | 491,897 | 508,520 | +3% | 17 |
-| Starting over with 1.2 million gil | 581,702 | 705,433 | +21% | 20 |
+| Starting over with 1.2 million gil | 581,593 | 707,190 | +22% | 20 |
 | 60 million gil to put to work | 696,193 | 820,630 | +18% | 20 |
 | Every slot taken and bags full of spares | 705,725 | 825,026 | +17% | 20 |
 | Nothing on sale, five million gil | 643,406 | 783,531 | +22% | 20 |
 | Most of the money in popcorn | 687,371 | 820,676 | +19% | 20 |
 | Price reports eight times older than usual | 591,091 | 696,119 | +18% | 20 |
 | Every third world cannot be reached | 665,777 | 788,393 | +18% | 20 |
-| The slots full of stock that hardly sells | 518,736 | 585,401 | +13% | 18 |
+| The slots full of stock that hardly sells | 518,736 | 584,429 | +13% | 18 |
 | Buyers want a third of the usual quantity | 129,214 | 165,825 | +28% | 18 |
 | Stock elsewhere only comes in large lots | 971,216 | 1,112,820 | +15% | 19 |
 | The game runs six hours a day | 438,994 | 521,382 | +19% | 20 |

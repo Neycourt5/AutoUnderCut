@@ -29,7 +29,10 @@ public sealed class ConfigurationService
         Current = loaded ?? new Configuration();
         var oldVersion = Current.Version;
         Current.Normalize();
-        if (Current.Version != oldVersion)
+        var stopped = file.StopNoted;
+        if (stopped)
+            Current.DisableStockAutomation();
+        if (Current.Version != oldVersion || stopped)
             Save();
     }
 
@@ -64,6 +67,7 @@ public sealed class ConfigurationService
         {
             pluginInterface.SavePluginConfig(Current);
             SaveProblem = null;
+            file.ForgetStop();
             return true;
         }
         catch (Exception ex)
@@ -73,6 +77,12 @@ public sealed class ConfigurationService
             return false;
         }
     }
+
+    /// <summary>
+    /// The user stopped automation and that could not be saved. Whatever the settings on disk
+    /// say, it stays off at the next start, until they can be written again.
+    /// </summary>
+    public void NoteUnsavedStop() => file.NoteStop();
 
     /// <summary>
     /// Apply an edit now and write it once the edits pause, so dragging a value does

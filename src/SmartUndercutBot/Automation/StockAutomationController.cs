@@ -46,6 +46,7 @@ public sealed class StockAutomationController(
         automation.Halt(reason);
         procurement.Halt(reason);
         bagListing.Halt(reason);
-        configuration.Save();
+        if (!configuration.Save())
+            configuration.NoteUnsavedStop();
     }
 }

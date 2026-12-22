@@ -1796,6 +1796,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             log.Add(AutomationLogLevel.Information,
                 $"VERIFIED {entry.Listing.ItemName} at {target:N0} gil on {entry.Listing.RetainerName}.");
             SavePortfolio();
+            // The visit may break off before its closing look. A sale at a price the books have
+            // not seen could then not be told from any other gil.
+            ObserveForLedger();
         }
 
         MoveToNextListing();

@@ -168,6 +168,8 @@ public sealed partial class ProcurementController : IDisposable
     private DateTimeOffset portfolioSummaryAt;
     // Tracked position costs belong to one character's stock.
     private readonly Func<ulong>? characterId;
+    // Whose trip, plan and queued purchases these are. Zero until somebody has logged in.
+    private ulong playing;
     // The last purchase handed to the game whose outcome is still open. It survives
     // a stop, a disconnect and a plugin reload, so a stack that arrives afterwards is
     // recorded at its real cost, and nothing new starts until it is settled.
@@ -597,6 +599,7 @@ public sealed partial class ProcurementController : IDisposable
 
     private void Tick()
     {
+        NoticeAnotherCharacter();
         KeepWhatWasAlreadyHeld();
         if (pendingPurchase is not null && State != ProcurementState.WaitingForPurchase)
             WatchPendingPurchase();
@@ -2924,6 +2927,35 @@ public sealed partial class ProcurementController : IDisposable
     // empty bags must neither clear them nor pull their average down.
     private bool OwnsPositionCosts => configuration.Current.PositionCostCharacter == 0 ||
         characterId?.Invoke() is null or 0 || configuration.Current.PositionCostCharacter == characterId();
+
+    /// <summary>
+    /// After a lost connection or a logout somebody else may log in. The trip was planned with
+    /// the gil, bags and home world of the one before, so it ends there and waits for Start.
+    /// What was bought on it is in the other one's bags, and must not be listed out of these.
+    /// </summary>
+    private void NoticeAnotherCharacter()
+    {
+        // Zero is a loading screen, and a visit to another data center keeps the number.
+        if (characterId?.Invoke() is not (> 0 and var current) || current == playing)
+            return;
+        var another = playing != 0;
+        playing = current;
+        if (!another)
+            return;
+        ledger.Clear();
+        Plan = ProcurementPlan.Empty;
+        portfolioSummary = null;
+        homePrices.Clear();
+        homePriceTimes.Clear();
+        (priorityDemand, priorityDemandAt) = ([], default);
+        // The trip stays open in the books of the one who made it, and is closed there when
+        // they are next opened. This one's gil says nothing about what it cost.
+        (nextTrip, tripId) = (null, 0);
+        if (IsActive || IsWaitingToReturnHome)
+            Halt("Another character logged in during the trip, so shopping stopped. Press Start to shop with this one.");
+        else if (State == ProcurementState.PlanReady)
+            State = ProcurementState.Idle;
+    }
 
     private void ClaimPositionCosts()
     {
