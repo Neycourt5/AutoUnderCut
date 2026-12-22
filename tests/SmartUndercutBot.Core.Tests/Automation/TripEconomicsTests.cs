@@ -263,6 +263,30 @@ public sealed class TripEconomicsTests
     }
 
     [Fact]
+    public void ATripUnderWayShowsItsRouteAndWhatItHasBought()
+    {
+        using var run = Remembering(("Gilgamesh", 1_000, 99), ("Faerie", 1_050, 99), ("Behemoth", 1_100, 99));
+        Assert.Null(run.Controller.CurrentTrip);
+        run.Controller.RunNow();
+        var seen = new List<TripProgress>();
+        for (var i = 0; i < 3000 && run.Controller.State != ProcurementState.Completed; i++)
+        {
+            run.Tick(2);
+            if (run.Controller.CurrentTrip is { } trip) seen.Add(trip);
+        }
+        Assert.Null(run.Controller.CurrentTrip);
+        // First the comparison, then the buying. Never back again.
+        Assert.False(seen[0].Buying);
+        Assert.True(seen[^1].Buying);
+        Assert.Single(seen.Zip(seen.Skip(1)), x => x.First.Buying != x.Second.Buying);
+        Assert.All(seen, x => Assert.InRange(x.WorldIndex, 0, x.Worlds.Count));
+        Assert.Equal(["Behemoth", "Faerie", "Gilgamesh"], seen[^1].Worlds.Order());
+        Assert.Equal(3, seen[^1].LotsBought);
+        Assert.True(seen[^1].Spent >= 3 * 99 * 1_000);
+        Assert.Equal(run.Game.Bought.Count, seen[^1].LotsBought);
+    }
+
+    [Fact]
     public void ARefusedWayHomeIsAskedForAgain()
     {
         using var run = Remembering(("Gilgamesh", 1_000, 99), ("Faerie", 1_050, 99), ("Behemoth", 1_100, 99));

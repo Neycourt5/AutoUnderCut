@@ -334,6 +334,47 @@ public sealed class RetainerAutomationTests
     }
 
     [Fact]
+    public void StockAskingMoreThanTheMarketIsNotCountedAtItsAskingPrice()
+    {
+        using var run = new Session();
+        run.Game.LiveRepricing = true;
+        run.Config.Current.PerItemRules[200] = new PricingRule { CostBasis = 2_142, CostBasisUnits = 500 };
+        run.Game.CompetitorOffset = -210;
+        run.Game.HistoricalMedian = 2_400;
+        run.Game.Listings.Add(new(1, "Test Retainer", 4, 200, "Test Stew", 50, 2_400, false));
+        run.Bot.StartNow();
+        run.CompletePass();
+        // It asks 2,256 to get its cost back, but a rival sells at 2,190.
+        var value = run.Bot.PortfolioSnapshot();
+        Assert.Equal(50UL * 2_256, value.GrossAskingValue);
+        Assert.Equal(50UL * 2_190, value.EstimatedGrossValue);
+    }
+
+    [Fact]
+    public void EveryPriceCheckLeavesARecordThatSaysWhy()
+    {
+        using var run = new Session();
+        run.Game.LiveRepricing = true;
+        run.Game.Listings.Add(new(1, "Test Retainer", 4, 200, "Test Stew", 50, 2_400, false));
+        run.Bot.StartNow();
+        run.CompletePass();
+        var changed = Assert.Single(run.Bot.PriceChecks);
+        Assert.Equal(("Changed", 2_400u, 2_398u, 2_399u, 50u), (changed.Outcome, changed.Before, changed.After, changed.LowestRival, changed.Quantity));
+        Assert.Contains("1 gil under the cheapest rival", changed.Reason);
+
+        // A rival far above: nothing to do, and it says so.
+        run.Game.CompetitorOffset = 40;
+        run.Tick(400);
+        run.CompletePass();
+        var checks = run.Bot.PriceChecks;
+        Assert.Equal(2, checks.Count);
+        Assert.Equal("Kept", checks[0].Outcome);
+        Assert.Equal(checks[0].Before, checks[0].After);
+        Assert.NotEmpty(checks[0].Reason);
+        Assert.True(checks[0].At > checks[1].At);
+    }
+
+    [Fact]
     public void AfterADayBelowCostTheListingFollowsTheMarketWithinTheLossLimit()
     {
         using var run = new Session();

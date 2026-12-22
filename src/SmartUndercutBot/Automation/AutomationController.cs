@@ -335,7 +335,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
 
     private void SavePortfolio()
     {
-        portfolioCache?.Save(new(portfolioListings.Values.ToArray(), portfolioRetainers.Values.ToArray(),
+        portfolioCache?.Observe(new(portfolioListings.Values.ToArray(), portfolioRetainers.Values.ToArray(),
             lastPlayerGil, portfolioStartedAt, portfolioCompletedAt, portfolioFullBellRun,
             portfolioComplete, portfolioExpectedRetainers, portfolioBagStock));
     }
@@ -404,6 +404,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     {
         try
         {
+            portfolioCache?.Update();
             Tick();
         }
         catch (Exception ex)
@@ -1556,7 +1557,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             estimatedPrice = Math.Min(listing.CurrentPrice, Math.Max(decision.EffectiveFloor, protectedPrice));
         }
         else if (decision.TargetPrice is { } target)
-            estimatedPrice = target;
+            estimatedPrice = RealisticPrice(target, decision);
         else if (decision.LowestMarketPrice is { } lowest)
             estimatedPrice = Math.Min(listing.CurrentPrice, lowest);
         else
@@ -1569,6 +1570,10 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         };
         SavePortfolio();
     }
+
+    // Stock held at break-even above the market will not fetch what it asks.
+    private static uint RealisticPrice(uint target, PriceDecision? decision) =>
+        decision?.LowestMarketPrice is { } lowest ? Math.Min(target, lowest) : target;
 
     private void CommitOrDisarm()
     {
@@ -1663,7 +1668,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                 portfolioListings[key] = estimate with
                 {
                     AskingUnitPrice = target,
-                    EstimatedUnitPrice = target,
+                    EstimatedUnitPrice = RealisticPrice(target, entry.Decision),
                     HasLiveMarketEstimate = true,
                 };
             }
@@ -2235,8 +2240,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
 
     public void Dispose()
     {
-        SavePortfolio();
         framework.Update -= OnFrameworkUpdate;
+        SavePortfolio();
+        portfolioCache?.Flush();
         sessionCancellation?.Cancel();
         sessionCancellation?.Dispose();
     }

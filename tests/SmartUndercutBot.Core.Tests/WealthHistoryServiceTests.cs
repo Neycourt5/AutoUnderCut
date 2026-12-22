@@ -141,6 +141,33 @@ public sealed class WealthHistoryServiceTests
     }
 
     [Fact]
+    public void ABusyWalletDoesNotRewriteTheFileEveryFewSeconds()
+    {
+        using var fixture = new Fixture();
+        int Saved() => JsonSerializer.Deserialize<List<WealthSample>>(File.ReadAllText(fixture.HistoryFile))!.Count;
+        using (var service = fixture.CreateService())
+        {
+            fixture.Pulse();
+            var first = File.ReadAllText(fixture.HistoryFile);
+            for (ulong gil = 501; gil <= 530; gil++)
+            {
+                fixture.Valuation = fixture.Valuation with { CurrentGil = gil, ProjectedWealthMarketAligned = 8_500 + gil };
+                fixture.Pulse(TimeSpan.FromSeconds(6));
+            }
+            Assert.Equal(9_030ul, service.History.Samples[^1].Total);
+            Assert.Equal(first, File.ReadAllText(fixture.HistoryFile));
+
+            // Written once the wait is over, without another change.
+            fixture.Pulse(TimeSpan.FromMinutes(5));
+            Assert.Equal(2, Saved());
+            fixture.Valuation = fixture.Valuation with { CurrentGil = 900, ProjectedWealthMarketAligned = 9_400 };
+            fixture.Pulse(TimeSpan.FromMinutes(16));
+        }
+        // And whatever is left on the way out.
+        Assert.Equal(3, Saved());
+    }
+
+    [Fact]
     public void ClearStartsAgainFromTheSavedEstimateWithoutRequiringAnotherScan()
     {
         using var fixture = new Fixture();

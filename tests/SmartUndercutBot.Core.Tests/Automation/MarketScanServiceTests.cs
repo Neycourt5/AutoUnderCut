@@ -70,6 +70,13 @@ public sealed class MarketScanServiceTests
             """);
         }
 
+        public string? TownFees { get; set; }
+        public Task<JsonDocument?> TownFeesAsync(string world, CancellationToken token)
+        {
+            Calls.Add($"fees {world}");
+            return Task.FromResult(TownFees is null ? null : JsonDocument.Parse(TownFees));
+        }
+
         public Task<JsonDocument?> MarketshareAsync(string world, int hours, int minimumSales, int minimumAveragePrice,
             IReadOnlyList<int> filters, string sortBy, CancellationToken token)
         {
@@ -125,6 +132,34 @@ public sealed class MarketScanServiceTests
         for (var i = 0; i < 500 && scan.IsScanning; i++)
             Thread.Sleep(10);
         Assert.False(scan.IsScanning);
+    }
+
+    [Fact]
+    public void CityFeesAreReadWithTheFirstScanAndThenOnceADay()
+    {
+        var (scan, _, source, clock, _) = Create();
+        int Asked() => source.Calls.Count(x => x == "fees Siren");
+        void Next(TimeSpan wait)
+        {
+            clock.Advance(wait);
+            scan.Update();
+            WaitFor(scan);
+        }
+        // No answer: asked again with the next scan, not tomorrow.
+        Next(TimeSpan.Zero);
+        Assert.Equal(1, Asked());
+        Assert.Empty(scan.TownFees);
+        source.TownFees = "{\"Limsa Lominsa\":5,\"Kugane\":0}";
+        Next(TimeSpan.FromMinutes(11));
+        Assert.Equal(new Dictionary<uint, decimal> { [1] = 5, [7] = 0 }, scan.TownFees);
+        for (var i = 0; i < 6; i++)
+            Next(TimeSpan.FromMinutes(11));
+        Assert.Equal(2, Asked());
+        // An answer that makes no sense does not wipe what is known.
+        source.TownFees = "{\"Limsa Lominsa\":\"?\"}";
+        Next(TimeSpan.FromHours(24));
+        Assert.Equal(3, Asked());
+        Assert.Equal(0m, scan.TownFees[7]);
     }
 
     [Fact]

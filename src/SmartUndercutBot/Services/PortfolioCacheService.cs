@@ -1,4 +1,3 @@
-using System.Text.Json;
 using SmartUndercutBot.Core.Models;
 
 namespace SmartUndercutBot.Services;
@@ -14,79 +13,93 @@ public sealed record SavedPortfolio(
     int ExpectedRetainers,
     PortfolioBagStockEstimate[] BagStock);
 
-/// <summary>Last observed holdings, keyed by character rather than visited world.</summary>
-public sealed class PortfolioCacheService(string directory, Func<ulong> characterId, AutomationLog log)
+/// <summary>
+/// Last observed holdings, keyed by character rather than visited world:
+/// <c>portfolio-&lt;character&gt;.json</c>. Holdings are handed over many times during a
+/// retainer check; the file follows in the background, a few times a minute at most.
+/// </summary>
+public sealed class PortfolioCacheService
 {
-    private ulong activeCharacter;
-    private string? lastSaved;
-    private bool primaryValidated;
-    private string FilePath => Path.Combine(directory, $"portfolio-{activeCharacter}.json");
-    public bool CanSave => activeCharacter != 0 && characterId() == activeCharacter;
+    public static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(15);
+
+    private readonly CharacterFile<SavedPortfolio> file;
+    private readonly Func<ulong> characterId;
+    private readonly AutomationLog log;
+    private readonly Func<SavedPortfolio> read;
+    private SavedPortfolio? latest;
+    private long revision;
+
+    public PortfolioCacheService(string directory, Func<ulong> characterId, AutomationLog log, TimeProvider? timeProvider = null)
+    {
+        this.characterId = characterId;
+        this.log = log;
+        file = new(directory, "portfolio", "SAVED HOLDINGS", characterId, IsStructurallyValid, log, SaveInterval, timeProvider);
+        read = () => latest!;
+    }
+
+    /// <summary>Whether what is on screen belongs to the character whose file is open.</summary>
+    public bool CanSave => file.Character != 0 && characterId() == file.Character;
 
     public bool SelectCharacter(out SavedPortfolio? saved)
     {
         saved = null;
-        var id = characterId();
         // Loading during DC travel is not a new character or an empty portfolio.
-        if (id == 0 || id == activeCharacter)
+        if (!file.CharacterChanged)
             return false;
-        activeCharacter = id;
-        lastSaved = null;
-        primaryValidated = false;
-        foreach (var path in new[] { FilePath, FilePath + ".bak" })
+        Flush();
+        latest = null;
+        file.Load(found =>
         {
-            if (!File.Exists(path)) continue;
-            try
-            {
-                var loaded = JsonSerializer.Deserialize<SavedPortfolio>(File.ReadAllText(path));
-                if (loaded is null || !IsStructurallyValid(loaded))
-                    throw new InvalidDataException("Incomplete portfolio file.");
-                saved = loaded;
-                primaryValidated = path == FilePath;
-                // A recovered backup still needs to repair the damaged primary
-                // on the next save, even when its contents are unchanged.
-                if (primaryValidated)
-                    lastSaved = JsonSerializer.Serialize(saved);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                log.Add(AutomationLogLevel.Warning, $"Could not read saved portfolio: {ex.Message}");
-            }
-        }
+            latest = found;
+            return revision;
+        });
+        saved = latest;
         return true;
     }
 
-    public void Save(SavedPortfolio saved)
+    /// <summary>Take note of the holdings. They are written the next time a save is due.</summary>
+    public void Observe(SavedPortfolio holdings)
     {
-        if (!CanSave) return;
-        try
+        ArgumentNullException.ThrowIfNull(holdings);
+        if (!CanSave || latest is { } known && IsSame(known, holdings))
+            return;
+        if (!IsStructurallyValid(holdings))
         {
-            ArgumentNullException.ThrowIfNull(saved);
-            if (!IsStructurallyValid(saved))
-                throw new InvalidDataException("Incomplete portfolio snapshot.");
-            var json = JsonSerializer.Serialize(saved);
-            if (json == lastSaved) return;
-            Directory.CreateDirectory(directory);
-            var temporary = FilePath + ".tmp";
-            using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                JsonSerializer.Serialize(stream, saved);
-                stream.Flush(flushToDisk: true);
-            }
-            if (File.Exists(FilePath))
-                // Do not rotate a damaged primary over the last readable backup.
-                File.Replace(temporary, FilePath, primaryValidated ? FilePath + ".bak" : null);
-            else
-                File.Move(temporary, FilePath);
-            lastSaved = json;
-            primaryValidated = true;
+            log.Add(AutomationLogLevel.Warning, "Could not save the holdings: they are incomplete.");
+            return;
         }
-        catch (Exception ex)
-        {
-            log.Add(AutomationLogLevel.Warning, $"Could not save portfolio: {ex.Message}");
-        }
+        latest = holdings;
+        revision++;
     }
+
+    /// <summary>Call every frame. Writes in the background when something changed and a save is due.</summary>
+    public void Update()
+    {
+        if (latest is not null)
+            file.SaveWhenDue(revision, read);
+    }
+
+    /// <summary>Write anything unsaved now. For shutting down and changing character.</summary>
+    public void Flush()
+    {
+        if (latest is not null)
+            file.SaveNow(revision, read);
+    }
+
+    /// <summary>Take note of the holdings and write them at once.</summary>
+    public void Save(SavedPortfolio holdings)
+    {
+        if (!CanSave)
+            return;
+        Observe(holdings);
+        Flush();
+    }
+
+    private static bool IsSame(SavedPortfolio a, SavedPortfolio b) =>
+        a.PlayerGil == b.PlayerGil && a.StartedAt == b.StartedAt && a.CompletedAt == b.CompletedAt &&
+        a.IsFullBellRun == b.IsFullBellRun && a.IsComplete == b.IsComplete && a.ExpectedRetainers == b.ExpectedRetainers &&
+        a.Listings.AsSpan().SequenceEqual(b.Listings) && a.Retainers.AsSpan().SequenceEqual(b.Retainers) &&
+        a.BagStock.AsSpan().SequenceEqual(b.BagStock);
 
     private static bool IsStructurallyValid(SavedPortfolio saved) =>
         saved.Listings is not null && saved.Retainers is not null && saved.BagStock is not null &&

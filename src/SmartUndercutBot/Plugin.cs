@@ -60,6 +60,7 @@ public sealed class Plugin : IDalamudPlugin
             cleanup.Add("settings", configuration.Flush);
             var automationLog = new AutomationLog(PluginLog,
                 Path.Combine(PluginInterface.ConfigDirectory.FullName, "logs"));
+            cleanup.Add("session log", automationLog.Flush);
             automationLog.Add(AutomationLogLevel.Information,
                 $"Session log: {automationLog.SessionFilePath ?? "disabled"}");
             if (configuration.SettingsUnreadable)
@@ -141,7 +142,9 @@ public sealed class Plugin : IDalamudPlugin
             wealthHistory = cleanup.Track(new WealthHistoryService(Framework, automation.PortfolioSnapshot, automationLog,
                 PluginInterface.ConfigDirectory.FullName,
                 characterId: () => PlayerState.IsLoaded ? PlayerState.ContentId : 0,
-                canRecord: () => retainerListings.IsPlayerInventoryReady && !automation.IsActive && !bagListing.IsBusy));
+                // On a trip the gil is already spent while part of the stock is not priced yet.
+                canRecord: () => retainerListings.IsPlayerInventoryReady && !automation.IsActive && !bagListing.IsBusy &&
+                                 !procurement.IsActive));
             marketScan = cleanup.Track(new MarketScanService(
                 new MarketScanSource(universalis, marketStatistics),
                 configuration,
@@ -317,14 +320,21 @@ public sealed class Plugin : IDalamudPlugin
     {
         var holdings = retainers.ReadBagListingCandidates()
             .Select(x => new PortfolioBagHolding(x.ItemId, x.ItemName, x.IsHighQuality, x.Quantity)).ToArray();
+        var absorption = configuration.Current.EconomicPolicy.AnchorAbsorptionDays;
         var prices = holdings.GroupBy(x => (x.ItemId, x.IsHighQuality)).Select(group =>
         {
             uint? marketPrice = null;
             if (automation.ObservedHomePrices.TryGetValue(group.Key.ItemId, out var observed))
-                marketPrice = observed.Listings.Where(x => x.IsHighQuality == group.Key.IsHighQuality &&
-                        !retainers.OwnedRetainerIds.Contains(x.RetainerId) &&
+            {
+                // A few cheap units in a market that sells hundreds a day do not set the price.
+                var perDay = priceMemory.Memory.LatestHome(group.Key.ItemId, group.Key.IsHighQuality,
+                    DateTimeOffset.UtcNow, TimeSpan.FromDays(2))?.UnitsPerDay ?? 0m;
+                var price = HomePriceReference.DepthAdjustedLowest(observed.Listings
+                    .Where(x => x.IsHighQuality == group.Key.IsHighQuality && !retainers.OwnedRetainerIds.Contains(x.RetainerId) &&
                         MarketPriceSafety.IsSafeAutomaticUnitPrice(group.First().ItemName, x.PricePerUnit, x.Quantity))
-                    .Select(x => (uint?)x.PricePerUnit).Min();
+                    .Select(x => (x.PricePerUnit, x.Quantity)), perDay, absorption);
+                marketPrice = price > 0 ? price : null;
+            }
             marketPrice ??= automation.LastEstimatedHomePrice(group.Key.ItemId, group.Key.IsHighQuality);
             var cost = configuration.Current.GetEffectiveRule(group.Key.ItemId).CostBasis;
             return new PortfolioBagPrice(group.Key.ItemId, group.Key.IsHighQuality, marketPrice, cost > 0 ? cost : null);

@@ -94,11 +94,15 @@ public sealed partial class ProcurementController
                     : BargainStopReason.OutOfSpace);
         var units = CollectOwnedStock().Where(x => x.ItemId == template.ItemId &&
             x.IsHighQuality == template.IsHighQuality).Sum(x => (long)x.Quantity);
+        var reasons = refreshed.DecisionLog.Where(x => !x.Selected).Select(x => x.Reason).Distinct().ToArray();
         log.Add(AutomationLogLevel.Information,
             $"BARGAIN SWEEP COMPLETE for {template.ItemName} on {WorldName}: no further live listing at or below " +
             $"{maximumPrice:N0} gil meets the current profit, budget, demand and bag-space checks. " +
             $"Holding {units:N0} resale units; {SpendableGil():N0} spendable gil remains. " +
-            string.Join("; ", refreshed.DecisionLog.Where(x => !x.Selected).Select(x => x.Reason).Distinct()));
+            (reasons.Length > 0 ? string.Join("; ", reasons)
+                : remaining.Length == 0 ? "Nothing is left at that price."
+                : live.Length == 0 ? "What is left costs more than the gil at hand or no longer leaves the margin."
+                : "What is left does not fit the plan."));
         AdvanceOrder();
         return false;
     }

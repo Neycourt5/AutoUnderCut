@@ -10,6 +10,8 @@ public sealed class WealthHistoryService : IDisposable
 {
     private static readonly TimeSpan MinimumInterval = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
+    // The newest point is refined every few seconds while gil changes hands. The file can wait.
+    private static readonly TimeSpan SaveInterval = TimeSpan.FromMinutes(5);
 
     private readonly IFramework framework;
     private readonly Func<PortfolioValuation> readValuation;
@@ -22,6 +24,7 @@ public sealed class WealthHistoryService : IDisposable
     private ulong activeCharacter;
     private WealthHistory history = new();
     private DateTimeOffset nextPoll;
+    private DateTimeOffset lastSavedAt;
     private bool dirty;
     private bool primaryValidated;
 
@@ -69,8 +72,10 @@ public sealed class WealthHistoryService : IDisposable
             if (now < nextPoll)
                 return;
             nextPoll = now + PollInterval;
+            var saveDue = now - lastSavedAt >= SaveInterval;
             // Retry a failed write even when no new valuation has arrived.
-            Save();
+            if (saveDue)
+                Save();
             if (canRecord?.Invoke() == false)
                 return;
 
@@ -88,7 +93,11 @@ public sealed class WealthHistoryService : IDisposable
             if (!history.Record(sample, MinimumInterval))
                 return;
             dirty = true;
+            if (!saveDue)
+                return;
             Save();
+            if (!dirty)
+                lastSavedAt = now;
         }
         catch (Exception ex)
         {
@@ -137,7 +146,7 @@ public sealed class WealthHistoryService : IDisposable
         file = destination;
         history = new WealthHistory(Load(file));
         activeCharacter = id;
-        nextPoll = default;
+        nextPoll = lastSavedAt = default;
         return true;
     }
 

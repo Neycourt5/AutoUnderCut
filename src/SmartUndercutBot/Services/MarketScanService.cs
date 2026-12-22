@@ -75,6 +75,7 @@ public sealed class MarketScanService : IDisposable
     private DateTimeOffset nextDiscoveryScan = DateTimeOffset.MinValue;
     private bool discoveryUnfinished;
     private DateTimeOffset linesOfferedAt = DateTimeOffset.MinValue;
+    private DateTimeOffset nextTownFeeRead = DateTimeOffset.MinValue;
 
     public MarketScanService(
         IMarketScanSource source,
@@ -133,6 +134,9 @@ public sealed class MarketScanService : IDisposable
     // Written by the scan and read before the next one starts, never at the same time.
     private DateTimeOffset nextHomeRead = DateTimeOffset.MinValue;
     private HashSet<(uint ItemId, bool HighQuality)> homeItems = [];
+
+    // The cities change their fees once a week.
+    private static readonly TimeSpan TownFeeInterval = TimeSpan.FromHours(24);
 
     // A source that did not answer once is asked again soon, not tomorrow.
     private static readonly TimeSpan DiscoveryRetry = TimeSpan.FromHours(1);
@@ -218,6 +222,7 @@ public sealed class MarketScanService : IDisposable
         var parts = new List<string>();
         try
         {
+            await ReadTownFeesAsync(home, token).ConfigureAwait(false);
             if (tracked)
                 parts.Add(await ScanTrackedAsync(target, home, items, names, ids, context.AbsorptionDays, readHome, token).ConfigureAwait(false));
             if (discovery)
@@ -233,6 +238,20 @@ public sealed class MarketScanService : IDisposable
         }
         Status = "MARKET SCAN: " + string.Join(" ", parts.Where(x => x.Length > 0));
         log.Add(AutomationLogLevel.Information, Status);
+    }
+
+    // With the first scan after a start and once a day. A source that does not answer is
+    // asked again with the next scan.
+    private async Task ReadTownFeesAsync(string home, CancellationToken token)
+    {
+        var now = timeProvider.GetUtcNow();
+        if (now < nextTownFeeRead)
+            return;
+        using var fees = await source.TownFeesAsync(home, token).ConfigureAwait(false);
+        if (fees is null || SellerCities.ParseRates(fees.RootElement) is not { Count: > 0 } rates)
+            return;
+        TownFees = rates;
+        nextTownFeeRead = now + TownFeeInterval;
     }
 
     private async Task<string> ScanTrackedAsync(PriceMemory target, string home,
@@ -296,9 +315,6 @@ public sealed class MarketScanService : IDisposable
     private async Task<string> ScanDiscoveryAsync(PriceMemory target, string home, DiscoveryContext context,
         CancellationToken token)
     {
-        using (var fees = await source.TownFeesAsync(home, token).ConfigureAwait(false))
-            if (fees is not null && SellerCities.ParseRates(fees.RootElement) is { Count: > 0 } rates)
-                TownFees = rates;
         using var ranking = await source.MarketshareAsync(home, DiscoveryWindowHours, DiscoveryMinimumWeeklySales,
             DiscoveryMinimumAveragePrice, [0], "marketValue", token).ConfigureAwait(false);
         if (ranking is null)

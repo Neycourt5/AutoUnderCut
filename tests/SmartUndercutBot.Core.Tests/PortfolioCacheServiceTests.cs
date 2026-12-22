@@ -114,6 +114,75 @@ public sealed class PortfolioCacheServiceTests : IDisposable
         Assert.NotEmpty(log.Messages);
     }
 
+    [Fact]
+    public void HoldingsSeenDuringACheckAreWrittenAFewTimesAMinuteAndTheLastOnesOnExit()
+    {
+        var clock = new Clock();
+        var service = new PortfolioCacheService(directory, () => characterId, log, clock);
+        service.Update();
+        service.SelectCharacter(out _);
+        service.Update();
+        Assert.False(File.Exists(PrimaryPath));
+
+        service.Observe(Snapshot(500));
+        service.Update();
+        Until(() => File.Exists(PrimaryPath) && Read(PrimaryPath)?.PlayerGil == 500);
+
+        // Sixty price updates later the file has not been touched again.
+        for (uint gil = 501; gil <= 560; gil++)
+        {
+            service.Observe(Snapshot(gil));
+            service.Update();
+        }
+        Assert.Equal(500u, Read(PrimaryPath)!.PlayerGil);
+        clock.Now += PortfolioCacheService.SaveInterval;
+        service.Update();
+        Until(() => Read(PrimaryPath)?.PlayerGil == 560);
+
+        service.Observe(Snapshot(600));
+        service.Flush();
+        Assert.Equal(600u, Read(PrimaryPath)!.PlayerGil);
+        // Nothing new: the file is left alone.
+        File.Delete(PrimaryPath);
+        service.Observe(Snapshot(600));
+        clock.Now += PortfolioCacheService.SaveInterval;
+        service.Update();
+        service.Flush();
+        Assert.False(File.Exists(PrimaryPath));
+    }
+
+    [Fact]
+    public void AnotherCharacterLeavesTheUnsavedHoldingsOfTheFirstInTheirOwnFile()
+    {
+        var service = new PortfolioCacheService(directory, () => characterId, log, new Clock());
+        service.SelectCharacter(out _);
+        service.Observe(Snapshot(500));
+        characterId = 200;
+        service.Observe(Snapshot(9_999));
+        Assert.True(service.SelectCharacter(out var second));
+        Assert.Null(second);
+        Assert.False(File.Exists(PrimaryPath));
+        characterId = 100;
+        Assert.Equal(500u, Read(PrimaryPath)!.PlayerGil);
+    }
+
+    private static void Until(Func<bool> done)
+    {
+        for (var i = 0; i < 500; i++)
+        {
+            try { if (done()) return; }
+            catch (IOException) { /* being replaced right now */ }
+            Thread.Sleep(10);
+        }
+        Assert.Fail("The file was not written.");
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = new(2026, 12, 22, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     private string PrimaryPath => Path.Combine(directory, $"portfolio-{characterId}.json");
     private PortfolioCacheService Service() => new(directory, () => characterId, log);
     private static SavedPortfolio? Read(string path) => JsonSerializer.Deserialize<SavedPortfolio>(File.ReadAllText(path));
