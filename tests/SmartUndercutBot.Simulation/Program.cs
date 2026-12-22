@@ -163,19 +163,25 @@ static void Board(int seeds)
             }
         }
     }
-    foreach (var line in Lines.All.Select((x, i) => (Spec: x, Index: i)))
+    // What everybody sells in a day, against the figure each line was given.
+    var worlds = new World[seeds];
+    Parallel.For(0, seeds, n =>
     {
-        var world = new World(new("board", "") { Days = 13 }, Lines.All, 1);
-        if (line.Index > 0)
-            break;
-        while (world.Now < world.End)
-            world.Step();
-        foreach (var (spec, i) in world.Lines.Select((x, i) => (x, i)))
-        {
-            var week = world.Sales(i).Where(x => world.Now - x.At < 7 * 1440).ToArray();
-            Console.WriteLine($"{spec.Name,-40} units a day {week.Sum(x => x.Units) / 7d,8:N1} of {spec.UnitsPerDay,8:N1}   sales {week.Length / 7d,6:N1}   floor/usual {world.Board(i)[0].Price / world.Fair(i):0.00}   listings {world.Board(i).Count,3}   of 99 {world.Board(i).Count(x => x.Units == 99),3}");
-        }
+        worlds[n] = new World(new("board", "") { Days = 13 }, Lines.All, (ulong)n + 1);
+        while (worlds[n].Now < worlds[n].End)
+            worlds[n].Step();
+    });
+    double given = 0, made = 0;
+    foreach (var (spec, i) in Lines.All.Select((x, i) => (x, i)))
+    {
+        HomeSale[] Week(World world) => world.Sales(i).Where(x => world.Now - x.At < 7 * 1440).ToArray();
+        var units = worlds.Average(x => Week(x).Sum(y => y.Units) / 7d);
+        given += spec.UnitsPerDay * spec.Price;
+        made += units * spec.Price;
+        Console.WriteLine($"{spec.Name,-40} units a day {units,8:N1} of {spec.UnitsPerDay,8:N1} ({units / spec.UnitsPerDay - 1,5:+0%;-0%;0%})   sales {worlds.Average(x => Week(x).Length / 7d),6:N1}   " +
+            $"cheapest/usual {worlds.Average(x => x.Board(i)[0].Price / x.Fair(i)):0.00}   listings {worlds.Average(x => x.Board(i).Count),5:N1}   of 99 {worlds.Average(x => x.Board(i).Count(y => y.Units == 99)),5:N1}");
     }
+    Console.WriteLine($"all lines together by value: {made / given - 1:+0%;-0%;0%}");
     Console.WriteLine("sales a listing-day by place:   " + string.Join("  ", time.Select((x, i) => $"{(i == 11 ? "12+" : (i + 1).ToString())}: {sold[i] / x:0.00}")));
     Console.WriteLine("by price over the cheapest:     " + string.Join("  ", priceTime.Select((x, i) => $"{new[] { "same", "<1%", "<3%", "<10%", "more" }[i]}: {priceSold[i] / Math.Max(1e-9, x):0.00}")));
 }
