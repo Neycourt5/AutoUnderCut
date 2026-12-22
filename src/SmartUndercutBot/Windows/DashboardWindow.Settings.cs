@@ -240,6 +240,23 @@ public sealed partial class DashboardWindow
                 static x => x.PriorityMinutesPerTrip, static (x, v) => x.PriorityMinutesPerTrip = v);
             ImGui.EndTable();
         }
+        if (Section("Travel"))
+        {
+            Switch("Shop in the other region too", "North America and Europe can visit each other for as long as Square Enix keeps that travel open. Worlds there are compared, " +
+                "planned and bought on like any others. Off: only your home region. Worlds in Oceania are never visited.", static x => x.CrossRegionShoppingEnabled, static (x, v) => x.CrossRegionShoppingEnabled = v, atOnce: true);
+            if (config.CrossRegionShoppingEnabled)
+                Whole("Leave it out after failed travel", "When two visits there in a row do not start, shopping carries on in the home region for this long.",
+                    1, 168, "h", static x => x.CrossRegionRetryHours, static (x, v) => x.CrossRegionRetryHours = v);
+            Words("Command to reach a market board", "Lifestream takes you there with it. Try it in the chat first.", string.Empty,
+                static x => x.MarketBoardTravelCommand, static (x, v) => x.MarketBoardTravelCommand = v.Trim() is { Length: > 0 } command
+                    ? command : Usual.MarketBoardTravelCommand);
+            Words("Command to reach a bell", "Used on the way back. Empty: the same as the market board. A quieter place than Limsa Lominsa, such as an estate, " +
+                "works too if it has a summoning bell.", "same as the market board",
+                static x => x.SummoningBellTravelCommand, static (x, v) => x.SummoningBellTravelCommand = v.Trim());
+            ImGui.EndTable();
+            if (procurement.CrossRegionRetryAt is { } again)
+                Ui.State(Ui.Warning, $"Travel to the other region did not start twice in a row. It is tried again {Ui.When(again)}.");
+        }
         if (Section("Tours and guided routes", "For the buttons on the Shopping tab."))
         {
             Switch("Shop by world tour", "Automatic shopping always tours every world. Start switches this off, because it leaves your prices unchecked for hours.",
@@ -253,26 +270,9 @@ public sealed partial class DashboardWindow
             Whole("Most worlds on a guided route", string.Empty, 1, 20, string.Empty,
                 static x => x.GuidedTourMaximumWorlds, static (x, v) => x.GuidedTourMaximumWorlds = v);
             Words("Where guided routes look", "Data centers or regions as Universalis names them, separated by commas. Trips made with \"Compare before buying\" off " +
-                "look there too. All others follow the switch for the other region, below.",
+                "look there too. All others follow the switch for the other region, above.",
                 "North-America", static x => x.ProcurementDataCenter, static (x, v) => x.ProcurementDataCenter = ProcurementTravelPolicy.ShoppingScope(v));
             ImGui.EndTable();
-        }
-        if (Section("Travel"))
-        {
-            Switch("Shop in the other region too", "North America and Europe can visit each other. Worlds there are compared, planned and bought on like any others. " +
-                "Off: only your home region. Worlds in Oceania are never visited.", static x => x.CrossRegionShoppingEnabled, static (x, v) => x.CrossRegionShoppingEnabled = v, atOnce: true);
-            if (config.CrossRegionShoppingEnabled)
-                Whole("Leave it out after failed travel", "When two visits there in a row do not start, shopping carries on in the home region for this long.",
-                    1, 168, "h", static x => x.CrossRegionRetryHours, static (x, v) => x.CrossRegionRetryHours = v);
-            Words("Command to reach a market board", "Lifestream takes you there with it. Try it in the chat first.", string.Empty,
-                static x => x.MarketBoardTravelCommand, static (x, v) => x.MarketBoardTravelCommand = v.Trim() is { Length: > 0 } command
-                    ? command : Usual.MarketBoardTravelCommand);
-            Words("Command to reach a bell", "Used on the way back. Empty: the same as the market board. A quieter place than Limsa Lominsa, such as an estate, " +
-                "works too if it has a summoning bell.", "same as the market board",
-                static x => x.SummoningBellTravelCommand, static (x, v) => x.SummoningBellTravelCommand = v.Trim());
-            ImGui.EndTable();
-            if (procurement.CrossRegionRetryAt is { } again)
-                Ui.State(Ui.Warning, $"Travel to the other region did not start twice in a row. It is tried again {Ui.When(again)}.");
         }
     }
 

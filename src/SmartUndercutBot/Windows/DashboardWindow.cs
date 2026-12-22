@@ -248,7 +248,7 @@ public sealed partial class DashboardWindow : Window
         TradeTotals Today, TradeTotals Yesterday, TradeTotals Week, TradeTotals WeekBefore, TradeTotals Month,
         IReadOnlyList<Ui.Bar> Days, IReadOnlyList<StockLine> Stock, MoneyPlacement Money, PortfolioValuation Portfolio,
         SellerFeeAdvice? Fees, IReadOnlyList<Notice> Notices, int SlotsInUse, int Slots, int Ready,
-        Activity Activity, string Retainers, string Bags, string Trip);
+        Activity Activity, string Retainers, string Bags, string Trip, string Room);
 
     private Figures? figures;
     private DateTimeOffset figuresAt;
@@ -276,7 +276,7 @@ public sealed partial class DashboardWindow : Window
             books.Totals(now, 1), books.Totals(now.AddDays(-1), 1), week, books.Totals(now.AddDays(-7), 7), books.Totals(now, 30),
             books.Daily(now, ChartDays).Select(x => DayBar(x.Date, x.Record, books.StartedAt)).ToArray(),
             stock, StockOverview.Place(portfolio.PlayerGil, portfolio.RetainerGil, stock), portfolio, fees, Notices(books, fees),
-            used, slots, ready, CurrentActivity(retainers, trip), retainers, BagText(ready, used < slots), trip);
+            used, slots, ready, CurrentActivity(retainers, trip), retainers, BagText(ready, used < slots), trip, RoomText());
     }
 
     /// <summary>Units the home market buys in a day, from the last trip or else the last market scan.</summary>

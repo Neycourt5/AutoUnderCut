@@ -84,11 +84,7 @@ public sealed partial class DashboardWindow
     {
         var status = procurement.Status;
         Ui.State(status.State is ProcurementState.Faulted or ProcurementState.Halted ? Ui.Warning : procurement.IsActive ? Ui.Good : Ui.Muted, status.Detail);
-        var portfolio = procurement.PortfolioSummary;
-        ImGui.TextColored(Ui.Muted, $"Can spend {Ui.Gil((ulong)procurement.ShoppingBudget)} gil, with room for {Count(procurement.PurchaseCapacity, "more listing")}." +
-            (portfolio.CapacitySlots == 0 ? string.Empty
-                : $" Holding {portfolio.CoreSlots} preferred (goal {portfolio.CoreTarget}), {portfolio.SecondarySlots} secondary and " +
-                  $"{portfolio.OpportunisticSlots} opportunistic (limit {portfolio.OpportunisticCap})."));
+        ImGui.TextColored(Ui.Muted, Numbers.Room);
         Ui.Tip("Counted in retainer listings, on sale and in your bags together. The gil is what is left after the travel reserve and your trip limits.");
 
         ImGui.BeginDisabled(stockAutomation.IsBusy);
@@ -102,6 +98,15 @@ public sealed partial class DashboardWindow
         Ask("Tour every world", procurement.RunLiveStockHuntNow, "Reads the boards of all worlds first, then goes round again to buy. " +
             "This takes one to two hours, with no price checks at home meanwhile.");
         ImGui.EndDisabled();
+    }
+
+    private string RoomText()
+    {
+        var portfolio = procurement.PortfolioSummary;
+        return $"Can spend {Ui.Gil((ulong)procurement.ShoppingBudget)} gil, with room for {Count(procurement.PurchaseCapacity, "more listing")}." +
+            (portfolio.CapacitySlots == 0 ? string.Empty
+                : $" Holding {portfolio.CoreSlots} preferred (goal {portfolio.CoreTarget}), {portfolio.SecondarySlots} secondary and " +
+                  $"{portfolio.OpportunisticSlots} opportunistic (limit {portfolio.OpportunisticCap}).");
     }
 
     private void Ask(string label, Action what, string help)
