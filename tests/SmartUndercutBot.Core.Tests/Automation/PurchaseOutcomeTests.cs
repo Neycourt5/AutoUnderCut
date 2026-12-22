@@ -97,6 +97,29 @@ public sealed class PurchaseOutcomeTests
         Assert.True(run.Controller.IsActive);
     }
 
+    [Theory]
+    [InlineData("nothing happened")]
+    [InlineData("paid")]
+    [InlineData("arrived")]
+    public void LeavingTheWorldSettlesAPurchaseThatNeverWentThrough(string result)
+    {
+        // No answer can come any more, so only one the wallet or the bags still speak for is watched on.
+        using var run = new Route();
+        run.ReachPurchase();
+        run.Controller.Halt();
+        run.Tick(5);
+        Assert.NotNull(run.Config.Current.UnconfirmedPurchase);
+        run.Game.World = "Siren";
+        if (result == "paid") run.Game.Gil -= Cost;
+        if (result == "arrived") Arrive(run);
+        run.Tick(1);
+        Assert.Equal(result == "paid", run.Config.Current.UnconfirmedPurchase is not null);
+        Assert.Equal(result == "arrived", run.Config.Current.PerItemRules.ContainsKey(1));
+        run.Controller.RunNow();
+        Assert.Equal(result != "paid", run.Controller.IsActive);
+        Assert.Equal(1, run.Game.Purchases);
+    }
+
     [Fact]
     public void AReloadRightAfterAPurchaseStillFindsIt()
     {
@@ -124,6 +147,7 @@ public sealed class PurchaseOutcomeTests
         Assert.Equal((1u, 99u), (onDisk!.ItemId, onDisk.Quantity));
 
         using var after = new Route();
+        after.Game.World = "Cactuar";
         after.Controller.Dispose();
         after.Config.Current.UnconfirmedPurchase = onDisk;
         using var restarted = Reload(after);

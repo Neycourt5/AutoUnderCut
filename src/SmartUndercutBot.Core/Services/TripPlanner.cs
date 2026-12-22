@@ -73,10 +73,9 @@ public static class TripPlanner
     // basket is planned again. It settles after a pass or two.
     private const int MaximumPasses = 4;
 
-    // Worlds per data center, in the order the world list is written.
-    private const int DataCenterSize = 8;
-
-    // Measured over the 264 hops and 3,779 item reads in the recorded September trips.
+    // Measured over the 264 hops and 3,779 item reads in the recorded September trips. The
+    // other region is reached the same way as another data center, through the character
+    // list, but nobody has timed it yet.
     private static readonly TimeSpan HopInsideDataCenter = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan HopBetweenDataCenters = TimeSpan.FromSeconds(136);
     private static readonly TimeSpan ItemRead = TimeSpan.FromSeconds(6);
@@ -179,21 +178,23 @@ public static class TripPlanner
     }
 
     /// <summary>
-    /// The order to buy in: finish the data center we are standing in, then the others by
-    /// what they are worth, and the home one last because the way back leads through it.
-    /// Crossing between data centers takes three times as long as a hop inside one, and
-    /// buying strictly by profit crossed back and forth.
+    /// The order to buy in: finish the data center we are standing in, then the rest of its
+    /// region, then the others by what they are worth, and the home one last because the way
+    /// back leads through it. Crossing between data centers takes three times as long as a
+    /// hop inside one, and buying strictly by profit crossed back and forth.
     /// </summary>
     public static IReadOnlyList<string> BuyingOrder(
-        IReadOnlyDictionary<string, decimal> profits, string current, string home, IReadOnlyList<string> worlds)
+        IReadOnlyDictionary<string, decimal> profits, string current, string home, WorldDirectory directory)
     {
         ArgumentNullException.ThrowIfNull(profits);
-        ArgumentNullException.ThrowIfNull(worlds);
-        var here = DataCenterOf(current, worlds);
-        var back = DataCenterOf(home, worlds);
-        return profits.GroupBy(x => DataCenterOf(x.Key, worlds))
+        ArgumentNullException.ThrowIfNull(directory);
+        var here = directory.DataCenterOf(current)?.Name;
+        var back = directory.DataCenterOf(home)?.Name;
+        var region = directory.RegionOf(current);
+        return profits.GroupBy(x => directory.DataCenterOf(x.Key)?.Name)
             .OrderByDescending(g => g.Key == here)
             .ThenBy(g => g.Key == back)
+            .ThenByDescending(g => directory.RegionOf(g.First().Key) == region)
             .ThenByDescending(g => g.Sum(x => x.Value))
             .SelectMany(g => g.OrderByDescending(x => x.Key.Equals(current, StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
@@ -206,25 +207,18 @@ public static class TripPlanner
     /// way back. For showing what a trip costs, not for deciding anything.
     /// </summary>
     public static TimeSpan EstimateDuration(
-        IReadOnlyList<string> route, string home, IReadOnlyList<string> worlds, int homeReads, int readsPerWorld, int buyStops)
+        IReadOnlyList<string> route, string home, WorldDirectory directory, int homeReads, int readsPerWorld, int buyStops)
     {
         ArgumentNullException.ThrowIfNull(route);
-        ArgumentNullException.ThrowIfNull(worlds);
+        ArgumentNullException.ThrowIfNull(directory);
         var total = ItemRead * homeReads;
         var at = home;
         foreach (var world in route.Append(home))
         {
-            total += DataCenterOf(world, worlds) == DataCenterOf(at, worlds) ? HopInsideDataCenter : HopBetweenDataCenters;
+            total += directory.IsCrossDataCenter(at, world) ? HopBetweenDataCenters : HopInsideDataCenter;
             if (!world.Equals(home, StringComparison.OrdinalIgnoreCase)) total += ItemRead * readsPerWorld;
             at = world;
         }
         return total + (HopInsideDataCenter + ItemRead * 3) * buyStops;
-    }
-
-    private static int DataCenterOf(string world, IReadOnlyList<string> worlds)
-    {
-        for (var i = 0; i < worlds.Count; i++)
-            if (worlds[i].Equals(world, StringComparison.OrdinalIgnoreCase)) return i / DataCenterSize;
-        return -1;
     }
 }

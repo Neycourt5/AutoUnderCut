@@ -127,6 +127,7 @@ public sealed class BargainSweepTests
     {
         using var run = BulkRoute(97, 25);
         run.Game.AutomaticPurchaseConfirmation = false;
+        run.Config.Current.UnattendedRecoveryEnabled = false;
         run.Controller.RunNow();
         for (var i = 0; i < 2000 && run.Controller.IsActive; i++) run.Tick(2);
         Assert.True(run.Controller.RequiresManualRestart);

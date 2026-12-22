@@ -469,7 +469,7 @@ internal sealed class Decisions
         : Forecast() is { IsWorthwhile: true } forecast ? Aim(forecast) with { HomeLines = trip.HomeLines } : null;
 
     public IEnumerable<string> BuyingOrder(IReadOnlyDictionary<string, ProcurementOrder[]> orders, string from) =>
-        TripPlanner.BuyingOrder(orders.ToDictionary(x => x.Key, x => x.Value.Sum(y => (decimal)y.ExpectedProfit)), from, World.Home, World.Names);
+        TripPlanner.BuyingOrder(orders.ToDictionary(x => x.Key, x => x.Value.Sum(y => (decimal)y.ExpectedProfit)), from, World.Home, WorldDirectory.Default);
 
     public double Patience(int emptyTrips) => emptyTrips switch { 0 => 1, 1 => 3, 2 => 6, _ => 12 };
 #endif

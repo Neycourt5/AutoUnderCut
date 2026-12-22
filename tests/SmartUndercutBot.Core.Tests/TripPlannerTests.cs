@@ -15,10 +15,10 @@ public sealed class TripPlannerTests
     private static readonly DateTimeOffset Now = new(2026, 12, 21, 18, 0, 0, TimeSpan.Zero);
     private static readonly TripLimits Trip = new(MaximumWorlds: 6, MinimumWorldProfit: 25_000, MinimumTripProfit: 75_000);
 
-    // Four data centers of four, instead of the real eight, would hide an indexing
-    // mistake, so the worlds are laid out the way the plugin has them.
-    private static readonly string[] Worlds = Enumerable.Range(0, 4)
-        .SelectMany(dc => Enumerable.Range(1, 8).Select(i => $"{(char)('A' + dc)}{i}")).ToArray();
+    // Four data centers of the home region and two of the other one.
+    private static readonly WorldDirectory Worlds = new(Enumerable.Range(0, 6)
+        .Select(dc => new ShoppingDataCenter($"{(char)('A' + dc)}", dc < 4 ? WorldDirectory.NorthAmerica : WorldDirectory.Europe,
+            Enumerable.Range(1, 8).Select(i => $"{(char)('A' + dc)}{i}").ToArray())));
 
     [Fact]
     public void EveryWorldThatWouldReallySellUsSomethingIsAStopBestFirst()
@@ -135,6 +135,18 @@ public sealed class TripPlannerTests
         // Standing at home, its own data center costs no transfer and goes first.
         Assert.Equal(new[] { "A3", "C1", "C2", "B5", "B2", "D4", "D5" },
             TripPlanner.BuyingOrder(profits, current: "A1", home: "A1", Worlds));
+    }
+
+    [Fact]
+    public void BuyingFinishesARegionBeforeItCrossesToTheOther()
+    {
+        var profits = new Dictionary<string, decimal>
+        {
+            ["A3"] = 900_000, ["B2"] = 100_000, ["D4"] = 60_000, ["E1"] = 50_000, ["F7"] = 800_000,
+        };
+        // The scouting ended in the other region: everything there, then home by way of the rest.
+        Assert.Equal(new[] { "E1", "F7", "B2", "D4", "A3" }, TripPlanner.BuyingOrder(profits, current: "E5", home: "A1", Worlds));
+        Assert.Equal(new[] { "D4", "B2", "F7", "E1", "A3" }, TripPlanner.BuyingOrder(profits, current: "D1", home: "A1", Worlds));
     }
 
     [Fact]

@@ -111,11 +111,14 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     // ByPosition: it failed before the open row was matched to a listing, so the slot
     // only stands for the row's place in the visible list.
     private readonly Dictionary<(ulong Retainer, short Slot), (uint Item, DateTimeOffset Until, bool ByPosition)> skippedProblemListings = [];
-    // An unexpected error away from any unconfirmed action is retried from the bell once
-    // in this time. A second one is a defect to look at, not something to loop on.
-    private static readonly TimeSpan FaultRecoveryInterval = TimeSpan.FromMinutes(30);
-    private DateTimeOffset lastFaultRecoveryAt = DateTimeOffset.MinValue;
     private int consecutiveRecoveries;
+    // Automatic recoveries from stops that used to wait for a manual Start, since
+    // the last pass that finished. A completed pass or a deliberate Start clears it.
+    private int unattendedRecoveries;
+    private int consecutiveFillAborts;
+    // After a recovered error nothing is done until this time. An error that is
+    // thrown every frame would otherwise use up every attempt within a second.
+    private DateTimeOffset resumeAfterFaultAt;
     private int selectionAttempts;
     private DateTimeOffset retrySelectionAt;
     private DateTimeOffset nextBellInteractionAt;
@@ -209,7 +212,14 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     public Func<bool>? CanRefreshPortfolioInventory { get; set; }
     public AutomationState State { get; private set; } = AutomationState.Idle;
     public int? LastKnownFreeSaleSlots { get; private set; }
+    /// <summary>
+    /// Sale slots across the retainers the last complete all-retainer pass visited:
+    /// twenty each, however many there are. Null until such a pass has finished.
+    /// </summary>
+    public int? LastKnownSaleSlotCapacity { get; private set; }
     public bool RequiresManualRestart { get; private set; }
+    /// <summary>Automatic recoveries since the last completed pass, for the dashboard.</summary>
+    public int UnattendedRecoveries => unattendedRecoveries;
     public string? LastWriteFailure => lastWriteFailure;
 
     /// <summary>
@@ -351,6 +361,17 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                 MarketPriceSafety.IsSafeAutomaticUnitPrice(x.ItemName, x.EstimatedUnitPrice, x.Quantity))
             .Select(x => (uint?)x.EstimatedUnitPrice).Min();
 
+    /// <summary>
+    /// Give unattended recovery its full number of attempts back. For a Start the
+    /// user pressed: shopping also calls <see cref="StartNow"/> after every trip,
+    /// and that must not let a fault that never clears be retried for ever.
+    /// </summary>
+    public void ResetRecoveryBudget()
+    {
+        unattendedRecoveries = 0;
+        consecutiveFillAborts = 0;
+    }
+
     public void StartNow()
     {
         EnsurePortfolioCharacter();
@@ -402,6 +423,14 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
 
     private void OnFrameworkUpdate(IFramework _)
     {
+        if (resumeAfterFaultAt != default)
+        {
+            var paused = State is not (AutomationState.Halted or AutomationState.Faulted) &&
+                timeProvider.GetUtcNow() < resumeAfterFaultAt;
+            if (paused)
+                return;
+            resumeAfterFaultAt = default;
+        }
         try
         {
             portfolioCache?.Update();
@@ -410,35 +439,84 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         catch (Exception ex)
         {
             log.Add(AutomationLogLevel.Error, $"Automation faulted: {ex}");
-            if (RecoverFromFault(ex))
-                return;
+            try
+            {
+                // One bad frame used to end the night. A fresh pass re-reads every
+                // listing, price and gil balance from the game, so nothing a failed
+                // step left half-done is assumed; it is simply looked at again.
+                // Only a run in progress is resumed. A fault while idle or after a
+                // stop has nothing to return to and still waits for the user.
+                var inRun = State is not (AutomationState.Idle or AutomationState.Completed or
+                    AutomationState.Halted or AutomationState.Faulted);
+                if (inRun && !RequiresManualRestart &&
+                    TryRecoverUnattended($"The retainer pass hit an error ({ex.Message})."))
+                {
+                    // 4, 8, 16, 32, then 60 seconds: time for a window that was not
+                    // ready to become ready before the next attempt is spent.
+                    var pause = TimeSpan.FromSeconds(Math.Min(60, 2 << Math.Min(5, unattendedRecoveries)));
+                    resumeAfterFaultAt = timeProvider.GetUtcNow() + pause;
+                    stateDeadline += pause;
+                    return;
+                }
+            }
+            catch (Exception recovery)
+            {
+                log.Add(AutomationLogLevel.Error, $"Automatic recovery failed: {recovery.Message}");
+            }
             RequiresManualRestart = true;
             sessionCancellation?.Cancel();
-            retainerListings.CancelBankDialog();
+            try { retainerListings.CancelBankDialog(); }
+            catch (Exception) { /* the window state is unknown after a fault */ }
             State = AutomationState.Faulted;
             detail = ex.Message;
         }
     }
 
-    // One failed read during a loading screen should not end a night of selling. Going
-    // back to the bell and starting the check over is safe unless a price, a listing or a
-    // gil transfer is unconfirmed, and RecoverInterface stops for those itself.
-    private bool RecoverFromFault(Exception fault)
+    /// <summary>
+    /// Whether a stop may be recovered from without the user: the setting is on, the
+    /// loop is the repeating bell run, and the same recovery has not already failed
+    /// too many times since a pass last finished.
+    /// </summary>
+    private bool UnattendedRecoveryAvailable =>
+        configuration.Current.UnattendedRecoveryEnabled && bellSession &&
+        configuration.Current.AutomationEnabled && configuration.Current.RepeatBellRuns &&
+        unattendedRecoveries < Math.Max(1, configuration.Current.UnattendedRecoveryAttempts);
+
+    /// <summary>
+    /// Return to the bell and run a fresh pass instead of stopping until someone
+    /// presses Start. Safe because a fresh pass trusts nothing: it re-reads each
+    /// retainer's listings, prices and gil, and bag stock is counted from the bags.
+    /// A price or gil request whose answer was lost is therefore either seen done
+    /// or made again, and a listing is never created from stock that has left the
+    /// bags. Bounded, so a fault that never clears still ends in a stop.
+    /// </summary>
+    private bool TryRecoverUnattended(string reason)
     {
-        var now = timeProvider.GetUtcNow();
-        if (!IsActive && !IsWaitingForNextCheck || now - lastFaultRecoveryAt < FaultRecoveryInterval)
+        if (!UnattendedRecoveryAvailable)
             return false;
-        lastFaultRecoveryAt = now;
-        try
-        {
-            RecoverInterface($"Unexpected error: {fault.Message}");
-            return true;
-        }
-        catch (Exception again)
-        {
-            log.Add(AutomationLogLevel.Error, $"Could not recover from it either: {again.Message}");
-            return false;
-        }
+        unattendedRecoveries++;
+        consecutiveRecoveries = Math.Min(30, consecutiveRecoveries + 1);
+        sessionCancellation?.Cancel();
+        marketTask = null;
+        currentMarket = null;
+        currentDecision = null;
+        pendingAutoListing = null;
+        returnToAutoListingAfterCurrent = false;
+        abortFillRunAtBell = false;
+        requestedFillOnlyRun = false;
+        fillOnlyRun = false;
+        // Whatever the bag refill queued is re-planned from the bags next time.
+        procurementLedger.ClearBagStockQueue();
+        LastKnownFreeSaleSlots = null;
+        nextActionAt = timeProvider.GetUtcNow();
+        readyBellSince = null;
+        nextBellInteractionAt = nextActionAt;
+        lastRecoveryObservation = string.Empty;
+        var attempts = Math.Max(1, configuration.Current.UnattendedRecoveryAttempts);
+        WaitFor(AutomationState.RecoveringRetainerInterface,
+            $"{reason} Recovering automatically (attempt {unattendedRecoveries} of {attempts}); returning to the bell.", 60);
+        log.Add(AutomationLogLevel.Warning, $"UNATTENDED RECOVERY: {detail} {RetainerInterfaceSummary()}");
+        return true;
     }
 
     private void Tick()
@@ -603,7 +681,12 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                 if (!configuration.Current.RepeatBellRuns)
                     Complete("Repeated retainer runs were disabled.");
                 else if (!retainerListings.IsRetainerListOpen)
-                    Halt("The summoning-bell list closed; scheduled runs were cancelled.");
+                {
+                    // Nothing was in flight: reopen the bell we are standing at and
+                    // carry on, rather than ending scheduled runs for the night.
+                    if (!TryRecoverUnattended("The summoning-bell list closed while waiting for the next retainer check."))
+                        Halt("The summoning-bell list closed; scheduled runs were cancelled.");
+                }
                 else if (DelayElapsed())
                     BeginBellSession();
                 break;
@@ -1022,13 +1105,19 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             }
             log.Add(AutomationLogLevel.Error,
                 $"AUTO-LIST OUTCOME UNKNOWN {pendingAutoListing.ItemName} x{pendingAutoListing.Quantity}; stopping further listing attempts.");
+            var unconfirmed = pendingAutoListing;
             pendingAutoListing = null;
             if (fillOnlyRun)
             {
                 AbortFreshAutoListing("The game did not verify the newly created retainer listing.");
+                if (!RequiresManualRestart)
+                    WriteOffUnconfirmedListing(unconfirmed);
                 return;
             }
-            Halt("Automatic listing outcome is unknown; stopped to prevent listing the same queued stock twice.");
+            if (UnattendedRecoveryAvailable)
+                WriteOffUnconfirmedListing(unconfirmed);
+            if (!TryRecoverUnattended("The game did not confirm a new retainer listing."))
+                Halt("Automatic listing outcome is unknown; stopped to prevent listing the same queued stock twice.");
             return;
         }
 
@@ -1050,9 +1139,24 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         log.Add(AutomationLogLevel.Information,
             $"AUTO-LISTED {verified.ItemName} x{verified.Quantity} at validated {verified.UnitPrice:N0} gil on {retainerListings.ActiveRetainerName}.");
         pendingAutoListing = null;
+        consecutiveFillAborts = 0;
         freshlyRepricedAutoListingSlots.Add(verified.MarketSlot);
         Transition(AutomationState.ReadingListings,
             "Validated listing created; looking for the next eligible stack.");
+    }
+
+    /// <summary>
+    /// Count a listing nobody confirmed as made. If it did reach the retainer, a
+    /// run that carries on would otherwise put the same quantity up again out of
+    /// whatever else of that item is in the bags, including stock that was never
+    /// bought for resale. If it did not, the stack simply stays in the bags.
+    /// </summary>
+    private void WriteOffUnconfirmedListing(PendingAutoListing unconfirmed)
+    {
+        procurementLedger.MarkListed(unconfirmed.ItemId, unconfirmed.IsHighQuality, unconfirmed.Quantity);
+        log.Add(AutomationLogLevel.Warning,
+            $"{unconfirmed.ItemName} x{unconfirmed.Quantity} is counted as listed so it cannot go up twice. " +
+            "If it is still in the bags it was not listed; list it by hand.");
     }
 
     private void BeginSafetySeedPricing(RetainerListing listing, int visibleRowCount)
@@ -1750,7 +1854,21 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
 
     private void AbortFreshAutoListing(string reason)
     {
-        RequiresManualRestart = true;
+        // The stack this run just put up is either at a price that passed the
+        // safety checks or still at its safety seed, which nothing buys and the next
+        // full pass reprices. So an aborted fill can be followed by a later full
+        // check instead of stopping everything until a manual Start.
+        // Counted apart from other recoveries and cleared only by a listing that went
+        // up at a validated price: full checks finishing in between must not let a
+        // fill that always fails repeat without end.
+        consecutiveFillAborts++;
+        var mayContinue = configuration.Current.UnattendedRecoveryEnabled && bellSession &&
+            configuration.Current.AutomationEnabled && configuration.Current.RepeatBellRuns &&
+            consecutiveFillAborts <= Math.Max(1, configuration.Current.UnattendedRecoveryAttempts);
+        if (!mayContinue)
+            RequiresManualRestart = true;
+        // No new fill starts until a full check has counted the sale slots again.
+        LastKnownFreeSaleSlots = null;
         retainerListings.CloseComparePrices();
         if (retainerListings.IsPriceEditorOpen)
             retainerListings.CancelPriceEditor();
@@ -1901,6 +2019,16 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             abortFillRunAtBell = false;
             fillOnlyRun = false;
             requestedFillOnlyRun = false;
+            if (!RequiresManualRestart && configuration.Current.AutomationEnabled && configuration.Current.RepeatBellRuns)
+            {
+                // Wait longer after each abort in a row, then run a full check.
+                var minutes = Math.Min(30, 5 * Math.Max(1, consecutiveFillAborts));
+                nextActionAt = timeProvider.GetUtcNow().AddMinutes(minutes);
+                Transition(AutomationState.WaitingForScheduledRun,
+                    $"{message} A full retainer check follows at {nextActionAt.LocalDateTime:t}.");
+                log.Add(AutomationLogLevel.Warning, detail);
+                return;
+            }
             Complete(message);
             return;
         }
@@ -1918,6 +2046,10 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             SavePortfolio();
             var finalListingCount = fillOnlyRun ? fillListingCounts.Values.Sum() : listingsSeenAcrossRetainers;
             LastKnownFreeSaleSlots = Math.Max(0, retainerCount * 20 - finalListingCount);
+            // A pass that reached the end is proof the loop works again.
+            unattendedRecoveries = 0;
+            if (configuration.Current.ProcessAllRetainers)
+                LastKnownSaleSlotCapacity = retainerCount * 20;
             if (configuration.Current.ProcessAllRetainers)
                 ListedStock = scannedStock.Values.SelectMany(x => x)
                     .GroupBy(x => (x.ItemId, x.IsHighQuality))
@@ -1927,7 +2059,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                 AllRetainersChecked?.Invoke(finalListingCount);
             procurementLedger.ClearCompleted();
             var completedFillOnly = fillOnlyRun;
-            var message = $"Finished {retainerCount} retainer(s); submitted {updatesSubmitted} update(s).";
+            var message = $"Finished {retainerCount} retainer(s); submitted {updatesSubmitted} update(s)." +
+                (updateLimitNoted ? " That is the session limit, so the other prices wait for the next check." : string.Empty);
             if (fillOnlyRun)
             {
                 fillOnlyRun = false;
@@ -2046,6 +2179,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         if (pendingAutoListing is not null || State is AutomationState.CommittingPrice or AutomationState.WaitingForGilVerification ||
             (currentIndex < queue.Count && queue[currentIndex].Status.StartsWith("Submitted", StringComparison.Ordinal)))
         {
+            if (TryRecoverUnattended($"A request went unanswered. {reason}"))
+                return;
             Halt($"An action still needs server verification. Check the last listing or gil transfer before restarting. {reason}");
             return;
         }

@@ -1,11 +1,12 @@
-# Current: independent review, realized profit and trip economics (v1.0.0.78)
+# Current: independent review, realized profit and trip economics (v1.0.0.80)
 
 Started 2026-12-21 on branch `feat/realized-profit-and-trip-economics`. The user asked for an independent engineering and economic review of v1.0.0.77, the worthwhile improvements implemented and tested, and a release. Rules for this pass: preserve the financial safeguards and approved trading rules; anything that would relax one ships switched off, with its evidence; keep logs, prices paid, character and retainer names out of the repository; never run live game actions during development.
 
 ## Baseline
 
 - v1.0.0.77 at 49eab01: 629 of 629 tests pass, Release build has 0 warnings and 0 errors.
-- The newest session logs come from v1.0.0.73. v74 to v77 have never run in game, so sale tracking, price memory, targeted trips, the 9-listing cap and the v45/v46 migrations are all unproven live. "Before" in every comparison means v77 code, not v73 logs.
+- v1.0.0.79 (recovery overnight, Europe, every retainer) was published on 2026-12-15 from another session, without reaching the checkout this branch started from. It was found by a `git fetch` before the release and merged in (item L). Its buying and pricing rules are those of v77.
+- The newest session logs come from v1.0.0.73. v74 to v79 have never run in game, so sale tracking, price memory, targeted trips, the 9-listing cap and the v45/v46 migrations are all unproven live. "Before" in every comparison means v77 code, not v73 logs.
 
 ## What the evidence says
 
@@ -67,7 +68,7 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - `TripPlanner` (Core) runs the remembered offers through the planner that decides the purchases, under the same `PlanLimits` (gil, slots, stock held, margins). The scheduler, the route and the dashboard read the one `NextTrip` decision. A trip needs 25,000 gil of expected profit (`TargetedTripMinimumProfit`), the least one lot may earn, and each stop the lot minimum. The first draft asked for 75,000; the simulator showed that this left 7% of the profit behind.
   - A trip of fewer than three worlds takes along spares: where it would go if the planned stock were gone.
   - When a circuit is due, only the worlds nobody has priced for six hours are visited (a survey). `FullCircuitReadsEveryWorld` restores the old behavior. Public readings of the traded lines have a median age of 1.4 hours, so a full circuit mostly re-read known prices.
-  - Public prices are read every 10 minutes instead of 30 (config v47), the home market still every 30. About half of a bargain's worth is gone after six hours, and a fifth after two.
+  - Public prices are read every 10 minutes instead of 30 (config v48), the home market still every 30. About half of a bargain's worth is gone after six hours, and a fifth after two.
   - The home board is read before leaving only for what the trip is for, and again before buying only for lines that would be bought and whose quote would run out first.
   - A refused visit is noticed after a minute while buying too, and tried once more behind the others. Two unanswered items end a world. A closed board costs that world, not the trip. A failure away from home starts the way back after 30 seconds. A listing the server refuses to sell no longer ends the sweep.
   - Trips that buy nothing space out the next ones: 3, 6, then 12 times the interval.
@@ -75,7 +76,7 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - The forecast takes 3 to 4 ms on 51 lines x 31 worlds, once a minute on the game thread (30 ms before the planner re-scored only the line it had just picked). Same plans on 20,000 random markets.
 - [x] D. Buying (3, 9, 10, 11, 19, 20).
   - Slot accounting, cap-aware bag stock, thin boards and whole-plan sweeps.
-  - The purchase lot and the listing size are separate for every line (config v47). Dyes and materia are bought in any lot up to the board's 99. A listing is worth the stock at hand divided by the sale slots, between 50,000 and 400,000 gil (the simulator preferred the lower end to 100,000), and never larger than home buyers have been seen to take every other day (`ListingSizePolicy`, `ProcurementController.Sizes`). Food and potions keep the sizes the user chose; the measurements agree with them.
+  - The purchase lot and the listing size are separate for every line (config v48). Dyes and materia are bought in any lot up to the board's 99. A listing is worth the stock at hand divided by the sale slots, between 50,000 and 400,000 gil (the simulator preferred the lower end to 100,000), and never larger than home buyers have been seen to take every other day (`ListingSizePolicy`, `ProcurementController.Sizes`). Food and potions keep the sizes the user chose; the measurements agree with them.
   - The planner, the stock count, the purchase record and the bag lister all ask for the same size, so a lot is judged by the listings it really becomes. A scrap under half a listing goes up with the last full one. Other leftovers only take slots that would stand empty, three kept free (`BagListingPolicy`).
   - A margin bar is chosen by what the lot itself is worth, not by a full stack of the line. Larger lots would otherwise have loosened the bar for small ones. Food and potions keep the full-stack measure.
   - Before a line has a record of its own, its expected share counts only the demand a listing of our size serves. A first lot our share would need more than ten days to clear is refused.
@@ -85,8 +86,8 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - A pass opens every visible row, stacks it has just listed included, so those get the live price in the same visit instead of the one they were queued with. A write counts as verified when the matched slot or an identical stack carries the new price.
   - A free slot goes to the stack that earns most per day (`SaleSlotPolicy`: price x quantity over the days until it clears, behind the units already up), not to the first one in the bags.
   - Board readings are shared per item for 30 seconds. They used to be shared only between neighbouring rows, so 699 of 1,344 reads were repeats.
-  - Items follow the general pricing rule unless given pricing of their own; a purchase only leaves its cost with the item (config v48).
-  - The update limit ends the writing, not the session. An unexpected error starts the pass over from the bell once per half hour; a second one stops for the player, as before.
+  - Items follow the general pricing rule unless given pricing of their own; a purchase only leaves its cost with the item (config v49).
+  - The update limit ends the writing, not the session: the pass goes on reading, listing and collecting gil.
 - [x] F. Optional settings, off by default: `ProcurementQuickSaleRoiPercent` (a thinner margin for lots expected to sell within a day), `MarketDiscoveryAnyCategory` (add any goods with 75,000 gil in reach), `ConsumableSeasonEnds` (wind food and potions down before the expansion), `ListingValueGoal` (a fixed listing value), `FullCircuitReadsEveryWorld`.
 - [x] G. Simulator (`tests/SmartUndercutBot.Simulation`): v77 Core against the new Core on identical synthetic markets, 22 situations, 20 seeds, 14 days. Method, limits and all results are in its README.
   - Synthetic: profit a day rises in all 22 situations, by 3 to 39% (12% on an ordinary market), and every 95% range is above zero. Hours away fall from 194 to 17 in a fortnight, because 594 of v77's 707 trips bought nothing.
@@ -97,8 +98,97 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
   - Tried and rejected: ignoring small undercutters for a while, a higher bar for slow sellers, weekday stock targets.
 - [x] H. Performance (15) and discovery edits (16). Logs, holdings and settings are written off the game thread; unchanged bags are not rebuilt. The dashboard takes about 0.1 ms and 4 KB a frame, against 0.16 ms and 27 KB for the old front page (measured offline).
 - [x] I. Dashboard around realized profit (17): Overview, Stock, Shopping, Markets, Results, Settings, Activity. Drawn and clicked through offline with invented data; not yet seen in the game.
+- [x] L. Merge of v1.0.0.79. What the two versions did differently, and what the merged code does:
+  - Both used settings version 47. The published one keeps it; the two upgrade steps of this branch are 48 and 49.
+  - An unanswered purchase: the published rule decides (wallet and bags untouched: the listing is skipped and the trip goes on; anything else: home). On top of it the open purchase stays on record, survives a crash, and is booked at its cost if it still arrives. Leaving the world settles it, because no answer can come from there any more. A lost connection while a purchase is open still stops for the player.
+  - Errors in a retainer check: the published recovery replaces the half-hour rule of this branch.
+  - The update limit: writing stops and the pass goes on, instead of returning to the bell.
+  - Buying order: the data center the character stands in, then the rest of that region, then the others by profit, and the home data center last. The published order went by profit alone and could cross between the regions for every stop. One published test described that order; it now provokes the same case (a home stop between two failed European visits) through the second attempt.
+  - A refused visit on the buying leg is noticed after a minute instead of ten, in both regions.
+  - Trips, surveys, the daily ranking and its reach all read both regions while Europe is shopped. Everything that counted 60 slots counts 20 for each retainer.
 - [ ] J. Validation: full suite, migration on a copy of the live settings, independent review of this change.
 - [ ] K. Release per AGENTS.md.
+
+# Completed: v1.0.0.79 run overnight, shop Europe, fill every retainer
+
+On 2026-12-15 the user asked for a full review aimed at one thing: leave it running overnight and have it keep making gil. It should travel, buy deals, keep every retainer stocked (however many there are) and listing the whole time, on food, potions and other high-volume stock. They added that travel to Europe is now possible, and said to make whatever changes were needed and push them.
+
+## What the review found
+
+The trading rules (v1.0.0.77) already match the request: food and potions are the preferred core, bag refills come before shopping, a sale brings the next check forward, and the whole wallet is reinvested. What stood between that and an unattended night was not the economics but the stops:
+
+- [x] The summoning-bell list closing between two checks halted scheduled runs until Start was pressed.
+- [x] Any exception in a retainer pass latched `Faulted` for the night.
+- [x] A new listing the game did not confirm, and every aborted bag fill, latched `RequiresManualRestart`.
+- [x] Reaching `MaximumUpdatesPerSession` called `Complete` with the sell list open and nothing scheduled, so the loop never ran again.
+- [x] A purchase the bags did not confirm in 30 s latched shopping with the character standing at a foreign market board. Nothing at home was repriced or restocked until morning.
+- [x] Shopping only knew North America: a hard-coded 31-world list, with data centers assumed to be eight-world blocks of it.
+- [x] The stock target was a fixed 60 sale slots, which is three retainers.
+
+## Work checklist
+
+- [x] **Unattended recovery, retainer side** (`AutomationController`).
+  - `TryRecoverUnattended` returns to the bell through the existing `RecoveringRetainerInterface` state and starts a fresh pass. A fresh pass re-reads listings, prices, gil and bag counts, so an unanswered price or gil request is seen done or made again.
+  - Used for: bell closed while waiting, an exception during a run, an unconfirmed new listing, and an action left "needing server verification".
+  - An aborted bag fill no longer latches. Free slots become unknown so no fill restarts straight away, a full check follows after 5 minutes (longer each time in a row, 30 at most), and filling resumes.
+  - The update limit unwinds to the bell and takes the next scheduled run.
+  - Bounded by `UnattendedRecoveryAttempts` (5). A finished pass clears the count. Aborted fills are counted on their own and cleared only by a listing that went up at a validated price, so full checks in between cannot let a failing fill repeat for ever.
+  - After a recovered exception nothing runs for 4, 8, 16, 32, then 60 seconds, so an error thrown every frame cannot use up every attempt in one second.
+  - A deliberate Stop is never undone. Movement and logout still stop the loop.
+- [x] **Unattended recovery, shopping side** (`ProcurementController.ResolveUnconfirmedPurchase`, `LeaveUnresolvedPurchase`).
+  - Wallet and bag count both exactly where they were before the request: nothing was bought. The listing is excluded for the rest of the trip and the route carries on. A second one on the same trip sends the character home.
+  - Anything else (the wallet moved, an exception while waiting, lost state): nothing more is bought on that trip, the character goes home, nothing is written to the ledger, and the next trip plans from the bags and the wallet.
+  - More than `UnattendedRecoveryAttempts` unconfirmed purchases of either kind with none confirmed in between stops shopping. The stop is made by `TryAutomaticStart` once the character is home, so retainer checks carry on.
+- [x] **Europe** (`WorldDirectory`, new in Core).
+  - Data centers and regions are read from the game's World sheet (`WorldRegionGroup` 2 = North America, 3 = Europe) with a built-in table as fallback. The route planner groups by real data center: home data center, then the home region, then the other region.
+  - Price hints and the 30-minute scans ask Universalis for each region separately; one failing does not lose the other.
+  - Travel uses Lifestream `TPAndChangeWorld` with the data-center-transfer flag. `/li <world>` and `ChangeWorld` only accept the home region's worlds, so they are not used for the other region.
+  - Two failed starts in a row drop the other region for `CrossRegionRetryHours` (6); shopping continues at home.
+  - `CrossRegionShoppingEnabled` defaults to on. A European home character gets the mirror image.
+- [x] **Every retainer.** `LastKnownSaleSlotCapacity` is 20 times the retainers a full check visited. `ProcurementController.TargetSaleSlots` uses it in place of `ProcurementTargetSaleSlots` when `MatchSaleSlotsToRetainers` is on.
+- [x] Config v47: both new features on; a `ProcurementTargetSaleSlots` the user changed from 60 is kept and `MatchSaleSlotsToRetainers` stays off for it. `PriorityWorldsPerTrip` may now go to 64.
+- [x] Dashboard: the other-region checkbox and retry hours, the recovery checkbox and attempts, the retainer-count checkbox with what the last check counted.
+- [x] README: a "Running overnight" section, and the statements about stops, scopes and scans corrected.
+- [x] Tests: 686 pass (57 new since v77).
+  - Retainer recovery, purchase resolution and cross-region routes each run the production controller against the simulated game services.
+  - The older route cases pin `CrossRegionShoppingEnabled = false`; the four cases that assert the old stop pin `UnattendedRecoveryEnabled = false`.
+- [x] Release build: 0 warnings, 0 errors, built here against the current Dalamud development files.
+- [x] Review follow-up before the tag. An independent read of the diff found these; each is fixed with a test that fails when the fix is reverted.
+  - Prices remembered from Europe were still compared, travelled to and bought after the setting was switched off or the breaker opened (reproduced: 40,100 gil spent on Cerberus and Lich with the setting off). `IsHeldRegionWorld` now filters the comparison, and `DropHeldRegionWorlds` takes such worlds off a route in hand.
+  - A failed visit was attributed to the other region from where the character stood, so two busy home-region worlds retried from Europe closed Europe for 6 hours. It is judged from home now.
+  - Any arrival reset the failed-visit count, so a buy route alternating regions never closed an unreachable Europe. Only an arrival in the other region resets it.
+  - `StartNow` refilled the recovery attempts, and shopping calls it after every trip. `ResetRecoveryBudget` is now separate and only a Start the user pressed calls it.
+  - An unconfirmed listing left its purchase entry pending, so a run that carried on could list the same quantity again from other stock of that item. `WriteOffUnconfirmedListing` counts it as listed first.
+  - Unconfirmed purchases that took no gil were bounded per trip only, so a broken purchase window meant a trip out and back all night.
+  - The update-limit unwind left a pending fill-only request set.
+  - Not changed: a refused visit on a buy leg still waits the 10-minute travel deadline (only the scouting legs detect a refusal after a minute). With the count fixed, that costs two waits before a region is closed.
+
+## Publication
+
+- [x] Commits eea3706, f0de18d, 82a661a, 4ab19cf and 7055bfa pushed to origin/main on 2026-12-15. Build workflow 49569099007 succeeded on 7055bfa (Windows runner: tests, then the plugin build).
+- [x] **v1.0.0.78 was tagged but never released.** The session that did this work could push branches but not tags, so the user pushed the tag. It points at d7c274b, a commit whose message carries the skip-CI marker, and GitHub does not start push workflows for such a commit, tag pushes included. No release exists for it and the installer still served 1.0.0.77. The tag is left in place (published tags are not replaced).
+- [x] The version is 1.0.0.79, with the same code, on a commit without the marker.
+- [x] The user pushed annotated tag v1.0.0.79 at 93dad48 on 2026-12-15. Release workflow 49639680497 succeeded; Build 49638533871 had succeeded on the same commit.
+- [x] Verified 2026-12-15 from the public download URLs:
+  - the latest release is v1.0.0.79, published 20:29 UTC, not a draft or prerelease;
+  - the public latest `repo.json` and the ZIP manifest report 1.0.0.79 / API 15, with the install and update URLs unchanged;
+  - both DLLs and the manifest are at the ZIP root;
+  - the ZIP is 839,064 bytes, and its SHA-256 matches GitHub's digest: 73D6427CC8097CBB2C7AE96E82F347088F12B7811855EA46B71B34BE2450ABC1.
+- Ready through the Dalamud installer.
+- For next time: tag the release commit first and record the publication afterwards. A tag on a commit whose message carries the skip-CI marker starts no workflow.
+
+## Not done
+
+- No re-login. A disconnect, a maintenance kick or a data center visit that ends at the title screen still ends the night. Lifestream exposes `ConnectAndLogin`, which could bring the character back; it was left out because logging in unattended is a larger decision than recovering a menu.
+- A full circuit still checkpoints at 31 worlds, so Europe is normally priced on the circuit after the North American one. Targeted trips are not affected.
+
+## Validation boundary
+
+Nothing was run in the game. Unverified until the first session log:
+- Lifestream carrying a North American character to Chaos or Light through `TPAndChangeWorld`. This was read from Lifestream's source (2.6.2.0), where the lobby step looks the data center up by name across every region the lobby lists; it has not been watched working.
+- Whether the market board sells to a visitor from the other region exactly as it does to a visitor from another data center.
+- Each recovery path against the real retainer and market windows.
+- The World sheet's region numbers on the live client; the built-in table is used if fewer than two regions are found.
 
 # Completed: Phase 2, the user's nine decisions (v1.0.0.77)
 

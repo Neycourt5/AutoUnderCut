@@ -117,15 +117,15 @@ public sealed partial class ProcurementController
             return Aim();
         if (due || manual && forecast.Stops.Count == 0)
         {
-            var worlds = NorthAmericaWorlds.Where(w => CanVisit(w, now)).ToArray();
-            var unknown = config.FullCircuitReadsEveryWorld ? worlds : UnknownWorlds(rules, worlds, now);
+            var open = ShoppingWorldsFor(TryGetHomeWorld(out var home) ? home : homeWorld).Where(w => CanVisit(w, now)).ToArray();
+            var unknown = config.FullCircuitReadsEveryWorld ? open : UnknownWorlds(rules, open, now);
             // Asked to go anyway with nothing unknown: read them all.
             if (unknown.Count == 0 && manual && forecast.Stops.Count == 0)
-                unknown = worlds;
+                unknown = open;
             if (unknown.Count > 0)
             {
                 var visits = unknown.Union(forecast.Worlds.Select(x => x.World), StringComparer.OrdinalIgnoreCase).Count();
-                return visits >= worlds.Length
+                return visits >= open.Length
                     ? new(TripChoice.FullCircuit, forecast, unknown,
                         $"memory knows {known} world(s) with stock worth buying, fewer than the {enough} " +
                         "a targeted trip is aimed at, so every world is read this time")
@@ -248,13 +248,11 @@ public sealed partial class ProcurementController
         // board's own rows must never look like an away bargain.
         var home = TryGetHomeWorld(out var resolved) ? resolved : homeWorld;
         return !world.Equals(home, StringComparison.OrdinalIgnoreCase) &&
-            NorthAmericaWorlds.Contains(world, StringComparer.OrdinalIgnoreCase) &&
-            ProcurementTravelPolicy.CanShopOnWorld(world) &&
+            IsShoppingWorld(world, home) && ProcurementTravelPolicy.CanShopOnWorld(world) &&
             !(avoidedWorlds.TryGetValue(world, out var until) && until > now);
     }
 
-    private static string CanonicalWorld(string world) =>
-        NorthAmericaWorlds.First(x => x.Equals(world, StringComparison.OrdinalIgnoreCase));
+    private string CanonicalWorld(string world) => worlds.Canonical(world) ?? world;
 
     /// <summary>
     /// Worlds where most of the traded lines have not been priced for a circuit's length,
@@ -262,10 +260,10 @@ public sealed partial class ProcurementController
     /// reading every board again found out little and took an hour and a half.
     /// </summary>
     private IReadOnlyList<string> UnknownWorlds(
-        IReadOnlyList<ProcurementRule> rules, IReadOnlyList<string> worlds, DateTimeOffset now)
+        IReadOnlyList<ProcurementRule> rules, IReadOnlyList<string> open, DateTimeOffset now)
     {
         if (priceMemory?.Invoke() is not { } memory)
-            return worlds;
+            return open;
         var known = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var lines = 0;
         foreach (var rule in rules)
@@ -278,7 +276,7 @@ public sealed partial class ProcurementController
                     if (now - at <= FullCircuitInterval)
                         known[world] = known.GetValueOrDefault(world) + 1;
             }
-        return worlds.Where(x => known.GetValueOrDefault(x) * 2 < lines).ToArray();
+        return open.Where(x => known.GetValueOrDefault(x) * 2 < lines).ToArray();
     }
 
     /// <summary>
@@ -295,7 +293,8 @@ public sealed partial class ProcurementController
         var stops = decision.Forecast.Worlds.ToDictionary(x => x.World, StringComparer.OrdinalIgnoreCase);
         var scores = stops.Keys.Union(decision.UnknownWorlds, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(x => x, x => stops.GetValueOrDefault(x)?.ExpectedProfit ?? 0m, StringComparer.OrdinalIgnoreCase);
-        var ordered = ShoppingScoutPolicy.BuildRoute(NorthAmericaWorlds, homeWorld, scores).Where(scores.ContainsKey).ToArray();
+        var ordered = ShoppingScoutPolicy.BuildRoute(ShoppingWorldsFor(homeWorld), homeWorld, scores, directory: worlds)
+            .Where(scores.ContainsKey).ToArray();
         aimedTrip = true;
         surveyTrip = decision.Choice == TripChoice.Survey;
         var hints = RouteHints();
@@ -330,7 +329,7 @@ public sealed partial class ProcurementController
                 "The other worlds' prices are known, so they are not visited.");
             return;
         }
-        var time = TripPlanner.EstimateDuration(away, homeWorld, NorthAmericaWorlds, homeLegItems.Count,
+        var time = TripPlanner.EstimateDuration(away, homeWorld, worlds, homeLegItems.Count,
             scoutItems.Values.Select(x => x.Count).DefaultIfEmpty().Max(), decision.Forecast.Stops.Count);
         log.Add(AutomationLogLevel.Information,
             $"TARGETED TRIP: {decision.Reason}: " + string.Join(", ", decision.Forecast.Stops.Select(x =>

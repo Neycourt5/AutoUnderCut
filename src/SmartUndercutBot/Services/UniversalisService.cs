@@ -448,6 +448,41 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
     /// <summary>The world name for a world id, for routing hints. Null for unknown or non-public worlds.</summary>
     public string? ResolveWorldName(uint worldId) => WorldName(worldId);
 
+    /// <summary>
+    /// The North American and European worlds as the installed game knows them,
+    /// grouped by data center. Read once at start-up; the built-in table stands in
+    /// when the sheet cannot be read, so shopping never ends up with no worlds.
+    /// </summary>
+    public WorldDirectory BuildWorldDirectory()
+    {
+        try
+        {
+            // WorldRegionGroup rows: 2 is North America, 3 is Europe.
+            var rows = dataManager.GetExcelSheet<World>()
+                .Where(world => world.IsPublic && world.DataCenter.IsValid)
+                .Select(world => (
+                    World: world.Name.ToString(),
+                    DataCenter: world.DataCenter.Value.Name.ToString(),
+                    Region: world.DataCenter.Value.Region.RowId switch
+                    {
+                        2 => WorldDirectory.NorthAmerica,
+                        3 => WorldDirectory.Europe,
+                        _ => (string?)null,
+                    }))
+                .ToArray();
+            var directory = WorldDirectory.FromGameData(rows);
+            // A sheet that lost a whole region is a bad read, not a patch.
+            return directory.DataCenters.Select(x => x.Region).Distinct().Count() >= 2
+                ? directory : WorldDirectory.Default;
+        }
+        catch (Exception ex)
+        {
+            log?.Add(AutomationLogLevel.Warning,
+                $"Could not read the game's world list ({ex.Message}); using the built-in data center table.");
+            return WorldDirectory.Default;
+        }
+    }
+
     private async Task<JsonDocument?> GetJsonAsync(string endpoint, int items, CancellationToken token)
     {
         if (items == 0)

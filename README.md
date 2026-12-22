@@ -10,7 +10,7 @@ buy it, and lists it at home. Buying is opt-in, and every limit is yours to set.
 2. Open a summoning bell, so the retainer list is showing.
 3. Type `/sub` and look through **Settings > Money**: how much gil may be spent, how much is
    never touched, and the smallest margin and profit a purchase needs.
-4. Press **Start** and leave the retainer list open.
+4. Press **Start** and leave your character at the bell.
 
 **Stop** or `/sub stop` stops everything at once and keeps it off, also after a restart.
 `/sub start` does the same as the button. `/sub guided` leads you from deal to deal on other
@@ -22,8 +22,8 @@ Start repeats this until you stop it:
 
 1. **Check prices.** Every listing is compared with the live market board, about every two
    minutes. Your own retainers never count as competition.
-2. **List stock.** Open slots are filled from your bags. A sale is noticed from the game's own
-   message, and its slot is refilled within about a minute.
+2. **List stock.** Open slots are filled from your bags, on every retainer you have. A sale is
+   noticed from the game's own message, and its slot is refilled within about a minute.
 3. **Collect gil** from the retainers, so it can be spent again.
 4. **Decide about a trip.** If the prices it remembers promise enough profit, it reads the home
    prices again, leaves, compares the worlds it planned, buys the best lots and returns.
@@ -54,6 +54,8 @@ Start repeats this until you stop it:
   promise at least 25,000 gil, and should be back within 40 minutes.
 - If there is nothing worth a trip, it stays at the bell and keeps your prices up to date.
 - A longer circuit only visits worlds without a recent price report, at most every six hours.
+- North America and Europe can visit each other, so both are searched and shopped. If two visits
+  to the other region in a row do not start, it is left out for six hours.
 - **Shop now** always travels. Oceania is never visited.
 
 ### Listing sizes
@@ -67,6 +69,22 @@ Start repeats this until you stop it:
 Once a day it looks at what sells well at home and is cheaper elsewhere. Food and medicine are
 added on their own, two at a time and six at most, and dropped again when they stop qualifying.
 Everything else is only suggested, under **Markets > Other markets**.
+
+### Left running overnight
+
+It is meant to be left alone, so it recovers from most trouble by itself:
+
+- If the bell list closes, a menu stalls or a check runs into an error, it returns to the bell
+  and starts a fresh check. That check reads every listing, price and gil balance again.
+- If the game never confirms a new listing, the stack is counted as listed, so it cannot go up
+  twice, and listing goes on after a full check.
+- If the game never answers a purchase and neither your gil nor your bags have changed, that
+  listing is left out and the trip goes on. After a second one, or if anything did change, it
+  buys nothing more on that trip and goes home.
+
+After five recoveries in a row without a finished check it stops and waits for you. The same
+goes for shopping, at home, after more than five purchases in a row without an answer. It also
+stops when you move the character or log out, and it never logs back in by itself.
 
 ## The dashboard
 
@@ -97,6 +115,8 @@ The books begin when this version first runs. Nothing from before is guessed.
 - **Food and potions are used until** (Stock levels): enter the date of the next expansion, and
   stock of current food and potions runs down in time.
 - **Other goods too** (Markets, off): lets the daily look add dyes, materials and gear as well.
+- **Shop in the other region too** (Trips), **Fill every retainer** (Stock levels) and **Recover
+  on its own** (Automation) are on. Each can be switched off.
 - **Your retainers' city** is not a setting here, but it matters a great deal: each city takes
   its own fee, from 0 to 5%. The Overview tells you when another city would save you gil.
 
@@ -105,13 +125,12 @@ The books begin when this version first runs. Nothing from before is guessed.
 - Every purchase is decided on a live, complete read of the board, seconds before it is made.
   Item, quality, quantity, price, tax, profit, budget and bag space are all checked again.
   Remembered and public prices only decide where to look.
-- A purchase whose outcome is unknown is never repeated. Buying stops, and it keeps watching
-  for the item to arrive.
+- A purchase the game never answered is never repeated. If the item still arrives, it is
+  recorded at what it cost.
 - An empty or incomplete board is never taken for an empty market.
 - Only items with a rule are ever listed. Gear and everything without a rule is left alone, and
   so is the amount you keep for yourself.
-- After an uncertain purchase or listing nothing restarts by itself. Passing problems, such as
-  a busy Lifestream, are retried with growing pauses.
+- **Stop** always stops everything. Recovery is limited, and never undoes a stop of yours.
 - If your settings cannot be read, nothing runs and nothing is overwritten.
 
 Automation may be restricted by the game's terms or server rules; the operator is responsible

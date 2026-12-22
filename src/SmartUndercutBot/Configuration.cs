@@ -8,7 +8,7 @@ namespace SmartUndercutBot;
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 48;
+    public int Version { get; set; } = 49;
     public bool AutomationEnabled { get; set; }
     public bool ProcessAllRetainers { get; set; } = true;
     public bool RepeatBellRuns { get; set; }
@@ -178,6 +178,24 @@ public sealed class Configuration : IPluginConfiguration
     // When a circuit is due, only the worlds without a recent price report are read.
     // On, it goes back to reading all thirty-one.
     public bool FullCircuitReadsEveryWorld { get; set; }
+    // Data Center Travel between North America and Europe opened on 1 December
+    // 2026. When on, the other region's data centers join the full circuit, the
+    // targeted trips and the periodic price scans. Travel there goes through
+    // Lifestream like any other data center visit; if it will not start, that
+    // region is left out for CrossRegionRetryHours and shopping carries on at home.
+    public bool CrossRegionShoppingEnabled { get; set; } = true;
+    public int CrossRegionRetryHours { get; set; } = 6;
+    // Unattended recovery. A closed bell, a stalled menu or an exception stops the
+    // loop for the night unless something restarts it; with this on the plugin
+    // reopens the bell and resumes by itself, and only stops for good when the
+    // same recovery has failed UnattendedRecoveryAttempts times in a row.
+    public bool UnattendedRecoveryEnabled { get; set; } = true;
+    public int UnattendedRecoveryAttempts { get; set; } = 5;
+    // Keep every retainer stocked however many there are: the number of sale slots
+    // to fill follows what the last full retainer check counted (20 a retainer)
+    // instead of ProcurementTargetSaleSlots, which then only covers the time before
+    // the first check. Off, the fixed number is the limit again.
+    public bool MatchSaleSlotsToRetainers { get; set; } = true;
     // The same freshness limit applies to reusing a quote and approving a buy.
     public int HomePriceMaxAgeMinutes { get; set; } = 30;
     // The home price is the resale anchor, so it is kept fresh - and a retainer pass
@@ -870,6 +888,18 @@ public sealed class Configuration : IPluginConfiguration
         }
         if (Version < 47)
         {
+            // North America <-> Europe data center travel (1 December 2026) and the
+            // overnight recovery both default to on. The saved circuit is rebuilt
+            // by the route planner as soon as it sees the larger world list.
+            CrossRegionShoppingEnabled = true;
+            UnattendedRecoveryEnabled = true;
+            // A limit someone chose is kept; the untouched default of 60 (three
+            // retainers) gives way to the real retainer count.
+            MatchSaleSlotsToRetainers = ProcurementTargetSaleSlots == 60;
+            Version = 47;
+        }
+        if (Version < 48)
+        {
             // Dyes and materia could only be bought in lots of up to twenty, the size
             // they were also listed in, while each lot had to earn 25,000 gil. Most of
             // what was cheap enough was for sale in larger lots, so nothing was bought.
@@ -889,9 +919,9 @@ public sealed class Configuration : IPluginConfiguration
             // The old default. Only the small request for the other worlds runs this often.
             if (MarketScanIntervalMinutes == 30)
                 MarketScanIntervalMinutes = 10;
-            Version = 47;
+            Version = 48;
         }
-        if (Version < 48)
+        if (Version < 49)
         {
             // Every purchase used to copy the general pricing rule into the item, which
             // then ignored later changes to it. Copies nobody changed follow it from now
@@ -899,9 +929,11 @@ public sealed class Configuration : IPluginConfiguration
             GlobalRule ??= new PricingRule();
             foreach (var rule in (PerItemRules ??= []).Values.Where(x => x is not null))
                 rule.FollowsGeneralRule = rule.PricesLike(GlobalRule);
-            Version = 48;
+            Version = 49;
         }
-        Version = Math.Max(Version, 48);
+        Version = Math.Max(Version, 49);
+        CrossRegionRetryHours = Math.Clamp(CrossRegionRetryHours, 1, 168);
+        UnattendedRecoveryAttempts = Math.Clamp(UnattendedRecoveryAttempts, 1, 20);
         DismissedDiscoveries ??= [];
         ListingValueGoal = ListingValueGoal == 0 ? 0 : Math.Clamp(ListingValueGoal, 10_000u, 10_000_000u);
         ProcurementPreferredCoverageDays = Math.Clamp(ProcurementPreferredCoverageDays, 0.25m, 7m);
@@ -948,7 +980,7 @@ public sealed class Configuration : IPluginConfiguration
             .ToList();
         PriorityItemsPerWorld = Math.Clamp(PriorityItemsPerWorld, 1, 40);
         ProcurementBufferValueTarget = Math.Min(ProcurementBufferValueTarget, 999_999_999u);
-        PriorityWorldsPerTrip = Math.Clamp(PriorityWorldsPerTrip, 1, 40);
+        PriorityWorldsPerTrip = Math.Clamp(PriorityWorldsPerTrip, 1, 64);
         PriorityMinutesPerTrip = Math.Clamp(PriorityMinutesPerTrip, 5, 480);
         TargetedTripMaximumWorlds = Math.Clamp(TargetedTripMaximumWorlds, 1, 20);
         TargetedTripMinimumWorlds = Math.Clamp(TargetedTripMinimumWorlds, 1, TargetedTripMaximumWorlds);

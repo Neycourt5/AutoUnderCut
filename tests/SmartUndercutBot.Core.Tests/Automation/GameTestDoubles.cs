@@ -65,6 +65,7 @@ namespace SmartUndercutBot.Automation
     public sealed class TestRetainerAutomation : IRetainerAutomation
     {
         public int? LastKnownFreeSaleSlots { get; set; } = 5;
+        public int? LastKnownSaleSlotCapacity { get; set; }
         public IReadOnlyList<StockExposure> ListedStock { get; set; } = [];
         // Home prices the retainer pass read while repricing, offered to shopping.
         public Dictionary<uint, (DateTimeOffset At, IReadOnlyList<MarketListing> Listings)> HomePrices { get; } = [];

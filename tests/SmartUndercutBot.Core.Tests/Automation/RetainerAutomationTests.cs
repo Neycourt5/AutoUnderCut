@@ -221,6 +221,8 @@ public sealed class RetainerAutomationTests
     public void UnverifiedListingIsNeverRetriedByMenuRecovery()
     {
         using var run = new Session();
+        // With unattended recovery off, the old stop-and-wait behaviour stands.
+        run.Config.Current.UnattendedRecoveryEnabled = false;
         run.Game.UnverifiedListing = true;
         run.Bot.StartNow();
         for (var i = 0; i < 100 && !run.Bot.RequiresManualRestart; i++) run.Tick();
@@ -649,7 +651,7 @@ public sealed class RetainerAutomationTests
     }
 
     [Fact]
-    public void AnUnexpectedErrorStartsTheCheckOverOnceAndThenStops()
+    public void AListThatCannotBeReadOnceIsReadAgainAndItsStacksStillPriced()
     {
         using var run = new Session();
         run.Game.LiveRepricing = true;
@@ -658,9 +660,11 @@ public sealed class RetainerAutomationTests
         run.Bot.StartNow();
         run.CompletePass();
         Assert.False(run.Bot.RequiresManualRestart);
-        Assert.Contains(run.Log.Messages, x => x.Contains("Unexpected error"));
+        Assert.Contains(run.Log.Messages, x => x.Contains("UNATTENDED RECOVERY"));
+        Assert.Single(run.Game.Commits);
 
-        // Again within half an hour: something is broken, so it waits for the player.
+        // With recovery switched off, the same error waits for the player.
+        run.Config.Current.UnattendedRecoveryEnabled = false;
         run.Game.FailingReads = 1;
         run.Tick(301);
         for (var i = 0; i < 40 && run.Bot.State != AutomationState.Faulted; i++) run.Tick();
@@ -710,11 +714,258 @@ public sealed class RetainerAutomationTests
         Assert.False(run.Bot.RequestEarlyCheck("Sold Popcorn x99."));
     }
 
+    [Fact]
+    public void AClosedBellIsReopenedOvernightInsteadOfEndingScheduledRuns()
+    {
+        // The reported overnight failure: the retainer list closed between two
+        // checks, the loop halted, and nothing ran again until morning.
+        using var run = new Session();
+        run.Bot.StartNow();
+        run.CompletePass();
+        run.Game.BellOpen = false;
+        run.Game.CanReopenBell = true;
+        run.Tick();
+        Assert.Equal(AutomationState.RecoveringRetainerInterface, run.Bot.State);
+        Assert.False(run.Bot.RequiresManualRestart);
+        var passes = run.Game.CompletedPasses;
+        for (var i = 0; i < 60; i++) run.Tick(10);
+        Assert.True(run.Game.BellInteractions > 0);
+        Assert.True(run.Game.CompletedPasses > passes);
+        Assert.False(run.Bot.RequiresManualRestart);
+        // A pass that finished clears the recovery count again.
+        Assert.Equal(0, run.Bot.UnattendedRecoveries);
+    }
+
+    [Fact]
+    public void WithUnattendedRecoveryOffAClosedBellStillStopsScheduledRuns()
+    {
+        using var run = new Session();
+        run.Config.Current.UnattendedRecoveryEnabled = false;
+        run.Bot.StartNow();
+        run.CompletePass();
+        run.Game.BellOpen = false;
+        run.Game.CanReopenBell = true;
+        run.Tick();
+        Assert.Equal(AutomationState.Halted, run.Bot.State);
+        Assert.True(run.Bot.RequiresManualRestart);
+        Assert.Equal(0, run.Game.BellInteractions);
+    }
+
+    [Fact]
+    public void AnErrorDuringAPassIsRecoveredFromAndThePassRunsAgain()
+    {
+        using var run = new Session();
+        run.Game.ThrowOnNextSellListOpen = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 20 && run.Bot.State != AutomationState.RecoveringRetainerInterface; i++) run.Tick();
+        Assert.Equal(AutomationState.RecoveringRetainerInterface, run.Bot.State);
+        Assert.False(run.Bot.RequiresManualRestart);
+        Assert.Contains("Recovering automatically (attempt 1 of 5)", run.Bot.Status.Detail);
+        run.CompletePass();
+        // The sell list opened twice: the attempt that failed and the one that worked.
+        Assert.Equal(2, run.Game.SellListOpens);
+        Assert.Equal(20, run.Bot.LastKnownFreeSaleSlots);
+        Assert.Equal(0, run.Bot.UnattendedRecoveries);
+    }
+
+    [Fact]
+    public void AnErrorThrownEveryFrameDoesNotUseUpEveryAttemptAtOnce()
+    {
+        // A window that is not ready for a second or two throws on every frame.
+        using var run = new Session();
+        run.Game.ThrowOnEverySellListOpen = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 20 && run.Bot.UnattendedRecoveries == 0; i++) run.Tick();
+        Assert.Equal(1, run.Bot.UnattendedRecoveries);
+        // Sixty frames inside the same second: still one attempt, not five.
+        for (var i = 0; i < 60; i++) run.Tick(0);
+        Assert.Equal(1, run.Bot.UnattendedRecoveries);
+        Assert.False(run.Bot.RequiresManualRestart);
+        // It clears, and the pass then runs to the end.
+        run.Game.ThrowOnEverySellListOpen = false;
+        run.CompletePass();
+        Assert.Equal(0, run.Bot.UnattendedRecoveries);
+    }
+
+    [Fact]
+    public void AnErrorThatNeverClearsStillEndsInAStop()
+    {
+        using var run = new Session();
+        run.Game.ThrowOnEverySellListOpen = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 2000 && !run.Bot.RequiresManualRestart; i++) run.Tick(10);
+        Assert.True(run.Bot.RequiresManualRestart);
+        Assert.Equal(AutomationState.Faulted, run.Bot.State);
+        Assert.Equal(run.Config.Current.UnattendedRecoveryAttempts, run.Bot.UnattendedRecoveries);
+        // The first attempt and one per recovery, and then no more.
+        Assert.Equal(run.Config.Current.UnattendedRecoveryAttempts + 1, run.Game.SellListOpens);
+        var opens = run.Game.SellListOpens;
+        for (var i = 0; i < 100; i++) run.Tick(600);
+        Assert.Equal(opens, run.Game.SellListOpens);
+    }
+
+    [Fact]
+    public void AnUnconfirmedListingIsRetriedAFewTimesAndThenStops()
+    {
+        using var run = new Session();
+        run.Game.UnverifiedListing = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 4000 && !run.Bot.RequiresManualRestart; i++) run.Tick(10);
+        Assert.True(run.Bot.RequiresManualRestart);
+        // One attempt, one more per recovery, never an unbounded stream of listings.
+        Assert.Equal(run.Config.Current.UnattendedRecoveryAttempts + 1, run.Game.ListingSubmissions);
+        var submissions = run.Game.ListingSubmissions;
+        for (var i = 0; i < 100; i++) run.Tick(600);
+        Assert.Equal(submissions, run.Game.ListingSubmissions);
+    }
+
+    [Fact]
+    public void AnAbortedBagFillWaitsAndThenRunsAFullCheckInsteadOfStopping()
+    {
+        using var run = new Session();
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Equal(20, run.Bot.LastKnownFreeSaleSlots);
+        run.Game.UnverifiedListing = true;
+        run.Bot.StartBagListingNow();
+        run.CompletePass();
+        Assert.False(run.Bot.RequiresManualRestart);
+        Assert.Equal(1, run.Game.ListingSubmissions);
+        Assert.Contains("Bag filling stopped safely", run.Bot.Status.Detail);
+        // Unknown until a full check counts the slots, so no fill starts straight away.
+        Assert.Null(run.Bot.LastKnownFreeSaleSlots);
+        run.Game.UnverifiedListing = false;
+        for (var i = 0; i < 40 && run.Bot.LastKnownFreeSaleSlots is null; i++) run.Tick(30);
+        Assert.Equal(20, run.Bot.LastKnownFreeSaleSlots);
+        Assert.False(run.Bot.RequiresManualRestart);
+    }
+
+    [Fact]
+    public void BagFillsThatKeepFailingStopEvenWhenFullChecksSucceedInBetween()
+    {
+        using var run = new Session();
+        var attempts = run.Config.Current.UnattendedRecoveryAttempts;
+        run.Bot.StartNow();
+        run.CompletePass();
+        for (var round = 0; round < 20 && !run.Bot.RequiresManualRestart; round++)
+        {
+            run.Game.UnverifiedListing = true;
+            run.Bot.StartBagListingNow();
+            for (var i = 0; i < 100 && run.Bot.IsActive; i++) run.Tick();
+            if (run.Bot.RequiresManualRestart) break;
+            // The full check in between succeeds, and must not reset the count. On
+            // odd rounds it is the restart shopping makes after a trip, which goes
+            // through StartNow just as a scheduled check does not.
+            run.Game.UnverifiedListing = false;
+            if (round % 2 == 1) run.Bot.StartNow();
+            for (var i = 0; i < 200 && run.Bot.LastKnownFreeSaleSlots is null; i++) run.Tick(30);
+            Assert.Equal(20, run.Bot.LastKnownFreeSaleSlots);
+        }
+        Assert.True(run.Bot.RequiresManualRestart);
+        Assert.Equal(attempts + 1, run.Game.ListingSubmissions);
+    }
+
+    [Fact]
+    public void OnlyAStartTheUserPressedGivesTheAttemptsBack()
+    {
+        using var run = new Session();
+        run.Game.ThrowOnEverySellListOpen = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 20 && run.Bot.UnattendedRecoveries == 0; i++) run.Tick();
+        Assert.Equal(1, run.Bot.UnattendedRecoveries);
+        run.Bot.ResetRecoveryBudget();
+        Assert.Equal(0, run.Bot.UnattendedRecoveries);
+    }
+
+    [Fact]
+    public void AnUnconfirmedListingIsCountedAsListedSoItCannotGoUpTwice()
+    {
+        // Five were bought for resale. One listing goes unconfirmed: if it did land,
+        // listing five more would take stock that was never meant for sale.
+        using var run = new Session();
+        run.Ledger.RecordPurchase(new ProcurementOrder(1, "Test Dye", 1, 2, "Cactuar", 2, 500, 5, false,
+            1_000, 1_000, 2_500, 5), 1);
+        Assert.Equal(5u, Assert.Single(run.Ledger.Snapshot()).PendingQuantity);
+        run.Game.UnverifiedListing = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 400 && run.Bot.UnattendedRecoveries == 0; i++) run.Tick();
+        Assert.Equal(1, run.Bot.UnattendedRecoveries);
+        Assert.Equal(1, run.Game.ListingSubmissions);
+        Assert.Equal(4u, Assert.Single(run.Ledger.Snapshot()).PendingQuantity);
+        Assert.Contains(run.Log.Messages, x => x.Contains("counted as listed"));
+    }
+
+    [Fact]
+    public void WithRecoveryOffAnUnconfirmedListingLeavesTheLedgerAsItWas()
+    {
+        using var run = new Session();
+        run.Config.Current.UnattendedRecoveryEnabled = false;
+        run.Ledger.RecordPurchase(new ProcurementOrder(1, "Test Dye", 1, 2, "Cactuar", 2, 500, 5, false,
+            1_000, 1_000, 2_500, 5), 1);
+        run.Game.UnverifiedListing = true;
+        run.Bot.StartNow();
+        for (var i = 0; i < 400 && !run.Bot.RequiresManualRestart; i++) run.Tick();
+        Assert.True(run.Bot.RequiresManualRestart);
+        Assert.Equal(5u, Assert.Single(run.Ledger.Snapshot()).PendingQuantity);
+    }
+
+    [Fact]
+    public void ADeliberateStopIsNeverUndoneByRecovery()
+    {
+        using var run = new Session();
+        run.Bot.StartNow();
+        run.CompletePass();
+        run.Bot.Halt();
+        run.Game.BellOpen = false;
+        run.Game.CanReopenBell = true;
+        for (var i = 0; i < 100; i++) run.Tick(600);
+        Assert.Equal(AutomationState.Halted, run.Bot.State);
+        Assert.True(run.Bot.RequiresManualRestart);
+        Assert.Equal(0, run.Game.BellInteractions);
+    }
+
+    [Fact]
+    public void ReachingTheUpdateLimitReturnsToTheBellAndKeepsTheSchedule()
+    {
+        // Completing at the limit left the sell list open with nothing scheduled.
+        using var run = new Session();
+        run.Game.LiveRepricing = true;
+        run.Config.Current.MaximumUpdatesPerSession = 1;
+        run.Config.Current.PerItemRules[200] = new PricingRule { CostBasis = 2_142, CostBasisUnits = 500 };
+        run.Config.Current.PerItemRules[201] = new PricingRule { CostBasis = 2_142, CostBasisUnits = 500 };
+        run.Game.CompetitorOffset = -210;
+        run.Game.HistoricalMedian = 2_400;
+        run.Game.Listings.Add(new(1, "Test Retainer", 4, 200, "Test Stew", 50, 2_400, false));
+        run.Game.Listings.Add(new(1, "Test Retainer", 5, 201, "Test Soup", 50, 2_400, false));
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Single(run.Game.Commits);
+        Assert.False(run.Bot.RequiresManualRestart);
+        Assert.Contains("session limit", run.Bot.Status.Detail);
+        // And the next scheduled check does run.
+        var passes = run.Game.CompletedPasses;
+        for (var i = 0; i < 60 && run.Game.CompletedPasses == passes; i++) run.Tick(30);
+        Assert.True(run.Game.CompletedPasses > passes);
+    }
+
+    [Fact]
+    public void SaleSlotCapacityFollowsTheNumberOfRetainers()
+    {
+        using var run = new Session();
+        Assert.Null(run.Bot.LastKnownSaleSlotCapacity);
+        run.Game.RetainerIds = [1, 2, 3, 4];
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Equal(80, run.Bot.LastKnownSaleSlotCapacity);
+        Assert.Equal(80, run.Bot.LastKnownFreeSaleSlots);
+    }
+
     internal sealed class Session : IDisposable
     {
         public Game Game { get; } = new();
         public AutomationController Bot { get; }
         public ConfigurationService Config { get; } = new();
+        public ProcurementLedger Ledger { get; } = new();
         public AutomationLog Log { get; } = new();
         public TradeLedgerService? Books { get; }
         private readonly Clock clock = new();
@@ -727,7 +978,7 @@ public sealed class RetainerAutomationTests
             config.Current.EnableStockAutomation();
             config.Current.RepeatMinimumMinutes = config.Current.RepeatMaximumMinutes = 5;
             Bot = new(Game, Game, Game, new PricingStrategyService(), new PortfolioValuationService(),
-                config, new ProcurementLedger(), Log, clock,
+                config, Ledger, Log, clock,
                 cacheDirectory is null ? null : new PortfolioCacheService(cacheDirectory, () => Game.CharacterId, new AutomationLog()),
                 Books);
         }
@@ -821,7 +1072,19 @@ public sealed class RetainerAutomationTests
             selectedRetainer = index;
             BellOpen = false; menuOpen = true; return true;
         }
-        public override bool SelectSellItems() { menuOpen = false; sellOpen = true; return true; }
+        public bool ThrowOnNextSellListOpen;
+        public bool ThrowOnEverySellListOpen;
+        public int SellListOpens;
+        public override bool SelectSellItems()
+        {
+            SellListOpens++;
+            if (ThrowOnNextSellListOpen || ThrowOnEverySellListOpen)
+            {
+                ThrowOnNextSellListOpen = false;
+                throw new InvalidOperationException("The retainer menu was not ready.");
+            }
+            menuOpen = false; sellOpen = true; return true;
+        }
         public override bool CloseSellList() { sellOpen = false; menuOpen = true; return true; }
         public override bool CloseRetainerMenu() { menuOpen = false; BellOpen = true; CompletedPasses++; return true; }
         // An item queued for listing: each attempt records whether the cap allowed it.

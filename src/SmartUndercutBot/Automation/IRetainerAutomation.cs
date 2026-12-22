@@ -5,6 +5,11 @@ namespace SmartUndercutBot.Automation;
 public interface IRetainerAutomation
 {
     int? LastKnownFreeSaleSlots { get; }
+    // Twenty sale slots per retainer seen on the last complete pass. Null until one
+    // has run, and for doubles that do not track it.
+    int? LastKnownSaleSlotCapacity => null;
+    /// <summary>Restore the unattended-recovery attempts, for a Start the user pressed.</summary>
+    void ResetRecoveryBudget() { }
     IReadOnlyList<StockExposure> ListedStock { get; }
     // Home-world prices already read while repricing, so shopping need not sweep
     // the same items again. Empty by default for doubles that do not track them.

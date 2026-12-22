@@ -67,7 +67,7 @@ public sealed partial class ProcurementController
             return;
         // Whatever left the wallet beyond the stock bought went on travel. A purchase
         // still waiting to be confirmed has been paid for but not counted yet.
-        var unconfirmed = pendingPurchase is { } open && market.Gil < open.GilBefore ? open.Cost : 0;
+        var unconfirmed = pendingPurchase is { } open && open.MayBePaid(market.Gil) ? open.Cost : 0;
         var expected = (long)tripStartGil - gilSpent - (long)Math.Min(unconfirmed, long.MaxValue);
         var other = playerState.IsLoaded && market.Gil > 0 && market.Gil < expected ? (ulong)(expected - market.Gil) : 0;
         tradeLedger?.TripEnded(tripId, outcome, other, tripWorlds);

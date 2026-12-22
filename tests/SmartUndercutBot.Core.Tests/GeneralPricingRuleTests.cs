@@ -59,7 +59,7 @@ public sealed class GeneralPricingRuleTests
     [Fact]
     public void UpgradingTurnsUnchangedCopiesIntoCostRecordsAndKeepsRealExceptions()
     {
-        var config = new Configuration { Version = 47 };
+        var config = new Configuration { Version = 48 };
         config.GlobalRule.UndercutAmount = 2;
         config.PerItemRules[Potion] = config.GlobalRule.Clone();
         (config.PerItemRules[Potion].CostBasis, config.PerItemRules[Potion].CostBasisUnits) = (1_000, 99);
@@ -67,7 +67,7 @@ public sealed class GeneralPricingRuleTests
 
         config.Normalize();
 
-        Assert.Equal(48, config.Version);
+        Assert.Equal(49, config.Version);
         Assert.True(config.PerItemRules[Potion].FollowsGeneralRule);
         Assert.False(config.PerItemRules[Dye].FollowsGeneralRule);
         config.GlobalRule.UndercutAmount = 7;

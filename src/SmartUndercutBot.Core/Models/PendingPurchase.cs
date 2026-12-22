@@ -40,11 +40,13 @@ public sealed class PendingPurchase
 
     public bool HasArrived(int unitsNow) => unitsNow >= UnitsBefore + (long)Quantity;
 
+    /// <summary>The wallet is down by at least the price, so the game may have taken the gil.</summary>
+    public bool MayBePaid(uint gilNow) => gilNow <= GilBefore && GilBefore - (ulong)gilNow >= Cost;
+
     /// <summary>
     /// The stricter test used once the route is no longer watching: the items are
     /// there and the wallet is down by at least their price. Bag counts alone could
     /// be explained by the player moving stock around after pressing Stop.
     /// </summary>
-    public bool IsProvenBy(int unitsNow, uint gilNow) =>
-        HasArrived(unitsNow) && gilNow <= GilBefore && GilBefore - (ulong)gilNow >= Cost;
+    public bool IsProvenBy(int unitsNow, uint gilNow) => HasArrived(unitsNow) && MayBePaid(gilNow);
 }

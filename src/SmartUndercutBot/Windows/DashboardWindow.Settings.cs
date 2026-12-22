@@ -139,8 +139,14 @@ public sealed partial class DashboardWindow
         {
             Whole("Most listings of one item", "So one deep position cannot crowd out the rest. What is bought beyond it waits in your bags and goes up as these sell.",
                 1, 60, string.Empty, static x => x.ProcurementEmergencyMaximumSlotsPerItem, static (x, v) => x.ProcurementEmergencyMaximumSlotsPerItem = v);
-            Whole("Slots to fill", "Twenty for each retainer. Lower it to keep some slots for yourself.", 1, 200, string.Empty,
-                static x => x.ProcurementTargetSaleSlots, static (x, v) => x.ProcurementTargetSaleSlots = v);
+            var counted = automation.LastKnownSaleSlotCapacity ?? 0;
+            Switch("Fill every retainer", "Twenty sale slots for each one you have, counted at every full check. " + (counted > 0
+                    ? $"Last time: {counted / 20} retainer(s), {counted} slots." : "Until the first one, the number below is used.") +
+                " Off: only as many as you set, so some stay free for yourself.",
+                static x => x.MatchSaleSlotsToRetainers, static (x, v) => x.MatchSaleSlotsToRetainers = v);
+            if (!config.MatchSaleSlotsToRetainers || counted == 0)
+                Whole("Slots to fill", "Twenty for each retainer. Lower it to keep some slots for yourself.", 1, 200, string.Empty,
+                    static x => x.ProcurementTargetSaleSlots, static (x, v) => x.ProcurementTargetSaleSlots = v);
             Percent("Goal for preferred lines", "The share of all your listings, bags included, that preferred lines should make up.", 0, 100,
                 static x => x.PreferredPortfolioTargetPercent, static (x, v) => x.PreferredPortfolioTargetPercent = v);
             Percent("Limit for opportunistic lines", "At this share no more of them are bought until some have sold.", 0, 100,
@@ -229,7 +235,7 @@ public sealed partial class DashboardWindow
             Whole("Time between circuits", string.Empty, 1, 168, "h", static x => x.FullCircuitIntervalHours, static (x, v) => x.FullCircuitIntervalHours = v);
             Switch("Visit every world", "Off: only the worlds without a recent price report are visited. Nearly all of them have one, so a full round mostly reads " +
                 "what is known already, and takes one to two hours.", static x => x.FullCircuitReadsEveryWorld, static (x, v) => x.FullCircuitReadsEveryWorld = v);
-            Whole("Most worlds on a circuit", string.Empty, 1, 40, string.Empty, static x => x.PriorityWorldsPerTrip, static (x, v) => x.PriorityWorldsPerTrip = v);
+            Whole("Most worlds on a circuit", string.Empty, 1, 64, string.Empty, static x => x.PriorityWorldsPerTrip, static (x, v) => x.PriorityWorldsPerTrip = v);
             Whole("Longest time comparing", "After this it buys the best of what it has seen.", 5, 480, "min",
                 static x => x.PriorityMinutesPerTrip, static (x, v) => x.PriorityMinutesPerTrip = v);
             ImGui.EndTable();
@@ -250,6 +256,11 @@ public sealed partial class DashboardWindow
         }
         if (Section("Travel"))
         {
+            Switch("Shop in the other region too", "North America and Europe can visit each other. Worlds there are compared, planned and bought on like any others. " +
+                "Off: only your home region.", static x => x.CrossRegionShoppingEnabled, static (x, v) => x.CrossRegionShoppingEnabled = v, atOnce: true);
+            if (config.CrossRegionShoppingEnabled)
+                Whole("Leave it out after failed travel", "When two visits there in a row do not start, shopping carries on in the home region for this long.",
+                    1, 168, "h", static x => x.CrossRegionRetryHours, static (x, v) => x.CrossRegionRetryHours = v);
             Words("Where to shop", "Data centers or regions as Universalis names them, separated by commas. Worlds in Oceania are never visited.",
                 "North-America", static x => x.ProcurementDataCenter, static (x, v) => x.ProcurementDataCenter = ProcurementTravelPolicy.ShoppingScope(v));
             Words("Command to reach a market board", "Lifestream takes you there with it. Try it in the chat first.", string.Empty,
@@ -259,6 +270,8 @@ public sealed partial class DashboardWindow
                 "works too if it has a summoning bell.", "same as the market board",
                 static x => x.SummoningBellTravelCommand, static (x, v) => x.SummoningBellTravelCommand = v.Trim());
             ImGui.EndTable();
+            if (procurement.CrossRegionRetryAt is { } again)
+                Ui.State(Ui.Warning, $"Travel to the other region did not start twice in a row. It is tried again {Ui.When(again)}.");
         }
     }
 
@@ -332,7 +345,7 @@ public sealed partial class DashboardWindow
             Switch("Check every retainer", "Off: only the one you open.", static x => x.ProcessAllRetainers, static (x, v) => x.ProcessAllRetainers = v, atOnce: true);
             Switch("Collect their gil", "Only after a retainer's listings are done, and never beyond what you can carry.",
                 static x => x.AutomaticallyCollectRetainerGil, static (x, v) => x.AutomaticallyCollectRetainerGil = v, atOnce: true);
-            Switch("Repeat", "Checks again and again while the retainer list stays open and you stand still.",
+            Switch("Repeat", "Checks again and again while you stay at the bell.",
                 static x => x.RepeatBellRuns, static (x, v) => x.RepeatBellRuns = v, atOnce: true);
             ImGui.BeginDisabled(!config.RepeatBellRuns);
             Whole("Shortest pause", "A pause between these two is chosen each time. Pressing Start sets both to two minutes.", 2, 1_440, "min",
@@ -346,9 +359,24 @@ public sealed partial class DashboardWindow
             ImGui.EndTable();
             ImGui.BeginDisabled(stockAutomation.IsBusy || configuration.SettingsUnreadable);
             if (ImGui.Button("Check once now"))
+            {
+                automation.ResetRecoveryBudget();
                 automation.StartNow();
+            }
             ImGui.EndDisabled();
             Ui.Tip("One check of the open retainer list, with the switches above as they are.");
+        }
+        if (Section("When something goes wrong", "For leaving it running overnight."))
+        {
+            Switch("Recover on its own", "When the bell list closes, a menu stalls, a check runs into an error, or a listing or purchase is never confirmed, it goes " +
+                "back to the bell, or home from a trip. A fresh check then reads listings, gil and bags again before anything else is done. " +
+                "Off: everything stops until you press Start.",
+                static x => x.UnattendedRecoveryEnabled, static (x, v) => x.UnattendedRecoveryEnabled = v, atOnce: true);
+            if (config.UnattendedRecoveryEnabled)
+                Whole("Tries before it stops", "In a row, without a finished check in between." + (automation.UnattendedRecoveries > 0
+                        ? $" Used up right now: {automation.UnattendedRecoveries}." : string.Empty), 1, 20, string.Empty,
+                    static x => x.UnattendedRecoveryAttempts, static (x, v) => x.UnattendedRecoveryAttempts = v);
+            ImGui.EndTable();
         }
         if (Section("Pace", "The game limits how fast market boards may be read. Faster settings make it refuse, and that costs more time than it saves."))
         {

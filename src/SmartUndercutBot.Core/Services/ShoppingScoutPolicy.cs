@@ -11,22 +11,36 @@ public static class ShoppingScoutPolicy
     /// through character selection and back. Finishing each data center before
     /// moving on pays that three times per circuit instead of once every other
     /// world. The character's own data center goes first because it costs no
-    /// transfer at all, the rest follow in the order the cached hints rate them,
+    /// transfer at all, the rest of its region follow in the order the cached hints
+    /// rate them, then any other region's data centers in the same order,
     /// and the worlds inside each one are ordered the same way - so a trip that
     /// ends early on bag space has still spent its stops where the value was.
     /// </summary>
     public static IReadOnlyList<string> BuildRoute(IReadOnlyList<string> worlds, string home,
         IReadOnlyDictionary<string, decimal> scores,
-        IReadOnlyList<string>? revisitFirst = null)
+        IReadOnlyList<string>? revisitFirst = null,
+        WorldDirectory? directory = null)
     {
         ArgumentNullException.ThrowIfNull(worlds);
         ArgumentNullException.ThrowIfNull(scores);
-        var route = worlds.Chunk(8)
+        directory ??= WorldDirectory.Default;
+        var homeRegion = directory.HomeRegion(home);
+        // Group by the data center each world really belongs to. Counting off eight
+        // at a time only worked while the list was exactly North America in order;
+        // a world the directory does not know keeps its neighbours from that list.
+        var route = worlds
+            .Select((world, index) => (World: world, Centre: directory.DataCenterOf(world)?.Name ?? $"#{index / 8}"))
+            .GroupBy(x => x.Centre, StringComparer.OrdinalIgnoreCase)
             .Select(dc => (
-                Home: dc.Any(w => w.Equals(home, StringComparison.OrdinalIgnoreCase)),
-                Worlds: dc.Where(w => !w.Equals(home, StringComparison.OrdinalIgnoreCase))
+                Home: dc.Any(x => x.World.Equals(home, StringComparison.OrdinalIgnoreCase)),
+                // Another region is a longer trip that the home region never depends
+                // on, so the home region is finished before it is attempted.
+                SameRegion: dc.All(x => (directory.RegionOf(x.World) ?? homeRegion)
+                    .Equals(homeRegion, StringComparison.OrdinalIgnoreCase)),
+                Worlds: dc.Select(x => x.World).Where(w => !w.Equals(home, StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(w => scores.GetValueOrDefault(w)).ToArray()))
             .OrderByDescending(dc => dc.Home)
+            .ThenByDescending(dc => dc.SameRegion)
             .ThenByDescending(dc => dc.Worlds.Sum(w => scores.GetValueOrDefault(w)))
             .SelectMany(dc => dc.Worlds).ToArray();
         if (revisitFirst is not { Count: > 0 })

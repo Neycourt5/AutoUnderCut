@@ -556,6 +556,8 @@ public sealed class ProcurementControllerTests
     public void RepeatedRunCommandCannotResetAnActivePurchase()
     {
         using var run = new Route();
+        // Without unattended recovery an unconfirmed purchase still stops shopping.
+        run.Config.Current.UnattendedRecoveryEnabled = false;
         run.ReachPurchase();
         run.Controller.RunNow();
         Assert.Equal(ProcurementState.WaitingForPurchase, run.Controller.State);
@@ -937,6 +939,7 @@ public sealed class ProcurementControllerTests
     {
         using var run = new Route();
         run.Config.Current.EnableStockAutomation();
+        run.Config.Current.UnattendedRecoveryEnabled = false;
         run.Game.ThrowAfterPurchaseSubmission = true;
         run.ReachPurchase();
         Assert.Equal(1, run.Game.Purchases);
@@ -946,6 +949,138 @@ public sealed class ProcurementControllerTests
         run.Tick(100_000);
         Assert.Equal(1, run.Game.Purchases);
         Assert.Equal(ProcurementState.Halted, run.Controller.State);
+    }
+
+    [Fact]
+    public void APurchaseThatTookNoGilAndDeliveredNothingIsSkippedAndTheTripGoesOn()
+    {
+        // The overnight failure: one unanswered purchase window left the character
+        // standing at a foreign board until morning.
+        using var run = new Route();
+        var gil = run.Game.Gil;
+        run.ReachPurchase();
+        Assert.Equal(1, run.Game.Purchases);
+        run.Tick(31);
+        Assert.False(run.Controller.RequiresManualRestart);
+        Assert.NotEqual(ProcurementState.Halted, run.Controller.State);
+        Assert.Contains(run.Log.Messages, x => x.Contains("PURCHASE NOT COMPLETED for Popcorn"));
+        Assert.Equal(gil, run.Game.Gil);
+        Assert.Empty(run.Ledger.Snapshot());
+        // The same listing is not asked for again on this trip.
+        for (var i = 0; i < 40; i++) run.Tick(5);
+        Assert.Equal(1, run.Game.Purchases);
+        Assert.False(run.Controller.RequiresManualRestart);
+    }
+
+    [Fact]
+    public void APurchaseThatTookGilButNeverShowedUpEndsTheTripAndGoesHome()
+    {
+        using var run = new Route();
+        run.ReachPurchase();
+        // Paid, but the bags never showed the stack: nobody can say what happened.
+        run.Game.Gil -= 103_950;
+        run.Tick(31);
+        Assert.False(run.Controller.RequiresManualRestart);
+        Assert.Contains(run.Log.Messages, x => x.Contains("PURCHASE OUTCOME UNKNOWN for Popcorn"));
+        Assert.Contains(run.Log.Messages, x => x.Contains("returning home"));
+        // Nothing is recorded as bought and nothing more is bought on this trip.
+        Assert.Empty(run.Ledger.Snapshot());
+        Assert.Equal(ProcurementState.WaitingBeforeHomeTravel, run.Controller.State);
+        run.Tick(2);
+        Assert.Equal("/li Siren", run.Game.Commands.Last());
+        Assert.Equal(1, run.Game.Purchases);
+    }
+
+    [Fact]
+    public void PurchasesThatKeepEndingUnresolvedStopShoppingInTheEnd()
+    {
+        using var run = new Route();
+        run.Config.Current.EnableStockAutomation();
+        var attempts = run.Config.Current.UnattendedRecoveryAttempts;
+        for (var trip = 0; trip < 20 && !run.Controller.RequiresManualRestart; trip++)
+        {
+            run.Game.World = "Siren";
+            run.Game.BellOpen = true;
+            run.Game.Commands.Clear();
+            run.Controller.RunNow();
+            for (var i = 0; i < 400 && run.Controller.State != ProcurementState.WaitingForPurchase; i++)
+            {
+                if (run.Game.Commands.LastOrDefault() == "/li Cactuar") run.Game.World = "Cactuar";
+                run.Tick(2);
+            }
+            Assert.Equal(ProcurementState.WaitingForPurchase, run.Controller.State);
+            run.Game.Gil -= 1_000;
+            run.Tick(31);
+            // Never stopped abroad: every one of these trips comes home first.
+            Assert.False(run.Controller.RequiresManualRestart);
+            for (var i = 0; i < 400 && run.Controller.IsActive; i++)
+            {
+                if (run.Game.Commands.LastOrDefault() == "/li Siren") run.Game.World = "Siren";
+                run.Tick(2);
+            }
+            Assert.Equal("Siren", run.Game.World);
+            // Back at the bell with the retainer pass done, the scheduler looks again.
+            run.Repricing.IsActive = false;
+            run.Tick(2);
+        }
+        Assert.True(run.Controller.RequiresManualRestart);
+        Assert.Contains("SHOPPING STOPPED", run.Controller.Status.Detail);
+        Assert.Equal("Siren", run.Game.World);
+        Assert.Equal(attempts + 1, run.Game.Purchases);
+        // Start gives it another go.
+        run.Controller.ResumeAutomatic();
+        Assert.False(run.Controller.RequiresManualRestart);
+    }
+
+    [Fact]
+    public void AnErrorWhileWaitingForAPurchaseEndsTheTripInsteadOfStoppingForGood()
+    {
+        using var run = new Route();
+        run.Config.Current.EnableStockAutomation();
+        run.Game.ThrowAfterPurchaseSubmission = true;
+        run.ReachPurchase();
+        Assert.Equal(1, run.Game.Purchases);
+        Assert.False(run.Controller.RequiresManualRestart);
+        Assert.Contains(run.Log.Messages, x => x.Contains("PURCHASE OUTCOME UNKNOWN"));
+        run.Tick(2);
+        run.Tick(2);
+        Assert.Equal("/li Siren", run.Game.Commands.Last());
+        Assert.Equal(1, run.Game.Purchases);
+    }
+
+    [Fact]
+    public void WhenNothingIsEverConfirmedShoppingStopsAtHomeAfterAFewTrips()
+    {
+        // No gil is lost when a purchase takes nothing, but travelling out to fail
+        // again all night is no use either. The count runs across trips.
+        using var run = new Route();
+        run.Config.Current.EnableStockAutomation();
+        var attempts = run.Config.Current.UnattendedRecoveryAttempts;
+        var gil = run.Game.Gil;
+        var trips = 0;
+        for (; trips < 20 && !run.Controller.RequiresManualRestart; trips++)
+        {
+            run.Game.World = "Siren";
+            run.Game.BellOpen = true;
+            run.Game.Commands.Clear();
+            run.Controller.RunNow();
+            for (var i = 0; i < 2_000 && run.Controller.IsActive; i++)
+            {
+                var last = run.Game.Commands.LastOrDefault();
+                if (last == "/li Cactuar") run.Game.World = "Cactuar";
+                if (last == "/li Siren") run.Game.World = "Siren";
+                run.Tick(2);
+            }
+            Assert.False(run.Controller.RequiresManualRestart);
+            Assert.Equal("Siren", run.Game.World);
+            run.Repricing.IsActive = false;
+            run.Tick(2);
+        }
+        Assert.True(run.Controller.RequiresManualRestart);
+        Assert.Contains("SHOPPING STOPPED", run.Controller.Status.Detail);
+        Assert.Equal(attempts + 1, run.Game.Purchases);
+        Assert.Equal(attempts + 1, trips);
+        Assert.Equal(gil, run.Game.Gil);
     }
 
     [Fact]
@@ -1900,6 +2035,9 @@ public sealed class ProcurementControllerTests
             Config.Current.ProcurementEmergencyMaximumSlotsPerItem = 20;
             // They also drive the full circuit. Targeted trips have their own tests.
             Config.Current.TargetedTripsEnabled = false;
+            // And they assert the 31-world North American circuit. Europe has its
+            // own tests in CrossRegionShoppingTests.
+            Config.Current.CrossRegionShoppingEnabled = false;
             // And the margin bars before the 2026-11-01 floors (20%/25%, 25,000 gil
             // a lot), which have their own tests.
             Config.Current.ProcurementFastMoverRoiPercent = 10m;
@@ -2012,6 +2150,18 @@ public sealed class ProcurementControllerTests
             return true;
         }
         public bool ChangeWorld(string world) => true;
+        // Lifestream's gateway call, the only path that can leave the home region.
+        // Off by default, as on an install without it: travel falls back to /li.
+        public bool GatewayTravel { get; set; }
+        public List<(string From, string World, bool CrossDataCenter)> GatewayRequests { get; } = [];
+        public bool TryChangeWorldViaLimsa(string world, bool crossDataCenter)
+        {
+            if (!GatewayTravel) return false;
+            GatewayRequests.Add((World, world, crossDataCenter));
+            if (AutomaticWorldArrival && !CongestedWorlds.Contains(world)) World = world;
+            return true;
+        }
+        public List<string> HintScopes { get; } = [];
         public void Abort() { Aborts++; IsBusy = false; }
         public string ResolveDataCenter(string configured) => configured;
 
@@ -2035,6 +2185,7 @@ public sealed class ProcurementControllerTests
             string scope, CancellationToken cancellationToken)
         {
             HintRequests++;
+            HintScopes.Add(scope);
             if (HintsFail)
                 return Task.FromException<IReadOnlyList<MarketPriceHint>>(new HttpRequestException("aggregate down"));
             return Task.FromResult<IReadOnlyList<MarketPriceHint>>(rules
