@@ -4,9 +4,9 @@ Running record of what changed and why, so another agent (or a later session) ca
 pick up without re-deriving the history. Newest first. `PLAN.md` holds the current
 task plan; this file holds the trail.
 
-Build: use `C:/Users/Acour/.dotnet/dotnet.exe` (SDK 10.0.301 verified this session), **not** the PATH
+Build: use `%USERPROFILE%/.dotnet/dotnet.exe` (SDK 10.0.301 verified this session), **not** the PATH
 `dotnet`, which is runtime-only and fails with NETSDK1045. Set
-`DOTNET_ROOT=C:\Users\Acour\.dotnet`. `gh` is not installed; verify releases with
+`DOTNET_ROOT=%USERPROFILE%\.dotnet`. `gh` is not installed; verify releases with
 `curl` against the GitHub REST API. Publishing is pre-authorized (see `AGENTS.md`).
 
 ---

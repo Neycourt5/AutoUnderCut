@@ -1457,7 +1457,7 @@ return home and list purchases, then repeat as items sell.
   per-trip budget behavior, recovery behavior, and validation limits.
 
 ## Build tooling
-Use `C:/Users/Acour/.dotnet/dotnet.exe` (SDK 10.0.301), not the PATH dotnet.
+Use `%USERPROFILE%/.dotnet/dotnet.exe` (SDK 10.0.301), not the PATH dotnet.
 Set DOTNET_CLI_HOME to `$env:TEMP/AutoUnderCut-dotnet-home`. NuGet restore was
 completed with approved network access. Tests can now run with `--no-restore`.
 Use `-p:UseSharedCompilation=false` to avoid sandbox compiler-server pipe access.

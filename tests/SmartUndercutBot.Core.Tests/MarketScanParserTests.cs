@@ -54,7 +54,7 @@ public sealed class MarketScanParserTests
         const string home = """
         {"itemID":49240,"worldName":"Siren","lastUploadTime":1793507900000,"hqSaleVelocity":1663.7,
          "listings":[
-           {"pricePerUnit":2600,"quantity":99,"hq":true,"retainerName":"Mofumofumofumofu"},
+           {"pricePerUnit":2600,"quantity":99,"hq":true,"retainerName":"Ownretainer"},
            {"pricePerUnit":2895,"quantity":1,"hq":true,"retainerName":"Veilia"},
            {"pricePerUnit":2900,"quantity":99,"hq":true,"retainerName":"Other"},
            {"pricePerUnit":900,"quantity":99,"hq":false,"retainerName":"Cheap"}],
@@ -67,7 +67,7 @@ public sealed class MarketScanParserTests
         """;
         using var document = JsonDocument.Parse(home);
         var snapshot = Assert.Single(UniversalisMemoryParser.ParseHomeSnapshots(document.RootElement, true,
-            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "mofumofumofumofu" }, Now));
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ownretainer" }, Now));
 
         Assert.Equal(2_895u, snapshot.LowestCompetitor);
         Assert.Equal(2, snapshot.CompetingListings);
