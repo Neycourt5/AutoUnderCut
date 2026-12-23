@@ -3,6 +3,7 @@ using Dalamud.Bindings.ImGui;
 using SmartUndercutBot.Automation;
 using SmartUndercutBot.Core.Models;
 using SmartUndercutBot.Core.Services;
+using SmartUndercutBot.Services;
 
 namespace SmartUndercutBot.Windows;
 
@@ -17,7 +18,9 @@ public sealed partial class DashboardWindow
         new("Should bring", 90, true, "What all of it should sell for at today's prices, after the seller fee. An estimate, not income."),
         new("Gain", 78, true, "What the units of known cost should bring beyond that cost. Not earned until they sell."),
         new("Up for", 86, true, "How long the oldest listing has been on sale."),
-        new("Lasts", 56, true, "How long your own listings need to sell all of it, at the pace expected of them."));
+        new("Lasts", 56, true, "How long your own listings need to sell all of it, at the pace expected of them."),
+        new("Old stock", 92, false, "For what is worth less than it cost. Taking the loss follows the cheapest rival down whatever you paid, " +
+            "past the largest loss set under Settings > Pricing, and buys none of it until it is gone."));
 
     private readonly DataTable retainerTable = new("retainers", 0, false,
         new("Retainer"),
@@ -50,6 +53,8 @@ public sealed partial class DashboardWindow
         ImGui.EndTabBar();
     }
 
+    private string lossMessage = string.Empty;
+
     private void DrawHeldStock()
     {
         var numbers = Numbers;
@@ -59,6 +64,11 @@ public sealed partial class DashboardWindow
             : $"{Count(numbers.Stock.Count, "line")} held. " + (money.StockCost == 0 ? "What they cost is not on record yet."
                 : $"Stock of known cost took {Ui.Gil(money.StockCost)} gil and should bring {Ui.Gil(money.StockWorth - Math.Min(money.StockWorth, money.WorthOfUnknownCost))} " +
                   "after fees, at today's prices. Only what sells is earned."), Ui.Muted);
+        // Always one line, so that the table does not move under the pointer after a click.
+        ImGui.TextColored(lossMessage.Length > 0 ? Ui.Text : Ui.Muted, lossMessage.Length > 0 ? lossMessage
+            : StockOverview.BelowCost(numbers.Stock) is { Brings: > 0 } old
+                ? $"Worth less than it cost: stock that should bring about {Ui.Gil(old.Brings)} gil, {Ui.Gil(old.Loss)} less than you paid."
+                : "Everything of known cost is worth at least what it cost.");
         if (IsDue(stockTable))
             stockTable.Fill(numbers.Stock.Select(StockRow));
         stockTable.Draw("Your stock appears here after the first complete retainer check.", height: MathF.Max(200 * Ui.Scale, ImGui.GetContentRegionAvail().Y));
@@ -83,7 +93,32 @@ public sealed partial class DashboardWindow
             line.DaysLeft is { } days
                 ? new(Ui.Days(days), days, null, $"Your listings should sell about {line.UnitsPerDay:N1} a day.")
                 : Cell.Unknown("No sales pace is known for it."),
+            LossCell(line),
         ];
+    }
+
+    private Cell LossCell(StockLine line)
+    {
+        var name = Ui.Item(line.ItemName, line.IsHighQuality);
+        if (configuration.Current.IsTakingTheLoss(line.ItemId, line.IsHighQuality))
+            return new("Stop", 2, null, $"{name} is sold for whatever the market pays, and not bought. Click to go back to the usual limits.",
+                () => TakeTheLoss(line, name, false));
+        return line.Gain is < 0 and var loss
+            ? new("Take the loss", 1, null, $"Sells {name} just under the cheapest rival from the next check on, whatever it cost: about " +
+                $"{Ui.Gil(line.WorthNow)} gil after fees, {Ui.Gil(-loss)} less than you paid. None of it is bought until it is gone. " +
+                "A lowest price you set for it by hand still holds.", () => TakeTheLoss(line, name, true))
+            : Cell.Unknown(line.Gain is null ? "Its cost is not on record, so no cost holds its price up." : "It sells for more than it cost.");
+    }
+
+    private void TakeTheLoss(StockLine line, string name, bool take)
+    {
+        configuration.Current.TakeTheLoss(line.ItemId, line.IsHighQuality, take ? now : null);
+        SaveConfiguration();
+        lossMessage = take ? $"{name} follows the market down from the next check on, and is not bought until it is gone."
+            : $"{name} is back to the usual limits from the next check on.";
+        log.Add(AutomationLogLevel.Information, take ? $"TAKING THE LOSS on {name}, as chosen on the dashboard." : $"No longer taking a loss on {name}.");
+        figures = null;
+        Refill(stockTable);
     }
 
     private IReadOnlyList<CuratedBagStock> bagStock = [];

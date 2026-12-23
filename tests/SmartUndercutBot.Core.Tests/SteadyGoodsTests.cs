@@ -102,6 +102,76 @@ public sealed class SteadyGoodsTests
         Assert.Equal(500_000u, SteadyGoodsPolicy.Judge(sales, 1, Now).Market!.PlanPrice);
     }
 
+    private static PurchaseSize[] Bought(params (uint Units, int Sales)[] sizes) =>
+        sizes.Select(x => new PurchaseSize(x.Units, x.Sales)).ToArray();
+
+    // Real purchases of two weeks on Siren in December 2026.
+    public static TheoryData<string, (uint, int)[], int, int> RealPurchases => new()
+    {
+        { "a hairstyle, always one at a time", [(1, 25)], 1, 25 },
+        // Two would only serve the few who took more than one.
+        { "leather, nearly always one", [(1, 22), (2, 1), (3, 2), (5, 1)], 1, 26 },
+        // Four and eighteen fives. Whoever took two would not take five.
+        { "fish, in fives", [(1, 1), (2, 1), (4, 1), (5, 18)], 5, 94 },
+        { "craftsman's tea, in full stacks", [(1, 14), (3, 1), (5, 1), (10, 7), (23, 2), (29, 1), (30, 13), (33, 1), (45, 2), (65, 1), (98, 1), (99, 20)], 99, 2_143 },
+        // Three full stacks in two weeks are too few to list full stacks for.
+        { "feathers, a few at a time", [(1, 9), (2, 4), (3, 6), (5, 8), (10, 12), (20, 5), (99, 3)], 20, 280 },
+        { "nothing sold", [], 1, 0 },
+    };
+
+    [Theory]
+    [MemberData(nameof(RealPurchases))]
+    public void AListingHoldsWhatMostUnitsAreBoughtIn(string goods, (uint, int)[] sizes, int units, int served)
+    {
+        var best = ListingSizePolicy.BestSize(Bought(sizes), 14m);
+
+        Assert.True((units, served / 14m) == best, $"{goods}: {best}");
+    }
+
+    [Fact]
+    public void WhatStacksButIsBoughtOneAtATimeIsJudgedLikeASinglePiece()
+    {
+        var singly = SteadyGoodsPolicy.Judge(Sales(), 999, Now).Market!;
+        var inTens = SteadyGoodsPolicy.Judge(Sales(50_000).Select(x => x with { Quantity = 10 }).ToArray(), 999, Now).Market!;
+        var fees = new FeeModel(5m, 5m);
+
+        Assert.Equal((1, 10), (singly.ListingUnits, inTens.ListingUnits));
+        // 475,000 comes in and 315,000 goes out: a fifth of the sales for singles, 30% for the others.
+        Assert.Equal(160_000m * 12 / 14 * 0.2m, SteadyGoodsPolicy.GilPerDay(Good(singly), 300_000, fees, 25m, 0.3m), 3);
+        Assert.Equal(16_000m * 120 / 14 * 0.3m, SteadyGoodsPolicy.GilPerDay(Good(inTens), 30_000, fees, 25m, 0.3m), 3);
+        // No lot of a market this small earns 25,000 within ten days.
+        Assert.Equal(2_500m, SteadyGoodsPolicy.MinimumGilPerDay(25_000));
+
+        static SteadyGood Good(SteadyMarket market) => new(1, "Hairstyle", false, 999, false, "Other", market, Now);
+    }
+
+    [Fact]
+    public void BuyersWhoWouldNotTakeAListingOfOursAreNotCountedOn()
+    {
+        // Two take fifty at a time every day; the ones and twos in between are not served by that.
+        var sales = Sales(4_000, perWeek: 28).Select((x, i) => x with { Quantity = i % 2 == 0 ? 50u : 1u }).ToArray();
+        var market = SteadyGoodsPolicy.Judge(sales, 999, Now).Market!;
+
+        Assert.Equal(50, market.ListingUnits);
+        Assert.Equal(100m, market.ServedPerDay);
+        Assert.Equal(102m, market.UnitsPerDay);
+    }
+
+    [Fact]
+    public void ASteadyLineKeepsTheSizeItsBuyersShowed()
+    {
+        var rule = Rule(1, 15_000, 99);
+        rule.ListingStackSize = 1;
+        // Neither a goal of 200,000 a listing nor one odd week makes it a listing of several.
+        Assert.Equal(1, ListingSizePolicy.Units(rule, rule.ItemName, 15_000, 200_000, 12));
+        Assert.Equal(1, ListingSizePolicy.Units(rule, rule.ItemName, 0, 200_000, 0));
+        rule.ListingStackSize = 16;
+        Assert.Equal(16, ListingSizePolicy.Units(rule, rule.ItemName, 1_700, 400_000, 1));
+        // As a line of the player's own it is sized like every other one.
+        rule.Steady = false;
+        Assert.Equal(59, ListingSizePolicy.Units(rule, rule.ItemName, 1_700, 100_000, 99));
+    }
+
     private static ProcurementRule Rule(uint id, uint plan = 500_000, int stack = 1) => new()
     {
         ItemId = id, ItemName = $"Mount {id}", TargetStackSize = stack, MaximumSaleSlots = 1, MinimumWeeklyUnitsSold = 1,
@@ -145,6 +215,35 @@ public sealed class SteadyGoodsTests
         Assert.Empty(Plan([Market(1, 300_000)], [Rule(1)], owned: [new(1, false, 1, 1, PortfolioTier.Steady)]).Orders);
         // More than two a day: a second one waits in the bags.
         Assert.Equal(2, Plan([Market(1, 300_000, perDay: 3m, offers: 5)], [Rule(1)]).Orders.Count);
+        // The same for a hairstyle: it stacks, but nobody buys two.
+        var hairstyle = Rule(1, stack: 99);
+        hairstyle.ListingStackSize = 1;
+        Assert.Single(Plan([Market(1, 300_000, offers: 5)], [hairstyle]).Orders);
+        Assert.Empty(Plan([Market(1, 300_000)], [hairstyle], owned: [new(1, false, 1, 1, PortfolioTier.Steady)]).Orders);
+    }
+
+    [Fact]
+    public void ALineCountsAsOneListingHoweverMuchOfItWaitsInTheBags()
+    {
+        // Forty units sold eight at a time: one listing now, the rest follows from the bags.
+        var markets = Enumerable.Range(1, 30).Select(i => Market((uint)i, 5_000, 12_000, 40m, quantity: 40)).ToArray();
+        var rules = markets.Select(x => Rule(x.ItemId, 12_000, 99)).ToArray();
+        foreach (var rule in rules)
+            rule.ListingStackSize = 8;
+
+        var plan = Plan(markets, rules, gil: 100_000_000);
+
+        Assert.Equal(15, plan.Orders.Count);
+        Assert.Equal(15, plan.SaleSlots);
+        Assert.Contains("Steady 15/15", plan.Summary.ToString());
+        // Two of them are held already, listed and in the bags: they take two of the fifteen, not ten.
+        StockExposure[] owned = [new(41, false, 8, 1, PortfolioTier.Steady), new(41, false, 32, 4, PortfolioTier.Steady),
+            new(42, false, 40, 5, PortfolioTier.Steady)];
+        Assert.Equal(13, Plan(markets, rules, gil: 100_000_000, owned: owned).Orders.Count);
+        // More of a line that is held needs no listing of its own.
+        StockExposure[] nearlyGone = [new(1, false, 8, 1, PortfolioTier.Steady)];
+        var more = Plan([markets[0]], rules, gil: 100_000_000, owned: nearlyGone);
+        Assert.Equal((1, 0), (more.Orders.Count, more.SaleSlots));
     }
 
     [Fact]

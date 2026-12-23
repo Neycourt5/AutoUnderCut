@@ -118,6 +118,7 @@ public sealed class SteadyGoodsService : IDisposable
         var request = new Request(home, config.BuyHighQualityOnly, config.Fees, config.ProcurementCaptureSharePercent / 100m,
             Math.Max(config.ProcurementMinimumRoiPercent, config.ProcurementAbsoluteMinimumRoiPercent),
             Math.Max(Math.Min(config.ProcurementFastMoverRoiPercent, config.ProcurementMinimumRoiPercent), config.ProcurementAbsoluteMinimumRoiPercent),
+            SteadyGoodsPolicy.MinimumGilPerDay(config.ProcurementMinimumProfitPerSaleSlot),
             config.ProcurementRules.Where(x => x.ItemId != 0 && !x.Steady).Select(x => x.ItemId).Concat(config.DismissedDiscoveries).ToHashSet(),
             regions().Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         nextOffers = now + OfferInterval;
@@ -128,7 +129,7 @@ public sealed class SteadyGoodsService : IDisposable
     }
 
     private sealed record Request(string Home, bool HighQualityOnly, FeeModel Fees, decimal Share, decimal Margin,
-        decimal FoodMargin, IReadOnlySet<uint> NotThese, IReadOnlyList<string> Regions);
+        decimal FoodMargin, decimal LeastPerDay, IReadOnlySet<uint> NotThese, IReadOnlyList<string> Regions);
 
     private async Task RunAsync(Request request, bool look, CancellationToken token)
     {
@@ -214,7 +215,7 @@ public sealed class SteadyGoodsService : IDisposable
         .Where(quality => sales.ContainsKey(quality) && MayTrade(item, quality, request))
         .Select(quality => (Quality: quality, Verdict: SteadyGoodsPolicy.Judge(sales[quality], item.StackSize, now)))
         .Where(x => x.Verdict.IsSteady)
-        .OrderByDescending(x => x.Verdict.Market!.PlanPrice * x.Verdict.Market.UnitsPerDay)
+        .OrderByDescending(x => x.Verdict.Market!.PlanPrice * x.Verdict.Market.ServedPerDay)
         .Select(x => new SteadyGood(item.ItemId, item.Name, x.Quality, item.StackSize, item.IsFoodOrMedicine, item.Category,
             x.Verdict.Market!, now))
         .FirstOrDefault();
@@ -250,7 +251,8 @@ public sealed class SteadyGoodsService : IDisposable
                 var at = cheapest[(x.ItemId, x.IsHighQuality)];
                 return new SteadyOffer(x, at.PricePerUnit, at.WorldName, SteadyGoodsPolicy.GilPerDay(x, at.PricePerUnit, request.Fees,
                     x.IsFoodOrMedicine ? request.FoodMargin : request.Margin, request.Share));
-            }).Where(x => x.GilPerDay > 0).OrderByDescending(x => x.GilPerDay).Take(MaximumLines).ToArray();
+            }).Where(x => x.GilPerDay > 0 && x.GilPerDay >= request.LeastPerDay)
+            .OrderByDescending(x => x.GilPerDay).Take(MaximumLines).ToArray();
         lock (sync)
             found = offers;
         Status = $"{goods.Length:N0} steady goods known, {offers.Length:N0} of them cheap enough somewhere now.";
@@ -282,7 +284,8 @@ public sealed class SteadyGoodsService : IDisposable
         var changed = false;
         foreach (var rule in rules.Where(x => x.Steady && !wanted.Contains(x.ItemId)).ToArray())
         {
-            if (!isHeld(rule.ItemId))
+            // One the player switched off stays, or it would be back within the hour, switched on.
+            if (!isHeld(rule.ItemId) && rule.Enabled)
             {
                 rules.Remove(rule);
                 changed = true;
@@ -290,7 +293,7 @@ public sealed class SteadyGoodsService : IDisposable
             }
             // Held and steady but nowhere cheap: it stays as it is. Not steady any more: it is
             // sold like everything else and not bought again.
-            if (steady.ContainsKey(rule.ItemId) || rule.LiquidateOnly)
+            if (steady.ContainsKey(rule.ItemId) || rule.LiquidateOnly || !rule.Enabled)
                 continue;
             rule.LiquidateOnly = changed = true;
             ended.Add(rule.ItemName);
@@ -334,6 +337,7 @@ public sealed class SteadyGoodsService : IDisposable
         rule.PlanPrice = rule.LastObservedUnitPrice = good.Market.PlanPrice;
         rule.LastObservedSalesPerDay = good.Market.UnitsPerDay;
         rule.TargetStackSize = stack;
+        rule.ListingStackSize = Math.Clamp(good.Market.ListingUnits, 1, stack);
         rule.ListByValue = true;
         rule.MaximumSaleSlots = 1;
         // How often it sells was judged over eight weeks. One quiet week says nothing.

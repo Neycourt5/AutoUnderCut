@@ -7,8 +7,8 @@ using SmartUndercutBot.Services;
 namespace SmartUndercutBot.Windows;
 
 /// <summary>
-/// What is known about the markets: where the traded lines are cheapest, and what else
-/// sells at home and could be traded. All of it is information; every purchase still reads
+/// What is known about the markets: where the traded lines are cheapest, which slow goods
+/// hold their price, and what else sells at home and could be traded. All of it is information; every purchase still reads
 /// the board live.
 /// </summary>
 public sealed partial class DashboardWindow
@@ -32,6 +32,16 @@ public sealed partial class DashboardWindow
         new("Sold / day", 66, true),
         new("Trend", 72),
         new("Yours", 70, false, "Whether you trade it. Trade adds it with the usual limits; you can remove it again under Settings > Items."));
+
+    private readonly DataTable steadyTable = new("steady", 6, true,
+        new("Item"),
+        new("Kind", 96),
+        new("Sells for", 78, true, "What it is planned to sell for: a price it has held for weeks, never its best day. No more is counted on when one is bought."),
+        new("Sold / day", 66, true, "Units your home world bought a day over the last two weeks."),
+        new("Buyers", 52, true, "Different buyers in the last two weeks."),
+        new("Cheapest elsewhere", 132, false, "From Universalis, asked for every hour. Only the board on that world counts when it is bought."),
+        new("Earns / day", 76, true, "What one listing of it should earn a day, after both fees, if a fifth of the sales go to you. An estimate."),
+        new("State", 74));
 
     private static readonly string[] CandidateFilters = ["Worth buying now", "Everything not traded", "All"];
     private int candidateFilter;
@@ -64,6 +74,11 @@ public sealed partial class DashboardWindow
                 height: cheapestTable.Count == 0 ? 0 : MathF.Max(200 * Ui.Scale, ImGui.GetContentRegionAvail().Y));
             ImGui.EndTabItem();
         }
+        if (ImGui.BeginTabItem("Steady sellers"))
+        {
+            DrawSteadyGoods();
+            ImGui.EndTabItem();
+        }
         if (ImGui.BeginTabItem("Other markets"))
         {
             DrawCandidates(memory);
@@ -80,7 +95,9 @@ public sealed partial class DashboardWindow
         var margin = config.ProcurementQuickSaleRoiPercent > 0
             ? Math.Min(config.ProcurementQuickSaleRoiPercent, config.ProcurementAbsoluteMinimumRoiPercent)
             : config.ProcurementAbsoluteMinimumRoiPercent;
-        foreach (var (itemId, quality) in MarketScanService.TrackedItems(config))
+        // Steady sellers are bought by a planned price of their own and have a list of their own.
+        var steady = config.ProcurementRules.Where(x => x.Steady).Select(x => x.ItemId).ToHashSet();
+        foreach (var (itemId, quality) in MarketScanService.TrackedItems(config).Where(x => !steady.Contains(x.ItemId)))
         {
             var home = memory.LatestHome(itemId, quality, now, TimeSpan.FromDays(2));
             var worlds = memory.FreshWorlds(itemId, quality, now, TimeSpan.FromHours(6));
@@ -104,6 +121,48 @@ public sealed partial class DashboardWindow
             ];
         }
     }
+
+    private void DrawSteadyGoods()
+    {
+        var config = configuration.Current;
+        if (!config.MayBuySteadyGoods(now))
+            Ui.State(Ui.Muted, config.SteadyGoodsEnabled ? "No longer bought: their last day has passed. What you hold is sold off."
+                : "Switched off under Settings > Markets. What you hold is sold off.");
+        else
+        {
+            Ui.State(steadyGoods.IsLooking ? Ui.Good : Ui.Muted, steadyGoods.Status, wrap: false);
+            if (steadyGoods.LookedAt is { } looked)
+                Ui.Tip($"Everything your home world buys was last gone through {Ui.Ago(looked, now)}. That happens once a day.");
+        }
+        ImGui.TextColored(Ui.Muted, "Goods that sell slowly but at a price that has held for weeks. The best of those cheap enough elsewhere are looked for on trips.");
+        if (IsDue(steadyTable))
+        {
+            var offers = steadyGoods.Offers.ToDictionary(x => (x.Good.ItemId, x.Good.IsHighQuality));
+            var rules = config.ProcurementRules.DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId);
+            steadyTable.Fill(steadyGoods.Goods.Select(x => SteadyRow(x, offers.GetValueOrDefault((x.ItemId, x.IsHighQuality)), rules.GetValueOrDefault(x.ItemId))));
+        }
+        steadyTable.Draw(steadyGoods.LookedAt is null ? "The first look takes some minutes." : "Nothing held its price well enough.",
+            height: steadyTable.Count == 0 ? 0 : MathF.Max(200 * Ui.Scale, ImGui.GetContentRegionAvail().Y));
+    }
+
+    private Cell[] SteadyRow(SteadyGood good, SteadyOffer? offer, ProcurementRule? rule) =>
+    [
+        Ui.Item(good.ItemName, good.IsHighQuality),
+        good.Category,
+        Cell.Gil(good.Market.PlanPrice, $"Sold at about that or more in {good.Market.WeeksHeld} of the last four weeks."),
+        new($"{good.Market.UnitsPerDay:0.#}", good.Market.UnitsPerDay, null, $"{good.Market.Sales:N0} sales in the last two weeks."),
+        new($"{good.Market.Buyers:N0}", good.Market.Buyers, null, $"The largest took {good.Market.LargestBuyerPercent:N0}% of the units."),
+        offer is null ? Cell.Unknown("Nowhere cheap enough at the last look.") : new($"{offer.CheapestPrice:N0} {offer.World}", offer.CheapestPrice),
+        offer is null ? Cell.Unknown() : Cell.Gil((long)offer.GilPerDay),
+        rule switch
+        {
+            { Steady: false } => new("Your line", null, Ui.Muted, "On your own list, under your own limits."),
+            { Enabled: false } => new("Off", null, Ui.Muted, "Switched off under Settings > Items."),
+            _ when procurement.Holds(good.ItemId) => new("Held", null, Ui.Good, "One is on sale or waiting for a slot. No second one is bought before it sells."),
+            { LiquidateOnly: false } when offer is not null => new("Looked for", null, null, "Trips look for it where it is cheap."),
+            _ => new("Too dear", null, Ui.Muted, "Steady, but nowhere cheap enough to buy right now."),
+        },
+    ];
 
     private void DrawCandidates(PriceMemory memory)
     {

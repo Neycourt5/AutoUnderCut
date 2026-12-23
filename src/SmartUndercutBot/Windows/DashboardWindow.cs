@@ -33,6 +33,7 @@ public sealed partial class DashboardWindow : Window
     private readonly MarketScanService marketScan;
     private readonly TradeLedgerService tradeLedger;
     private readonly MarketDiscoveryService marketDiscovery;
+    private readonly SteadyGoodsService steadyGoods;
 
     // Set to bring a tab to the front on the next frame: how one screen links to another.
     private Tab? openTab;
@@ -54,7 +55,8 @@ public sealed partial class DashboardWindow : Window
         PriceMemoryService priceMemory,
         MarketScanService marketScan,
         TradeLedgerService tradeLedger,
-        MarketDiscoveryService marketDiscovery)
+        MarketDiscoveryService marketDiscovery,
+        SteadyGoodsService steadyGoods)
         : base("Smart Undercutter##Dashboard")
     {
         this.configuration = configuration;
@@ -71,6 +73,7 @@ public sealed partial class DashboardWindow : Window
         this.marketScan = marketScan;
         this.tradeLedger = tradeLedger;
         this.marketDiscovery = marketDiscovery;
+        this.steadyGoods = steadyGoods;
         Size = new Vector2(980, 720);
         SizeCondition = ImGuiCond.FirstUseEver;
         SizeConstraints = new WindowSizeConstraints
@@ -274,7 +277,7 @@ public sealed partial class DashboardWindow : Window
         return figures = new(
             books.Totals(now, 1), books.Totals(now.AddDays(-1), 1), week, books.Totals(now.AddDays(-7), 7), books.Totals(now, 30),
             books.Daily(now, ChartDays).Select(x => DayBar(x.Date, x.Record, books.StartedAt)).ToArray(),
-            stock, StockOverview.Place(portfolio.PlayerGil, portfolio.RetainerGil, stock), portfolio, fees, Notices(books, fees),
+            stock, StockOverview.Place(portfolio.PlayerGil, portfolio.RetainerGil, stock), portfolio, fees, Notices(books, fees, stock),
             used, slots, ready, CurrentActivity(retainers, trip), retainers, BagText(ready, used < slots), trip, RoomText());
     }
 

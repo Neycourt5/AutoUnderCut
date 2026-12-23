@@ -77,6 +77,17 @@ public static class StockOverview
         return new(wallet, retainerGil, listed, cost - listed, worth, stock.Sum(x => x.Gain ?? 0), worth - Math.Min(worth, (ulong)known));
     }
 
+    /// <summary>
+    /// The lines that would sell below what they cost at today's prices: what selling all of
+    /// them should bring after fees, and how much less that is than was paid.
+    /// </summary>
+    public static (ulong Brings, ulong Loss) BelowCost(IEnumerable<StockLine> stock)
+    {
+        ArgumentNullException.ThrowIfNull(stock);
+        return stock.Where(x => x.Gain < 0).Aggregate((Brings: 0UL, Loss: 0UL),
+            (sum, x) => (sum.Brings + x.WorthNow, sum.Loss + (ulong)-x.Gain!.Value));
+    }
+
     private static decimal Net(uint unitPrice, uint quantity, decimal sellerFeePercent)
     {
         var gross = (decimal)unitPrice * quantity;

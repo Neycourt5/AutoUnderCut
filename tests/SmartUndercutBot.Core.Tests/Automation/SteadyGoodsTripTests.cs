@@ -136,7 +136,7 @@ public sealed class SteadyGoodsTripTests
     {
         using var run = Trading();
         run.Config.Current.PerItemRules[1] = new() { CostBasis = 2_500, CostBasisUnits = 99 };
-        run.Config.Current.TakingTheLoss[Configuration.QualityKey(1, true)] = run.Now;
+        run.Config.Current.TakeTheLoss(1, true, run.Now);
         run.Repricing.ListedStock = [new(1, true, 99, 1)];
         Complete(run);
         Assert.DoesNotContain(run.Game.Bought, x => x.Item == 1);
@@ -150,6 +150,23 @@ public sealed class SteadyGoodsTripTests
         Assert.False(run.Config.Current.IsTakingTheLoss(1));
         Assert.Contains(run.Log.Messages, x => x.Contains("LOSS TAKEN"));
         Assert.Contains(run.Game.Bought, x => x.Item == 1);
+    }
+
+    [Fact]
+    public void TakingTheLossCanBeUndoneAndCountsForOneQuality()
+    {
+        var config = new Configuration();
+        var line = new ProcurementRule { ItemId = 1, ItemName = "Potion" };
+        config.TakeTheLoss(1, true, DateTimeOffset.UtcNow);
+        config.TakeTheLoss(1, false, DateTimeOffset.UtcNow);
+        config.TakeTheLoss(1, false, null);
+        Assert.Equal((true, false), (config.IsTakingTheLoss(1, true), config.IsTakingTheLoss(1, false)));
+        Assert.False(config.MayBuy(line, DateTimeOffset.UtcNow));
+
+        config.TakeTheLoss(1, true, null);
+        config.TakeTheLoss(1, true, null);
+        Assert.False(config.IsTakingTheLoss(1));
+        Assert.True(config.MayBuy(line, DateTimeOffset.UtcNow));
     }
 
     [Fact]

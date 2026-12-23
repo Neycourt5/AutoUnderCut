@@ -201,7 +201,7 @@ public sealed class Plugin : IDalamudPlugin
             cleanup.Add("framework update", () => Framework.Update -= OnFrameworkUpdate);
             dashboard = new DashboardWindow(
                 configuration, automation, procurement, bagListing, universalis, procurementLedger, marketData,
-                automationLog, stockAutomation, wealthHistory, priceMemory, marketScan, tradeLedger, marketDiscovery);
+                automationLog, stockAutomation, wealthHistory, priceMemory, marketScan, tradeLedger, marketDiscovery, steadyGoods);
             guidedProcurement = new GuidedProcurementWindow(procurement);
             automation.RetainerInterfaceOpened += OnRetainerInterfaceOpened;
             cleanup.Add("retainer window event", () => automation.RetainerInterfaceOpened -= OnRetainerInterfaceOpened);

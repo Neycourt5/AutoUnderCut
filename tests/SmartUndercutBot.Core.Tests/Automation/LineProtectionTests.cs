@@ -157,6 +157,28 @@ public sealed class LineProtectionTests
     }
 
     [Fact]
+    public void ASteadyLineCanBecomeALineOfThePlayersOwnOrBeRemovedForGood()
+    {
+        var (discovery, config, _) = Discovery();
+        ProcurementRule Steady() => new()
+        {
+            ItemId = 43, ItemName = "Everkeep Resin", Steady = true, PlanPrice = 9_000, PlanPriceAt = DateTimeOffset.UtcNow,
+            TargetStackSize = 99, ListingStackSize = 5, ListByValue = true, MaximumSaleSlots = 1, BagReserveQuantity = 2,
+        };
+        config.Current.ProcurementRules.Add(Steady());
+        Assert.Contains("traded from now on", discovery.Trade(Candidate(43)));
+        // No plan price is left that would cap what it is thought to bring, and its reserve stays.
+        var rule = Assert.Single(config.Current.ProcurementRules);
+        Assert.Equal((false, 0u, null, 2u), (rule.Steady, rule.PlanPrice, rule.PlanPriceAt, rule.BagReserveQuantity));
+        Assert.True(config.Current.MayBuy(rule, DateTimeOffset.UtcNow));
+
+        config.Current.ProcurementRules[0] = Steady();
+        discovery.Remove(config.Current.ProcurementRules[0]);
+        Assert.Empty(config.Current.ProcurementRules);
+        Assert.Contains(43u, config.Current.DismissedDiscoveries);
+    }
+
+    [Fact]
     public void SomethingThatCannotBeStockedIsRefusedWithAReason()
     {
         var (discovery, config, _) = Discovery();

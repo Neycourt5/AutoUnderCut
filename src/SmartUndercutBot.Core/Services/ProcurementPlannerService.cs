@@ -363,7 +363,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         PlanningContext context, uint budget, int saleSlots, int inventorySlots,
         IReadOnlyList<StockExposure> owned, int capacitySlots, bool useWeeklyShare)
     {
-        var ownedSlots = owned.GroupBy(x => x.Tier).ToDictionary(x => x.Key, x => x.Sum(y => y.SaleSlots));
+        var ownedSlots = PortfolioPolicy.ListingsByTier(owned);
         var opening = PortfolioPolicy.Summarize(
             ownedSlots, Math.Min(saleSlots, inventorySlots), capacitySlots, context.Gates);
         if (context.Candidates.Count == 0)
@@ -488,7 +488,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                 // lines need nor wait for the bags to run out of those.
                 if (lot.Tier == PortfolioTier.Steady)
                 {
-                    if (steadySlots + lot.ConcentrationSlots > opening.SteadyCap)
+                    if (steadySlots + lot.TierSlots > opening.SteadyCap)
                     {
                         if (explain)
                             notes.Add(Describe(lot.AsScored(), false,
@@ -589,21 +589,19 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
 
             var chosen = best.AsScored();
             var held = best.Market;
-            // What the item may not list at once waits in the bags for its next free slot, and
-            // leaves the other open ones to other goods. An item with no room left was dropped above.
-            var filled = Math.Min(best.Listings, Math.Max(1, best.MaximumSlots - held.Item.Slots));
+            var filled = best.SlotsTaken;
             orders.Add(chosen with { Listings = filled });
             if (explain)
                 notes.Add(Describe(chosen, true, SelectionReason(chosen, best.CoverageDays)));
             // Counted in the retainer listings the lot will fill, the unit owned
             // stock and the per-item limit are both measured in.
-            tierSlots[best.Tier] = tierSlots.GetValueOrDefault(best.Tier) + best.ConcentrationSlots;
+            tierSlots[best.Tier] = tierSlots.GetValueOrDefault(best.Tier) + best.TierSlots;
             listingsAdded += filled;
             spent += best.Cost;
             if (best.Tier == PortfolioTier.Steady)
             {
                 steadySpent += best.Cost;
-                steadySlots += best.ConcentrationSlots;
+                steadySlots += best.TierSlots;
             }
             else if (!best.Rule.PreferredStock)
             {
@@ -877,6 +875,19 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         // slip past them by being bought in crumbs that share a listing.
         public int ConcentrationSlots => Math.Max(1, Listings);
 
+        /// <summary>
+        /// What it adds to the listings its tier may take. A steady line has one listing and no
+        /// more, so only the first lot of it counts.
+        /// </summary>
+        public int TierSlots => Tier != PortfolioTier.Steady ? ConcentrationSlots : Market.Item.Slots == 0 ? 1 : 0;
+
+        /// <summary>
+        /// Open sale slots it takes. What the item may not list at once waits in the bags for its
+        /// next free slot, and leaves the other open ones to other goods.
+        /// </summary>
+        public int SlotsTaken => Tier == PortfolioTier.Steady ? TierSlots
+            : Math.Min(Listings, Math.Max(1, MaximumSlots - Market.Item.Slots));
+
         /// <summary>Puts it behind the stock there is now.</summary>
         public void PlaceBehind()
         {
@@ -900,8 +911,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             {
                 PickBy.WorthPerGil => Worth / Math.Max(1, Cost),
                 // A lot that only tops up a listing takes no slot at all, so it comes first.
-                PickBy.WorthPerSlot => Listings == 0 ? decimal.MaxValue
-                    : Worth / Math.Min(Listings, Math.Max(1, MaximumSlots - Market.Item.Slots)),
+                PickBy.WorthPerSlot => SlotsTaken == 0 ? decimal.MaxValue : Worth / SlotsTaken,
                 _ => Worth,
             };
             RoughRank = (double)Rank;
@@ -944,7 +954,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         ProcurementEconomicPolicy policy, ProcurementRule rule, ProcurementOrder candidate)
     {
         if (rule.Steady)
-            return SteadyGoodsPolicy.MaximumLots(rule.TargetStackSize, candidate.SalesPerDay);
+            return SteadyGoodsPolicy.MaximumListingsHeld(rule.IsSoldSingly(), candidate.SalesPerDay);
         if (policy.UsesBulkStockTarget(rule.PreferredStock, candidate.SalesPerDay,
                 (ulong)candidate.TargetSalePrice * (uint)Math.Max(1, rule.TargetStackSize)))
             return int.MaxValue;

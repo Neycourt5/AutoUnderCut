@@ -172,16 +172,7 @@ public sealed partial class DashboardWindow
         }
         if (Section("End of the season"))
         {
-            Name("Food and potions are used until", SeasonHelp);
-            var set = config.ConsumableSeasonEnds;
-            if (Ui.Words("##season", set?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty, 10, "year-month-day", out var typed) &&
-                (typed.Trim().Length == 0 || DateTime.TryParseExact(typed.Trim(), "yyyy-M-d", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)))
-            {
-                config.ConsumableSeasonEnds = DateTime.TryParseExact(typed.Trim(), "yyyy-M-d", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-                    ? day : null;
-                configurationDirty = true;
-            }
-            Ui.Tip(SeasonHelp);
+            Day("Food and potions are used until", SeasonHelp, static x => x.ConsumableSeasonEnds, static (x, v) => x.ConsumableSeasonEnds = v);
             ImGui.EndTable();
         }
     }
@@ -325,6 +316,24 @@ public sealed partial class DashboardWindow
                 Whole("Time between downloads", string.Empty, 1, 168, "h", static x => x.MarketDiscoveryCacheHours, static (x, v) => x.MarketDiscoveryCacheHours = v);
             ImGui.EndTable();
         }
+        DrawSteadySettings();
+    }
+
+    private void DrawSteadySettings()
+    {
+        if (!Section("Steady sellers", "Goods that sell only a few times a week, but to several buyers and at a price that has held for weeks: mounts, furniture, " +
+                "materials and the like. Each gets one listing. What was found is under Markets > Steady sellers."))
+            return;
+        Switch("Buy steady sellers", "Everything sold at home is gone through once a day in the background. Off: none is bought any more, and what you hold is sold off.",
+            static x => x.SteadyGoodsEnabled, static (x, v) => x.SteadyGoodsEnabled = v);
+        if (configuration.Current.SteadyGoodsEnabled)
+        {
+            Percent("Most they may take", "Of your gil, and of your sale slots. At 25% that is 15 listings with three retainers. The rest stays with the busy lines.",
+                0, 100, static x => x.SteadyGoodsMaximumPercent, static (x, v) => x.SteadyGoodsMaximumPercent = v);
+            Day("Bought until", "They take days to sell, so buying stops three weeks before the next expansion, when many prices fall. What you hold then is sold off. " +
+                "Type it as 2027-02-02. Empty: no such day.", static x => x.SteadyGoodsBuyUntil, static (x, v) => x.SteadyGoodsBuyUntil = v);
+        }
+        ImGui.EndTable();
     }
 
     private void DrawAutomationPage()
@@ -485,6 +494,21 @@ public sealed partial class DashboardWindow
         if (Ui.Amount($"##{name}", get(configuration.Current), least, most, out var value))
             Change(set, value);
         if (BackToUsual(help, get(Usual), "{0:N0} gil"))
+            Change(set, get(Usual));
+    }
+
+    /// <summary>A day, or none when the field is empty. What is no day changes nothing.</summary>
+    private void Day(string name, string help, Func<Configuration, DateTime?> get, Action<Configuration, DateTime?> set)
+    {
+        Name(name, help);
+        if (Ui.Words($"##{name}", get(configuration.Current)?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty, 10, "year-month-day", out var typed))
+        {
+            if (typed.Trim().Length == 0)
+                Change(set, null);
+            else if (DateTime.TryParseExact(typed.Trim(), "yyyy-M-d", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+                Change<DateTime?>(set, day);
+        }
+        if (BackToUsual(help, get(Usual)?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "empty", "{0}"))
             Change(set, get(Usual));
     }
 

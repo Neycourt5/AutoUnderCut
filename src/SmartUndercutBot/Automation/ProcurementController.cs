@@ -3115,8 +3115,7 @@ public sealed partial class ProcurementController : IDisposable
             var now = timeProvider.GetUtcNow();
             if (portfolioSummary is { } cached && now - portfolioSummaryAt < TimeSpan.FromSeconds(2))
                 return cached;
-            var owned = CollectOwnedStock().GroupBy(x => x.Tier)
-                .ToDictionary(x => x.Key, x => x.Sum(y => y.SaleSlots));
+            var owned = PortfolioPolicy.ListingsByTier(CollectOwnedStock());
             portfolioSummaryAt = now;
             return portfolioSummary = PortfolioPolicy.Summarize(
                 owned, 0, PortfolioCapacitySlots(), configuration.Current.PortfolioGates);

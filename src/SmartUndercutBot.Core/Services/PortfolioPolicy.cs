@@ -190,6 +190,17 @@ public static class PortfolioPolicy
                 : PortfolioTier.Opportunistic;
 
     /// <summary>
+    /// The listings held stock takes, by tier. A steady line has one, however much of it
+    /// waits in the bags to follow.
+    /// </summary>
+    public static Dictionary<PortfolioTier, int> ListingsByTier(IEnumerable<StockExposure> stock)
+    {
+        ArgumentNullException.ThrowIfNull(stock);
+        return stock.GroupBy(x => x.Tier).ToDictionary(x => x.Key, x => x.Key == PortfolioTier.Steady
+            ? x.DistinctBy(y => y.ItemId).Count() : x.Sum(y => y.SaleSlots));
+    }
+
+    /// <summary>
     /// Turn the tier percentages into slot counts. The denominator is the whole
     /// trading portfolio, not one shopping run, so already-listed stock counts and
     /// the next purchases rebalance toward what is short.

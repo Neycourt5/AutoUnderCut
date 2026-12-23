@@ -221,7 +221,7 @@ public sealed partial class DashboardWindow
         };
     }
 
-    private IReadOnlyList<Notice> Notices(TradeLedger books, SellerFeeAdvice? fees)
+    private IReadOnlyList<Notice> Notices(TradeLedger books, SellerFeeAdvice? fees, IReadOnlyList<StockLine> stock)
     {
         var notices = new List<Notice>();
         if (stockAutomation.NeedsAttention)
@@ -236,6 +236,13 @@ public sealed partial class DashboardWindow
                 $"{LifestreamSupport.VisitsOtherRegion} or newer, and {old} is installed. Update it in the plugin installer."));
         if (automation.LastWriteFailure is { } failure)
             notices.Add(new(Ui.Warning, $"The game refused a price change and that listing is left alone for now: {failure}", Tab.Activity));
+        var clearing = stock.Where(x => configuration.Current.IsTakingTheLoss(x.ItemId, x.IsHighQuality)).ToArray();
+        if (clearing.Length > 0)
+            notices.Add(new(Ui.Blue, $"Sold at a loss, as you chose, and not bought again until it is gone: " +
+                $"{Names(clearing.Select(x => Ui.Item(x.ItemName, x.IsHighQuality)).ToArray())}.", Tab.Stock));
+        if (procurement.HoldingForGil && StockOverview.BelowCost(stock.Except(clearing)) is { Brings: > 0 } below)
+            notices.Add(new(Ui.Blue, $"Trips wait for gil. Stock worth less than it cost should still bring about {Ui.Gil(below.Brings)} gil, " +
+                $"{Ui.Gil(below.Loss)} less than you paid. Stock > Take the loss sells it for that.", Tab.Stock));
         if (fees is { WeeklySaving: >= 10_000 })
             notices.Add(new(Ui.Blue, FeeText(fees), Tab.Stock));
         if (configuration.Current.ConsumableSeasonEnds is { } end && ConsumableSeasonPolicy.DaysLeft(end, now) is { } days and < 21)

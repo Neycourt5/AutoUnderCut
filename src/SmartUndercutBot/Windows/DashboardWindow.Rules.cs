@@ -146,6 +146,7 @@ public sealed partial class DashboardWindow
             })
             .Where(x => search.Length == 0 || x.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase) || x.ItemId.ToString() == search)
             .OrderBy(x => x.Rule is { PreferredStock: true, Enabled: true, LiquidateOnly: false } ? 0 : 1)
+            .ThenBy(x => x.Rule is { Steady: true } ? 1 : 0)
             .ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
@@ -156,7 +157,7 @@ public sealed partial class DashboardWindow
         ? name : universalis.LookupItem(itemId)?.Name ?? name;
 
     private static string KindOf(ProcurementRule? rule) => rule is null ? "Not traded" : !rule.Enabled ? "Off"
-        : rule.LiquidateOnly ? "Sell off" : rule.PreferredStock ? "Preferred" : "Traded";
+        : rule.LiquidateOnly ? "Sell off" : rule.Steady ? "Steady" : rule.PreferredStock ? "Preferred" : "Traded";
 
     private void DrawItemList()
     {
@@ -218,7 +219,9 @@ public sealed partial class DashboardWindow
         ImGui.TextUnformatted(rule?.ItemName ?? KnownName(chosenItem));
         ImGui.SameLine();
         ImGui.TextColored(Ui.Muted, $"#{chosenItem}");
-        if (rule is not null)
+        if (rule is { Steady: true })
+            DrawSteadyLine(rule);
+        else if (rule is not null)
             DrawTrading(rule);
         DrawItemPricing();
         ImGui.PopID();
@@ -275,6 +278,29 @@ public sealed partial class DashboardWindow
             }
             ImGui.EndTable();
         }
+        DrawRemoval(rule);
+    }
+
+    /// <summary>A line the daily look keeps. Its numbers are not for editing: they would be replaced at the next look.</summary>
+    private void DrawSteadyLine(ProcurementRule rule)
+    {
+        Ui.Wrapped(rule.LiquidateOnly
+            ? "Found as a steady seller, and no longer one. What you hold of it is sold, and no more is bought."
+            : $"Found as a steady seller. One listing of it is planned to sell for {Ui.Gil(rule.PlanPrice)} gil a unit, and about " +
+              $"{rule.LastObservedSalesPerDay:0.#} a day sell at home. The daily look keeps this up to date.", Ui.Muted);
+        if (ImGui.Button("Make it a line of your own"))
+        {
+            itemMessage = marketDiscovery.Trade(new(rule.ItemId, rule.ItemName, rule.IsHighQualityOnly(), string.Empty, rule.LastObservedSalesPerDay, 0, 0,
+                rule.PlanPrice, string.Empty, string.Empty, PriceSource.Universalis, now));
+            itemRowsAt = default;
+        }
+        Ui.Tip("Trades it under your ordinary limits, and lets you change them here.");
+        ImGui.SameLine();
+        DrawRemoval(rule);
+    }
+
+    private void DrawRemoval(ProcurementRule rule)
+    {
         ImGui.BeginDisabled(!ImGui.GetIO().KeyCtrl);
         if (ImGui.Button("Take it off the list"))
         {

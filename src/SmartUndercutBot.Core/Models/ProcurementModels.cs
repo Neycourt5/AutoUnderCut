@@ -193,8 +193,10 @@ public sealed class ProcurementRule
     public uint PlanPrice { get; set; }
     // When that was judged. A plan price a few days old is not bought on any more.
     public DateTimeOffset? PlanPriceAt { get; set; }
-    // A method: a property would end up in the saved file.
+    // Methods: a property would end up in the saved file.
     public bool IsHighQualityOnly() => RequireHighQuality;
+    // One piece a listing: it does not stack, or buyers of a steady line take one at a time.
+    public bool IsSoldSingly() => TargetStackSize <= 1 || Steady && ListingStackSize == 1;
     public ProcurementRule Clone() => (ProcurementRule)MemberwiseClone();
 }
 

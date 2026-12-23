@@ -112,6 +112,53 @@ public sealed class SteadyGoodsServiceTests : IDisposable
         Assert.Contains(log.Messages, x => x.Contains("Only sold from now on: Steady Mount"));
     }
 
+    [Fact]
+    public async Task ALineIsListedInTheSizeItsBuyersTake()
+    {
+        market.CheapestDish = 2_000;
+        using var service = Service();
+        await Run(service);
+
+        var rules = config.Current.ProcurementRules.Where(x => x.Steady).ToDictionary(x => x.ItemId);
+        // Thirty portions at a time, and bought in lots of up to a full stack.
+        Assert.Equal((30, 99, false), (rules[Dish].ListingStackSize, rules[Dish].TargetStackSize, rules[Dish].IsSoldSingly()));
+        Assert.Equal((1, 1, true), (rules[Mount].ListingStackSize, rules[Mount].TargetStackSize, rules[Mount].IsSoldSingly()));
+    }
+
+    [Fact]
+    public async Task WhatBringsTooLittleADayIsNotLookedFor()
+    {
+        // Six mounts a week, a fifth of them ours: 45,000 gil a day.
+        config.Current.ProcurementMinimumProfitPerSaleSlot = 460_000;
+        using var service = Service();
+        await Run(service);
+        Assert.DoesNotContain(config.Current.ProcurementRules, x => x.Steady);
+
+        config.Current.ProcurementMinimumProfitPerSaleSlot = 440_000;
+        clock.Advance(TimeSpan.FromMinutes(61));
+        await Run(service);
+        Assert.Single(config.Current.ProcurementRules, x => x.Steady);
+    }
+
+    [Fact]
+    public async Task ALineThePlayerSwitchedOffStaysOff()
+    {
+        using var service = Service();
+        await Run(service);
+        var rule = Assert.Single(config.Current.ProcurementRules, x => x.Steady);
+        rule.Enabled = false;
+
+        clock.Advance(TimeSpan.FromMinutes(61));
+        await Run(service);
+        market.CheapestMount = 450_000; // cheap nowhere any more, and none of it is held
+        clock.Advance(TimeSpan.FromMinutes(61));
+        await Run(service);
+
+        Assert.Same(rule, Assert.Single(config.Current.ProcurementRules, x => x.Steady));
+        Assert.Equal((false, false), (rule.Enabled, rule.LiquidateOnly));
+        Assert.False(config.Current.MayBuy(rule, clock.GetUtcNow()));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -259,6 +306,7 @@ public sealed class SteadyGoodsServiceTests : IDisposable
         public bool Down { get; set; }
         public bool DishInNormalQuality { get; set; }
         public uint CheapestMount { get; set; } = 200_000;
+        public uint CheapestDish { get; set; } = 4_500;
         public Func<int, uint> MountPrice { get; set; } = _ => 500_000;
 
         public Task<JsonDocument?> RegionListingsAsync(IReadOnlyList<uint> itemIds, string region, bool highQuality, int listings, CancellationToken token) =>
@@ -281,8 +329,8 @@ public sealed class SteadyGoodsServiceTests : IDisposable
                 results = itemIds.Select(id => id switch
                 {
                     Quiet => new { itemId = id, nq = Side(500_000, 0.1m, 100_000), hq = new object() },
-                    Dish when !DishInNormalQuality => new { itemId = id, nq = new object(), hq = Side(5_000, 90m, 4_500) },
-                    Dish => new { itemId = id, nq = Side(5_000, 90m, 4_500), hq = new object() },
+                    Dish when !DishInNormalQuality => new { itemId = id, nq = new object(), hq = Side(5_000, 90m, CheapestDish) },
+                    Dish => new { itemId = id, nq = Side(5_000, 90m, CheapestDish), hq = new object() },
                     _ => new { itemId = id, nq = Side(500_000, 0.9m, CheapestMount), hq = new object() },
                 }).ToArray(),
             });

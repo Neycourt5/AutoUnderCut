@@ -87,6 +87,19 @@ public sealed class StockOverviewTests
     }
 
     [Fact]
+    public void WhatSellingBelowCostWouldBringLeavesTheRestOut()
+    {
+        var stock = StockOverview.Build(Held((Potion, 100), (Food, 100), (77, 10)),
+            [new(Potion, "Potion", true, 100, 100, 350_000, Now), new(Food, "Food", true, 100, 100, 50_000, Now)],
+            [Listing(0, Potion, 100, 2_000), Listing(1, Food, 100, 1_000), Listing(2, 77, 10, 5_000)],
+            [], [], (_, _) => 0m, Now);
+
+        // The potions cost 350,000 and bring 190,000. The food earns, and what 77 cost is unknown.
+        Assert.Equal((190_000UL, 160_000UL), StockOverview.BelowCost(stock));
+        Assert.Equal((0UL, 0UL), StockOverview.BelowCost([]));
+    }
+
+    [Fact]
     public void OneDayCountsProfitLikeAnyLongerPeriod()
     {
         var books = new TradeLedger(null, TimeZoneInfo.Utc);

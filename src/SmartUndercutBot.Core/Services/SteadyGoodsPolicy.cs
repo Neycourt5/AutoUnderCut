@@ -11,9 +11,11 @@ public sealed record HomeSale(uint PricePerUnit, uint Quantity, DateTimeOffset S
 /// <param name="UnitsPerDay">Units everybody together sells a day, over the last two weeks.</param>
 /// <param name="Sales">Sales in the last two weeks.</param>
 /// <param name="WeeksHeld">How many of the last four weeks sold at about the plan price or better.</param>
+/// <param name="ListingUnits">Units one listing should hold, from what its buyers took at a time.</param>
+/// <param name="ServedPerDay">Units a day bought by somebody who would take a listing of that size.</param>
 public sealed record SteadyMarket(
     uint PlanPrice, decimal UnitsPerDay, int Sales, int Buyers, decimal LargestBuyerPercent, int WeeksHeld,
-    DateTimeOffset LastSaleAt);
+    DateTimeOffset LastSaleAt, int ListingUnits = 1, decimal ServedPerDay = 0m);
 
 /// <summary>A steady market as it was judged, with what is needed to trade it.</summary>
 public sealed record SteadyGood(
@@ -89,10 +91,12 @@ public static class SteadyGoodsPolicy
         var ordered = weeks.Where(x => x > 0).Order().ToArray();
         var plan = Math.Min(UnitPriceAt(recent, 0.3m), ordered[(ordered.Length - 1) / 4]);
 
+        var days = (decimal)Recent.TotalDays;
         var units = recent.Sum(x => (decimal)x.Quantity);
         var buyers = recent.GroupBy(x => x.Buyer, StringComparer.Ordinal).Select(x => x.Sum(y => (decimal)y.Quantity)).ToArray();
-        var market = new SteadyMarket(plan, units / (decimal)Recent.TotalDays, recent.Length, buyers.Length,
-            buyers.Max() * 100m / units, weeks.Take(4).Count(x => x >= plan * WeekHeldAt), sales[^1].SoldAt);
+        var (listing, served) = ListingSizePolicy.BestSize(ListingSizePolicy.CountSizes(recent.Select(x => x.Quantity)), days);
+        var market = new SteadyMarket(plan, units / days, recent.Length, buyers.Length, buyers.Max() * 100m / units,
+            weeks.Take(4).Count(x => x >= plan * WeekHeldAt), sales[^1].SoldAt, listing, served);
 
         if ((ulong)plan * (ulong)Math.Clamp(stackSize, 1, ListingSizePolicy.GameMaximum) < MinimumStackValue)
             return new(market, $"worth under {MinimumStackValue:N0} gil a listing");
@@ -109,8 +113,8 @@ public static class SteadyGoodsPolicy
     }
 
     /// <summary>The share of the sales to count on before our own listings have shown one.</summary>
-    public static decimal ExpectedShare(int stackSize, decimal assumed) =>
-        stackSize <= 1 ? Math.Min(assumed, SingleGoodsShare) : assumed;
+    public static decimal ExpectedShare(bool soldSingly, decimal assumed) =>
+        soldSingly ? Math.Min(assumed, SingleGoodsShare) : assumed;
 
     /// <summary>
     /// Whether the sales are worth reading, from the world's average price and pace alone. Those
@@ -122,7 +126,8 @@ public static class SteadyGoodsPolicy
 
     /// <summary>
     /// Profit a day when bought at this price elsewhere, or zero when that is not cheap enough.
-    /// Only puts one market before another; every purchase is judged again on its own.
+    /// Only buyers who would take a listing of ours count. It puts one market before another;
+    /// every purchase is judged again on its own.
     /// </summary>
     public static decimal GilPerDay(SteadyGood good, uint cheapestElsewhere, FeeModel fees, decimal requiredRoiPercent, decimal assumedShare)
     {
@@ -133,15 +138,22 @@ public static class SteadyGoodsPolicy
         var cost = (decimal)fees.LandedUnitCost(cheapestElsewhere);
         var profit = fees.NetUnitProceeds(good.Market.PlanPrice) - cost;
         return profit <= 0 || profit * 100m < cost * requiredRoiPercent
-            ? 0m : profit * good.Market.UnitsPerDay * ExpectedShare(good.StackSize, assumedShare);
+            ? 0m : profit * good.Market.ServedPerDay * ExpectedShare(good.Market.ListingUnits <= 1, assumedShare);
     }
 
     /// <summary>
-    /// Lots to hold at once, listed and in the bags: one on sale, and one to follow it where
-    /// buyers come often enough.
+    /// The least a line must bring a day to be worth looking for: no lot of anything less earns
+    /// the profit asked of one within the days a first lot may take.
     /// </summary>
-    public static int MaximumLots(int stackSize, decimal unitsPerDay) =>
-        stackSize > 1 || unitsPerDay > SpareAboveUnitsPerDay ? 2 : 1;
+    public static decimal MinimumGilPerDay(uint minimumProfitPerLot) =>
+        minimumProfitPerLot / InventoryCoveragePolicy.FirstLotMaximumDays;
+
+    /// <summary>
+    /// How many listings' worth to hold at once, on sale and in the bags: one, and one to follow
+    /// it where buyers take several at a time or come often enough.
+    /// </summary>
+    public static int MaximumListingsHeld(bool soldSingly, decimal unitsPerDay) =>
+        !soldSingly || unitsPerDay > SpareAboveUnitsPerDay ? 2 : 1;
 
     /// <summary>The price below which this part of the units was sold; zero without any.</summary>
     private static uint UnitPriceAt(IEnumerable<HomeSale> sales, decimal part)

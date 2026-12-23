@@ -337,6 +337,19 @@ public sealed class Configuration : IPluginConfiguration
 
     public bool IsTakingTheLoss(uint itemId, bool highQuality) => TakingTheLoss.ContainsKey(QualityKey(itemId, highQuality));
 
+    /// <summary>
+    /// Sell what is held of an item for whatever the market pays, from the next check on, or stop
+    /// doing so. None of it is bought until it is gone.
+    /// </summary>
+    /// <param name="since">When that was chosen; null to go back to the usual limits.</param>
+    public void TakeTheLoss(uint itemId, bool highQuality, DateTimeOffset? since)
+    {
+        if (since is { } chosen)
+            TakingTheLoss[QualityKey(itemId, highQuality)] = chosen;
+        else
+            TakingTheLoss.Remove(QualityKey(itemId, highQuality));
+    }
+
     public bool IsTakingTheLoss(uint itemId) => IsTakingTheLoss(itemId, true) || IsTakingTheLoss(itemId, false);
 
     /// <summary>Whether a line may be bought at all now. Price, demand and room are judged later.</summary>

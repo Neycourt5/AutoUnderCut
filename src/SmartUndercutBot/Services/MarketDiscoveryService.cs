@@ -231,6 +231,7 @@ public sealed class MarketDiscoveryService : IDisposable
             existing.LiquidateOnly = false;
             existing.Enabled = true;
             existing.DiscoveredAutomatically = existing.Steady = false;
+            (existing.PlanPrice, existing.PlanPriceAt) = (0, null);
             existing.TargetStackSize = rule.TargetStackSize;
             existing.ListingStackSize = rule.ListingStackSize;
             existing.ListByValue = rule.ListByValue;

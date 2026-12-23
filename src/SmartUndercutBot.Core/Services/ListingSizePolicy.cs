@@ -58,6 +58,10 @@ public static class ListingSizePolicy
         // Gear and the like do not stack: they are bought and sold one at a time.
         if (rule.TargetStackSize == 1)
             return 1;
+        // A steady line has its size from two weeks of its own sales. The last few days of a
+        // slow market show too few buyers to go by, and one of them can be the odd one.
+        if (rule is { Steady: true, ListingStackSize: > 0 })
+            return chosen;
         var least = rule.ListingStackSize > 0 ? chosen : 1;
         if (unitPrice == 0)
             return rule.ListingStackSize > 0 ? chosen : Math.Min(chosen, SizeWithoutAPrice);
@@ -105,6 +109,28 @@ public static class ListingSizePolicy
     }
 
     /// <summary>
+    /// The size in which one listing at a time sells the most units, and how many units a day
+    /// its buyers take. Somebody who took half of it or more counts, with what they took.
+    /// Somebody who takes one piece does not take two: that is twice the gil.
+    /// </summary>
+    public static (int Units, decimal PerDay) BestSize(IReadOnlyCollection<PurchaseSize> purchases, decimal days)
+    {
+        ArgumentNullException.ThrowIfNull(purchases);
+        if (purchases.Count == 0 || days <= 0)
+            return (1, 0m);
+        var best = 1;
+        var most = purchases.Sum(x => (decimal)x.Sales);
+        var largest = LargestWanted(purchases, days);
+        for (var size = 2; size <= largest; size++)
+        {
+            var units = purchases.Where(x => x.Units > 1 && x.Units * 2 >= size).Sum(x => (decimal)Math.Min(x.Units, size) * x.Sales);
+            if (units > most)
+                (best, most) = (size, units);
+        }
+        return (best, most / days);
+    }
+
+    /// <summary>
     /// The part of a market's units bought by somebody who would take a listing this
     /// large. The rest is demand we do not serve: thirteen dyes a day sold in ones and
     /// twos are no market for a listing of twenty. One when nothing is known.
@@ -127,7 +153,7 @@ public static class ListingSizePolicy
     {
         ArgumentNullException.ThrowIfNull(rule);
         if (rule.Steady)
-            assumed = SteadyGoodsPolicy.ExpectedShare(rule.TargetStackSize, assumed);
+            assumed = SteadyGoodsPolicy.ExpectedShare(rule.IsSoldSingly(), assumed);
         return rule.PreferredStock || rule.Consumable ? assumed : Math.Clamp(
             assumed * DemandShare(purchases, listingUnits), Math.Min(assumed, CaptureShareEstimator.MinimumShare), assumed);
     }
