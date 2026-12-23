@@ -3242,7 +3242,8 @@ public sealed partial class ProcurementController : IDisposable
         // Sale-only dyes, materia and ethers can produce hundreds of small future
         // listings. They occupy real inventory slots but are not the trading
         // buffer and must not reserve every investment opportunity.
-        var rules = config.ProcurementRules.Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly)
+        // A steady line that is only sold off any more still takes its listing.
+        var rules = config.ProcurementRules.Where(x => x.Enabled && x.ItemId != 0 && (!x.LiquidateOnly || x.Steady))
             .DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId);
         var pending = ledger.Snapshot().Where(x => x.PendingQuantity > 0 &&
             (rules.ContainsKey(x.ItemId) || (!x.IsBagStock && !config.ProcurementRules.Any(r => r.ItemId == x.ItemId && r.LiquidateOnly))))

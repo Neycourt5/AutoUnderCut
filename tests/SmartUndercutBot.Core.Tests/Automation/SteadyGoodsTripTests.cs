@@ -60,21 +60,29 @@ public sealed class SteadyGoodsTripTests
     }
 
     [Theory]
-    [InlineData(14, 0, 1)]
-    [InlineData(15, 0, 0)]
+    [InlineData(14, 0, 0, 1)]
+    [InlineData(15, 0, 0, 0)]
+    // Bought and not listed yet, of lines that have stopped passing meanwhile.
+    [InlineData(10, 4, 0, 1)]
+    [InlineData(10, 5, 0, 0)]
     // More stock than sale slots, waiting in the bags, makes no room for more of them.
-    [InlineData(14, 60, 1)]
-    [InlineData(15, 60, 0)]
-    public void WhatIsHeldCountsTowardsTheListingsOfSteadyGoods(int alreadyListed, int otherListings, int bought)
+    [InlineData(14, 0, 60, 1)]
+    [InlineData(15, 0, 60, 0)]
+    public void WhatIsHeldCountsTowardsTheListingsOfSteadyGoods(int alreadyListed, int waiting, int otherListings, int bought)
     {
         using var run = Trading();
         run.Config.Current.ContinueShoppingWhenStocked = true;
         run.Config.Current.MatchSaleSlotsToRetainers = false;
         run.Config.Current.ProcurementTargetSaleSlots = 60;
-        var held = Enumerable.Range(200, alreadyListed).Select(x => (uint)x).ToArray();
+        var held = Enumerable.Range(200, alreadyListed + waiting).Select(x => (uint)x).ToArray();
         foreach (var item in held)
+        {
             run.Config.Current.ProcurementRules.Add(new() { ItemId = item, ItemName = $"Held {item}", Steady = true, LiquidateOnly = true, TargetStackSize = 1 });
-        run.Repricing.ListedStock = held.Select(x => new StockExposure(x, false, 1, 1)).ToArray();
+            run.Config.Current.PerItemRules[item] = new() { CostBasis = 1, CostBasisUnits = 1 };
+        }
+        run.Repricing.ListedStock = held.Take(alreadyListed).Select(x => new StockExposure(x, false, 1, 1)).ToArray();
+        foreach (var item in held.Skip(alreadyListed))
+            run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, (ushort)(item - 100), item, $"Held {item}", 1, false, 1));
         for (var i = 0; i < otherListings; i++)
         {
             var item = (uint)(300 + i);
@@ -83,7 +91,7 @@ public sealed class SteadyGoodsTripTests
         }
 
         var summary = run.Controller.PortfolioSummary;
-        Assert.Equal((alreadyListed, 15), (summary.SteadySlots, summary.SteadyCap));
+        Assert.Equal((alreadyListed + waiting, 15), (summary.SteadySlots, summary.SteadyCap));
         Assert.Equal(otherListings, summary.CoreSlots + summary.SecondarySlots + summary.OpportunisticSlots);
         Complete(run);
         Assert.Equal(bought, run.Game.Bought.Count(x => x.Item == Mount));
