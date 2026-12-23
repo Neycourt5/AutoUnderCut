@@ -37,7 +37,8 @@ public sealed record CuratedBagStock(
     int SlotsLeft,
     ulong UnitsListed,
     bool FullStacksOnly,
-    bool SellOff);
+    bool SellOff,
+    bool ListsLeftovers);
 
 public sealed class BagListingController : IDisposable
 {
@@ -385,7 +386,7 @@ public sealed class BagListingController : IDisposable
                 stock.SlotsLeft, target.Value,
                 market is null ? 0m : SalesVelocityPolicy.DailyUnits(market, stock.IsHighQuality) *
                     procurement.CaptureShareFor(stock.ItemId, stock.IsHighQuality),
-                stock.UnitsListed, stock.FullStacksOnly, stock.SellOff));
+                stock.UnitsListed, stock.FullStacksOnly, stock.ListsLeftovers));
         }
 
         var queuedStacks = 0;
@@ -467,7 +468,7 @@ public sealed class BagListingController : IDisposable
                 var eligible = ResaleStockPolicy.CanListFromBags(buyRule, group.Key.ItemName, group.Key.IsHighQuality);
                 var reserve = ResaleStockPolicy.BagReserve(buyRule, group.Key.ItemName,
                     (uint)configuration.Current.BagListingReservePerItem);
-                var fullStacks = ResaleStockPolicy.IsCuratedConsumable(group.Key.ItemName);
+                var fullStacks = ResaleStockPolicy.IsCuratedConsumable(group.Key.ItemName) && buyRule?.Steady != true;
                 var key = (group.Key.ItemId, group.Key.IsHighQuality);
                 // The size its buyers take, raised until a listing is worth its slot. It has
                 // to be the final size here: the units that may go up follow from it.
@@ -501,7 +502,7 @@ public sealed class BagListingController : IDisposable
                     group.Key.IsHighQuality, stackSize, eligible, group.Count(),
                     group.Select(x => x.Quantity).ToArray(), eligible ? surplus : 0, slotLimit,
                     listedStock.Where(x => x.IsHighQuality == group.Key.IsHighQuality).Aggregate(0UL, (sum, x) => sum + x.Quantity),
-                    fullStacks, buyRule?.LiquidateOnly == true);
+                    fullStacks, buyRule?.LiquidateOnly == true, ResaleStockPolicy.ListsLeftovers(buyRule));
             })
             .OrderBy(x => x.ItemName, StringComparer.OrdinalIgnoreCase)
             .ToArray();

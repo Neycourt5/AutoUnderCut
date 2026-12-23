@@ -3056,10 +3056,12 @@ public sealed partial class ProcurementController : IDisposable
             configuration.Save();
     }
 
-    // Of steady goods only what was bought is ever sold, and with another character than the one
-    // whose purchases are on record that cannot be told.
+    // Of steady goods only what was bought is ever sold. That cannot be told for another character
+    // than the one whose purchases are on record, nor without knowing what every retainer has listed.
+    private bool TellsBoughtFromFound => OwnsPositionCosts && configuration.Current.ProcessAllRetainers;
+
     private bool MayBuy(ProcurementRule rule) => configuration.Current.MayBuy(rule, timeProvider.GetUtcNow()) &&
-        (!rule.Steady || OwnsPositionCosts);
+        (!rule.Steady || TellsBoughtFromFound);
 
     /// <summary>Whether any of an item is listed, waits to be, or was bought and is not known to be gone.</summary>
     public bool Holds(uint itemId) =>
@@ -3073,7 +3075,7 @@ public sealed partial class ProcurementController : IDisposable
     /// </summary>
     internal uint BoughtUnitsNotListed(uint itemId)
     {
-        if (!OwnsPositionCosts || !configuration.Current.PerItemRules.TryGetValue(itemId, out var rule) || rule is null)
+        if (!TellsBoughtFromFound || !configuration.Current.PerItemRules.TryGetValue(itemId, out var rule) || rule is null)
             return 0;
         var line = configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == itemId);
         var listed = repricing.ListedStock.Where(x => x.ItemId == itemId && IsOfTheLine(line, x.IsHighQuality)).Sum(x => (long)x.Quantity);
@@ -3106,7 +3108,7 @@ public sealed partial class ProcurementController : IDisposable
 
     // The tracked costs are one set for the whole settings file. Another character's
     // empty bags must neither clear them nor pull their average down.
-    private bool OwnsPositionCosts => configuration.Current.PositionCostCharacter == 0 ||
+    internal bool OwnsPositionCosts => configuration.Current.PositionCostCharacter == 0 ||
         characterId?.Invoke() is null or 0 || configuration.Current.PositionCostCharacter == characterId();
 
     /// <summary>

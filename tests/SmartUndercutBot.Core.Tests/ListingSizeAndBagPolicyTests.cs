@@ -169,6 +169,20 @@ public sealed class ListingSizeAndBagPolicyTests
     }
 
     [Fact]
+    public void TheRestOfASteadyLotFollowsAsSoonAsItsListingIsGone()
+    {
+        // Thirty were bought for listings of twenty. Nothing new is bought before all of them are gone.
+        BagListings Choose(ProcurementRule rule, int slotsLeft) => Assert.Single(BagListingPolicy.Choose(
+            [Line(1, 10, 20, slotsLeft: slotsLeft, sellOff: ResaleStockPolicy.ListsLeftovers(rule))], freeSlots: 1));
+
+        Assert.Equal((0, 0u), (Choose(new() { ItemId = 1, Steady = true }, 0) is var waiting ? waiting.Listings : -1, waiting.Units));
+        Assert.Equal((1, 10u), (Choose(new() { ItemId = 1, Steady = true }, 1) is var follows ? follows.Listings : -1, follows.Units));
+        // Any other line waits for more of it to come.
+        Assert.Equal((0, 0u), (Choose(new() { ItemId = 1 }, 1) is var ordinary ? ordinary.Listings : -1, ordinary.Units));
+        Assert.False(ResaleStockPolicy.ListsLeftovers(null));
+    }
+
+    [Fact]
     public void AListingComesOutOfOneBagSlot()
     {
         // Sixty units in three slots of twenty make three listings of twenty, not one of sixty.

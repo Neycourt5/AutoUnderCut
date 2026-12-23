@@ -297,6 +297,13 @@ public sealed class StuckStockAndRaiseTests
             StuckStockPolicy.Default, null, Now, PriceRaisePolicy.Default));
         Assert.Equal((PriceDecisionKind.NoChange, false), (decision.Kind, decision.MarketBelowCost));
         Assert.Equal("Only a few units are as cheap, and those will sell on their own.", decision.Reason);
+
+        // At 2,200 it does ask too little, but it recently sold for 1,500 and cannot go up from there.
+        board = new(1, Now, [Competitor(2_100, 1), Competitor(2_900, 50)], 1_500, AbsorbableUnits: 1m, HistoricalMedianHighQuality: 1_500);
+        decision = service.Evaluate(new(Listing(2_200), board, Popcorn(), new HashSet<ulong> { 10 }, Fees,
+            StuckStockPolicy.Default, null, Now, PriceRaisePolicy.Default));
+        Assert.Equal((PriceDecisionKind.NoChange, 2_256u), (decision.Kind, decision.EffectiveFloor));
+        Assert.Equal("It asks less than its lowest price (2,256), but its recent sales do not allow a higher one.", decision.Reason);
     }
 
     private PriceDecision Evaluate(RetainerListing listing, MarketSnapshot board, PricingRule rule,

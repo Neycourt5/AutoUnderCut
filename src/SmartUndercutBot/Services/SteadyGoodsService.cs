@@ -44,6 +44,7 @@ public sealed class SteadyGoodsService : IDisposable
     private readonly Func<bool> mayChangeLines;
     private readonly Func<uint, bool> isHeld;
     private readonly Func<decimal>? gilForATrip;
+    private readonly Func<bool> tradesThem;
     private readonly AutomationLog log;
     private readonly TimeProvider time;
     private readonly Func<TimeSpan, CancellationToken, Task> pause;
@@ -54,6 +55,8 @@ public sealed class SteadyGoodsService : IDisposable
     private bool disposed;
     private SteadyGoodsData data = new();
     private long revision;
+    private int logins;
+    private string status = "Not looked yet.";
     private IReadOnlyList<SteadyOffer>? found;
     private DateTimeOffset nextLook = DateTimeOffset.MinValue;
     private DateTimeOffset nextOffers = DateTimeOffset.MinValue;
@@ -73,7 +76,8 @@ public sealed class SteadyGoodsService : IDisposable
         AutomationLog log,
         TimeProvider? timeProvider = null,
         Func<TimeSpan, CancellationToken, Task>? pause = null,
-        Func<decimal>? gilForATrip = null)
+        Func<decimal>? gilForATrip = null,
+        Func<bool>? tradesThem = null)
     {
         this.source = source;
         this.configuration = configuration;
@@ -85,6 +89,7 @@ public sealed class SteadyGoodsService : IDisposable
         this.mayChangeLines = mayChangeLines;
         this.isHeld = isHeld;
         this.gilForATrip = gilForATrip;
+        this.tradesThem = tradesThem ?? (() => true);
         this.log = log;
         time = timeProvider ?? TimeProvider.System;
         this.pause = pause ?? ((wait, token) => Task.Delay(wait, time, token));
@@ -98,7 +103,10 @@ public sealed class SteadyGoodsService : IDisposable
 
     /// <summary>The ones cheap enough somewhere to buy, best first, from the last hourly look.</summary>
     public IReadOnlyList<SteadyOffer> Offers { get; private set; } = [];
-    public string Status { get; private set; } = "Not looked yet.";
+
+    /// <summary>Whether that look was made at all since this character logged in.</summary>
+    public bool OffersKnown { get; private set; }
+    public string Status => tradesThem() ? status : "Only the character whose purchases are on record trades these.";
     public bool IsLooking { get { lock (sync) return running is { IsCompleted: false }; } }
 
     /// <summary>Called on every frame. Starts what is due and takes over what is finished.</summary>
@@ -106,10 +114,16 @@ public sealed class SteadyGoodsService : IDisposable
     {
         if (file.CharacterChanged)
             LoadCharacter();
-        TakeOver();
+        // All characters share the lines. One whose purchases are not the ones on record can
+        // neither buy nor sell any of them, and leaves them as they are.
+        var trades = tradesThem();
+        if (trades)
+            TakeOver();
         if (file.Character == 0)
             return;
         file.SaveWhenDue(Volatile.Read(ref revision), Copy);
+        if (!trades)
+            return;
         var config = configuration.Current;
         var now = time.GetUtcNow();
         if (!config.MayBuySteadyGoods(now) || IsLooking || homeWorld() is not { Length: > 0 } home)
@@ -118,7 +132,7 @@ public sealed class SteadyGoodsService : IDisposable
         if (!look && (now < nextOffers || Goods.Count == 0))
             return;
         // Everything read from the settings is read here, on the framework thread.
-        var request = new Request(home, config.BuyHighQualityOnly, config.Fees, config.ProcurementCaptureSharePercent / 100m, config.EconomicPolicy,
+        var request = new Request(logins, home, config.BuyHighQualityOnly, config.Fees, config.ProcurementCaptureSharePercent / 100m, config.EconomicPolicy,
             SteadyGoodsPolicy.MinimumGilPerDay(config.ProcurementMinimumProfitPerSaleSlot), gilForATrip?.Invoke() ?? decimal.MaxValue,
             config.ProcurementRules.Where(x => x.ItemId != 0 && !x.Steady).Select(x => x.ItemId).Concat(config.DismissedDiscoveries).ToHashSet(),
             regions().Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
@@ -129,8 +143,16 @@ public sealed class SteadyGoodsService : IDisposable
             running = Task.Run(() => RunAsync(request, look, stopping.Token));
     }
 
-    private sealed record Request(string Home, bool HighQualityOnly, FeeModel Fees, decimal Share, ProcurementEconomicPolicy Margins,
+    private sealed record Request(int Login, string Home, bool HighQualityOnly, FeeModel Fees, decimal Share, ProcurementEconomicPolicy Margins,
         decimal LeastPerDay, decimal Gil, IReadOnlySet<uint> NotThese, IReadOnlyList<string> Regions);
+
+    /// <summary>Somebody else may have logged in since a look began. What it finds is not theirs.</summary>
+    private void Report(Request request, string text)
+    {
+        lock (sync)
+            if (request.Login == logins)
+                status = text;
+    }
 
     private async Task RunAsync(Request request, bool look, CancellationToken token)
     {
@@ -143,19 +165,19 @@ public sealed class SteadyGoodsService : IDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
-            Status = "The last look failed and is repeated within the hour.";
+            Report(request, "The last look failed and is repeated within the hour.");
             log.Add(AutomationLogLevel.Warning, $"STEADY GOODS: the look failed: {ex.Message}");
         }
     }
 
-    /// <summary>The daily look at everything. False when too little of it was answered to go by.</summary>
+    /// <summary>The daily look at everything. False when too little of it was answered to go by, or nobody waits for it any more.</summary>
     private async Task<bool> LookAsync(Request request, CancellationToken token)
     {
         var started = time.GetUtcNow();
         var facts = tradeable().Where(x => !request.NotThese.Contains(x)).Select(lookup).OfType<MarketItemFacts>()
             .Where(x => x is { IsTradable: true, IsUnique: false } && !ResaleStockPolicy.IsTomeMaterial(x.Name))
             .DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId);
-        Status = $"Looking through {facts.Count:N0} items.";
+        Report(request, $"Looking through {facts.Count:N0} items.");
         var promising = new List<uint>();
         var unread = new HashSet<uint>();
         var unanswered = 0;
@@ -175,8 +197,8 @@ public sealed class SteadyGoodsService : IDisposable
                     .Select(x => x.Key.ItemId).Distinct());
             if (IsBadHour(unanswered, batches.Length))
             {
-                Status = "Universalis did not answer; the look is repeated within the hour.";
-                log.Add(AutomationLogLevel.Warning, $"STEADY GOODS: {Status}");
+                Report(request, "Universalis did not answer; the look is repeated within the hour.");
+                log.Add(AutomationLogLevel.Warning, "STEADY GOODS: Universalis did not answer; the look is repeated within the hour.");
                 return false;
             }
             await pause(BetweenRequests, token).ConfigureAwait(false);
@@ -209,6 +231,8 @@ public sealed class SteadyGoodsService : IDisposable
         var complete = !IsBadHour(unanswered, batches.Length);
         lock (sync)
         {
+            if (request.Login != logins)
+                return false;
             // What could not be read today is taken from the last look, for as long as that may stand.
             var known = data.World.Equals(request.Home, StringComparison.OrdinalIgnoreCase) ? data : new();
             goods.AddRange(known.Goods.Where(x => unread.Contains(x.ItemId) && started - x.JudgedAt < SteadyGoodsPolicy.GoodFor));
@@ -262,7 +286,7 @@ public sealed class SteadyGoodsService : IDisposable
         // Dropping lines because a site was down would lose what is known about them.
         if (unanswered > 0)
         {
-            Status = $"{goods.Length:N0} steady goods known; where they are cheap went unanswered and is asked again within the hour.";
+            Report(request, $"{goods.Length:N0} steady goods known; where they are cheap went unanswered and is asked again within the hour.");
             return;
         }
         var offers = goods.Where(x => cheapest.ContainsKey((x.ItemId, x.IsHighQuality))).Select(x =>
@@ -274,8 +298,9 @@ public sealed class SteadyGoodsService : IDisposable
             // What there is not enough gil for would only take the place of what could be bought.
             .OrderByDescending(x => x.CostOfOne(request.Fees) <= request.Gil).ThenByDescending(x => x.GilPerDay).ToArray();
         lock (sync)
-            found = offers;
-        Status = $"{goods.Length:N0} steady goods known, {offers.Length:N0} of them cheap enough somewhere now.";
+            if (request.Login == logins)
+                found = offers;
+        Report(request, $"{goods.Length:N0} steady goods known, {offers.Length:N0} of them cheap enough somewhere now.");
     }
 
     /// <summary>The margin a trip will ask of it, so that no line is looked for that is then turned down.</summary>
@@ -305,6 +330,7 @@ public sealed class SteadyGoodsService : IDisposable
         lock (sync)
             found = null;
         Offers = offers;
+        OffersKnown = buying;
         var rules = config.ProcurementRules;
         var steady = buying ? Goods.DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId) : [];
         offers = offers.Take(MaximumLines).ToArray();
@@ -338,8 +364,13 @@ public sealed class SteadyGoodsService : IDisposable
                 rules.Add(rule = new() { ItemId = good.ItemId, Steady = true, ReserveHeldUnits = true, ListFromBags = true });
                 added.Add(good.ItemName);
             }
-            else if (rule.IsHighQualityOnly() != good.IsHighQuality && isHeld(rule.ItemId))
-                continue; // Sold in the other quality first.
+            else if (rule.IsHighQualityOnly() != good.IsHighQuality)
+            {
+                if (isHeld(rule.ItemId))
+                    continue; // Sold in the other quality first.
+                // What there is of this quality was none of the line until now, and is the player's.
+                (rule.ReserveHeldUnits, rule.OwnUnits) = (true, 0);
+            }
             changed |= Describe(rule, good);
         }
         foreach (var rule in rules.Where(x => x.Steady && !wanted.Contains(x.ItemId) && steady.ContainsKey(x.ItemId)))
@@ -388,10 +419,14 @@ public sealed class SteadyGoodsService : IDisposable
                 data = read ?? new();
                 data.World ??= string.Empty;
                 data.Goods.RemoveAll(x => x?.Market is null || x.ItemId == 0);
+                logins++;
+                found = null;
+                status = data.Goods.Count == 0 ? "Not looked yet." : $"{data.Goods.Count:N0} steady goods known; where they are cheap is looked up next.";
                 return revision;
             }
         });
         Offers = [];
+        OffersKnown = false;
         nextLook = nextOffers = time.GetUtcNow();
     }
 

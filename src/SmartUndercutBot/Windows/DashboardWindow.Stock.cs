@@ -101,12 +101,14 @@ public sealed partial class DashboardWindow
     {
         var name = Ui.Item(line.ItemName, line.IsHighQuality);
         if (configuration.Current.IsTakingTheLoss(line.ItemId, line.IsHighQuality))
-            return new("Stop", 2, null, $"{name} is sold for whatever the market pays, and not bought. Click to go back to the usual limits.",
+            return new("Stop", 2, null, $"{name} follows the cheapest rival down, whatever it cost, and is not bought. " +
+                "Only a price far below the recent sales is not followed. Click to go back to the usual limits.",
                 () => TakeTheLoss(line, name, false));
         var lowest = PositionCostPolicy.ClearancePrice(configuration.Current.GetEffectiveRule(line.ItemId));
         return line.Gain is < 0 and var loss
             ? new("Take the loss", 1, null, $"Sells {name} just under the cheapest rival from the next check on, whatever it cost: about " +
-                $"{Ui.Gil(line.WorthNow)} gil after fees, {Ui.Gil(-loss)} less than you paid. None of it is bought until it is gone." +
+                $"{Ui.Gil(line.CostedWorth)} gil after fees{(line.CostedUnits < line.Units ? $" for the {line.CostedUnits:N0} of known cost" : string.Empty)}, " +
+                $"{Ui.Gil(-loss)} less than you paid. None of it is bought until it is gone." +
                 (lowest > 1 ? $" It still never goes below the {lowest:N0} gil you set." : string.Empty), () => TakeTheLoss(line, name, true))
             : Cell.Unknown(line.Gain is null ? "Its cost is not on record, so no cost holds its price up." : "It sells for more than it cost.");
     }
@@ -213,7 +215,10 @@ public sealed partial class DashboardWindow
         else
         {
             ImGui.SetNextItemWidth(-1);
-            var changed = Ui.Whole("##keep", (int)Math.Min(item.ReservedQuantity, 9_999), 0, 9_999, string.Empty, out var keep);
+            var own = (int)Math.Min(rule.OwnUnits, 9_999);
+            var changed = Ui.Whole("##keep", (int)Math.Min(item.ReservedQuantity, 9_999), own, 9_999, string.Empty, out var keep);
+            if (own > 0)
+                Ui.Tip($"{own:N0} of these were not bought by the plugin. They are yours, and it never sells them.");
             if (changed)
                 rule.BagReserveQuantity = (uint)keep;
             else if (ImGui.IsItemClicked(ImGuiMouseButton.Right) && ResaleStockPolicy.IsCuratedConsumable(item.ItemName))

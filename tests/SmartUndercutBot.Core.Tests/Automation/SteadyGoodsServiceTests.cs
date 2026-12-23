@@ -20,6 +20,10 @@ public sealed class SteadyGoodsServiceTests : IDisposable
     private uint[] others = [];
     private bool onATrip;
     private decimal gil = 1_000_000;
+    private ulong character = 7;
+    private string home = "Siren";
+    private bool stockIsTheirs = true;
+    private Task? gate;
 
     public SteadyGoodsServiceTests()
     {
@@ -351,7 +355,83 @@ public sealed class SteadyGoodsServiceTests : IDisposable
         return rule;
     }
 
-    private SteadyGoodsService Service() => new(market, config, folder, () => 7, () => "Siren",
+    [Theory]
+    [InlineData("average Siren")]
+    [InlineData("sales Siren")]
+    [InlineData("average North-America")]
+    public async Task WhoeverLogsInDuringALookDoesNotGetWhatItFinds(string during)
+    {
+        var release = new TaskCompletionSource();
+        // The look stands still in the pause after this request.
+        market.Unanswered = call =>
+        {
+            if (call.StartsWith(during, StringComparison.Ordinal)) gate = release.Task;
+            return false;
+        };
+        using var service = Service();
+        Assert.False(service.OffersKnown);
+        service.Update();
+        for (var i = 0; i < 500 && gate is null; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+        Assert.True(service.IsLooking);
+
+        (character, home) = (8, "Cactuar");
+        service.Update();
+        release.SetResult();
+        for (var i = 0; i < 500 && service.IsLooking; i++) await Task.Delay(10, TestContext.Current.CancellationToken);
+        Assert.Empty(service.Goods);
+        Assert.Equal("Not looked yet.", service.Status);
+        service.Update();
+        Assert.False(service.OffersKnown);
+        Assert.DoesNotContain(config.Current.ProcurementRules, x => x.Steady);
+        // The look for this one is made right afterwards, on its own world.
+        await Run(service);
+        Assert.Contains(market.Calls, x => x.StartsWith("average Cactuar"));
+    }
+
+    [Fact]
+    public async Task ACharacterWhoseStockIsNotOnRecordLeavesTheLinesAlone()
+    {
+        market.CheapestDish = 2_000;
+        using var service = Service();
+        await Run(service);
+        held.Add(Mount);
+        var before = market.Calls.Count;
+
+        (character, home, stockIsTheirs) = (8, "Cactuar", false);
+        await Run(service);
+        Assert.Equal(before, market.Calls.Count);
+        Assert.Contains("Only the character", service.Status);
+        Assert.All(config.Current.ProcurementRules.Where(x => x.Steady), x => Assert.False(x.LiquidateOnly));
+
+        (character, home, stockIsTheirs) = (7, "Siren", true);
+        await Run(service);
+        Assert.Equal([Mount, Dish], config.Current.ProcurementRules.Where(x => x.Steady).Select(x => x.ItemId).Order());
+        Assert.Equal(2, service.Goods.Count);
+        Assert.True(service.OffersKnown);
+    }
+
+    [Fact]
+    public async Task WhatThePlayerHasOfTheOtherQualityIsKeptWhenALineChangesToIt()
+    {
+        market.CheapestDish = 2_000;
+        using var service = Service();
+        await Run(service);
+        var rule = Assert.Single(config.Current.ProcurementRules, x => x.Steady && x.ItemId == Dish);
+        // The shopper has read the bags since: three high-quality ones are the player's.
+        (rule.ReserveHeldUnits, rule.OwnUnits) = (false, 3);
+        Assert.False(ResaleStockPolicy.CanListFromBags(rule, rule.ItemName, false));
+
+        config.Current.BuyHighQualityOnly = false;
+        market.DishInNormalQuality = true;
+        clock.Advance(TimeSpan.FromHours(25));
+        await Run(service);
+        Assert.False(rule.RequireHighQuality);
+        // What there is of the normal quality is counted before any of it may go up.
+        Assert.Equal((true, 0u), (rule.ReserveHeldUnits, rule.OwnUnits));
+        Assert.False(ResaleStockPolicy.CanListFromBags(rule, rule.ItemName, false));
+    }
+
+    private SteadyGoodsService Service() => new(market, config, folder, () => character, () => home,
         () => [Mount, Quiet, Own, Hoarded, Dish, Stone, .. others], id => id switch
         {
             Mount => new(id, "Steady Mount", true, false, false, 1, "Mounts"),
@@ -362,7 +442,8 @@ public sealed class SteadyGoodsServiceTests : IDisposable
             Stone => new(id, ResaleStockPolicy.TomeMaterialNames[0], true, false, false, 999, "Reagents"),
             >= 1_000 and < 5_000 => new(id, $"Mount {id}", true, false, false, 1, "Mounts"),
             _ => null,
-        }, id => id == 63 ? "Gilgamesh" : null, () => ["North-America"], () => !onATrip, held.Contains, log, clock, (_, _) => Task.CompletedTask, () => gil);
+        }, id => id == 63 ? "Gilgamesh" : null, () => ["North-America"], () => !onATrip, held.Contains, log, clock,
+        (_, _) => gate ?? Task.CompletedTask, () => gil, () => stockIsTheirs);
 
     private static async Task Run(SteadyGoodsService service)
     {

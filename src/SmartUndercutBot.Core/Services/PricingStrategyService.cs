@@ -188,6 +188,8 @@ public sealed class PricingStrategyService : IPricingStrategyService
                Decision(PriceDecisionKind.NoChange, context.Listing, cheapest, floor,
                    context.Listing.CurrentPrice < cheapest ? "Already first in line."
                        : belowCost ? "It asks less than it cost, but its recent sales do not allow a higher price."
+                       : context.Listing.CurrentPrice < floor
+                           ? $"It asks less than its lowest price ({floor:N0}), but its recent sales do not allow a higher one."
                        : "Only a few units are as cheap, and those will sell on their own.", belowCost);
     }
 

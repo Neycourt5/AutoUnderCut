@@ -86,6 +86,7 @@ public sealed partial class ProcurementController
 
     private DateTimeOffset nextHeldStockCheck = DateTimeOffset.MinValue;
     private DateTimeOffset? slowGoodsSettledAt;
+    private readonly Dictionary<uint, long> slowGoodsSeen = [];
 
     /// <summary>
     /// A line the plugin added is not a permission to sell what the player already had of
@@ -116,14 +117,30 @@ public sealed partial class ProcurementController
                 rule.BagReserveQuantity = Math.Max(rule.BagReserveQuantity ?? 0, (uint)Math.Min(units, uint.MaxValue));
             log.Add(AutomationLogLevel.Information,
                 $"KEPT FOR YOU: the {units:N0} {rule.ItemName} already in your bags stay there. " +
-                "Lower the amount kept under Stock > In your bags to sell them too.");
+                (rule.Steady ? "Of these the plugin only ever sells what it bought itself."
+                    : "Lower the amount kept under Stock > In your bags to sell them too."));
         }
         // Slow goods are things a player also comes by while playing: a mount, a hairstyle.
-        // One more in the bags than the plugin bought is the player's own. Which ones it bought
-        // is only known of the character that did.
-        if (!IsActive && (!repricing.IsActive || repricing.IsWaitingForNextCheck) && repricing.LastKnownFreeSaleSlots.HasValue &&
-            OwnsPositionCosts)
+        // One more in the bags than the plugin bought is the player's own.
+        if (IsActive || repricing.IsActive && !repricing.IsWaitingForNextCheck || !TellsBoughtFromFound)
         {
+            slowGoodsSeen.Clear();
+        }
+        else if (!repricing.LastKnownFreeSaleSlots.HasValue)
+        {
+            // Until the retainers are read, what sold since the last time is not known, and a find
+            // would pass for it. But the plugin moves nothing yet: whatever comes in is the player's.
+            foreach (var rule in configuration.Current.ProcurementRules.Where(x => x.Steady))
+            {
+                var held = Held(rule);
+                if (slowGoodsSeen.TryGetValue(rule.ItemId, out var before) && held > before)
+                    changed |= KeepForThePlayer(rule, Math.Min(held, rule.OwnUnits + held - before));
+                slowGoodsSeen[rule.ItemId] = held;
+            }
+        }
+        else
+        {
+            slowGoodsSeen.Clear();
             // Every retainer was just read. What sold is settled first, or a piece the player
             // finds would pass for the one that is gone.
             if (slowGoodsSettledAt != repricing.LastFullCheckAt)
@@ -132,18 +149,22 @@ public sealed partial class ProcurementController
                 ReconcilePositionCosts(slowGoodsOnly: true);
             }
             foreach (var rule in configuration.Current.ProcurementRules.Where(x => x.Steady))
-            {
-                var own = (uint)Math.Clamp(Held(rule) - BoughtUnitsNotListed(rule.ItemId), 0L, uint.MaxValue);
-                if (own == rule.OwnUnits)
-                    continue;
-                if (own > rule.OwnUnits)
-                    log.Add(AutomationLogLevel.Information,
-                        $"KEPT FOR YOU: {own:N0} {rule.ItemName} in your bags were not bought by the plugin and stay there.");
-                rule.OwnUnits = own;
-                changed = true;
-            }
+                changed |= KeepForThePlayer(rule, Held(rule) - BoughtUnitsNotListed(rule.ItemId));
         }
         if (changed)
             configuration.Save();
+    }
+
+    /// <summary>Set how many of a steady line in the bags are the player's. True when that is another number than before.</summary>
+    private bool KeepForThePlayer(ProcurementRule rule, long units)
+    {
+        var own = (uint)Math.Clamp(units, 0L, uint.MaxValue);
+        if (own == rule.OwnUnits)
+            return false;
+        if (own > rule.OwnUnits)
+            log.Add(AutomationLogLevel.Information,
+                $"KEPT FOR YOU: {own:N0} {rule.ItemName} in your bags were not bought by the plugin and stay there.");
+        rule.OwnUnits = own;
+        return true;
     }
 }

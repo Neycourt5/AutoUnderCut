@@ -239,6 +239,7 @@ public static class PortfolioPolicy
             (int)decimal.Floor(capacity * Math.Clamp(gates.OpportunisticMaximumPercent, 0m, 100m) / 100m),
             capacity,
             steady,
-            (int)decimal.Floor(capacity * Math.Clamp(gates.SteadyMaximumPercent, 0m, 100m) / 100m));
+            // Of the sale slots alone: a steady line takes one, and full bags do not make more of them.
+            (int)decimal.Floor((capacitySlots > 0 ? capacitySlots : capacity) * Math.Clamp(gates.SteadyMaximumPercent, 0m, 100m) / 100m));
     }
 }

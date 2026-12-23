@@ -135,6 +135,12 @@ public static class ResaleStockPolicy
         rule?.Enabled != false && rule?.ReserveHeldUnits != true && (rule is null || QualityAllowed(rule, hq)) &&
         (rule?.ListFromBags ?? (hq && IsCuratedConsumable(name)));
 
+    /// <summary>
+    /// Whether what is left over goes up although it is less than a whole listing: of stock that
+    /// is being cleared, and of a steady line, which buys nothing new before all of it is gone.
+    /// </summary>
+    public static bool ListsLeftovers(ProcurementRule? rule) => rule is { LiquidateOnly: true } or { Steady: true };
+
     public static uint BagReserve(ProcurementRule? rule, string name, uint consumableReserve) =>
         Math.Max(rule?.OwnUnits ?? 0, rule?.BagReserveQuantity ?? (IsCuratedConsumable(name) ? consumableReserve : 0));
 

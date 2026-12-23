@@ -183,7 +183,8 @@ public sealed class Plugin : IDalamudPlugin
                 mayChangeLines: () => PlayerState.IsLoaded && !procurement.IsActive,
                 isHeld: procurement.Holds,
                 automationLog,
-                gilForATrip: () => procurement.SteadyGilForATrip));
+                gilForATrip: () => procurement.SteadyGilForATrip,
+                tradesThem: () => procurement.OwnsPositionCosts));
             retainerSales = cleanup.Track(new RetainerSaleService(
                 ChatGui,
                 configuration,

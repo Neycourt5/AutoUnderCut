@@ -29,6 +29,8 @@ public sealed record StockLine(
 {
     public ulong Units => ListedUnits + BagUnits;
     public decimal? UnitCost => CostedUnits == 0 ? null : (decimal)Cost / CostedUnits;
+    /// <summary>What the units of known cost should bring, the part a gain or a loss is about.</summary>
+    public ulong CostedWorth => Units == 0 ? 0 : (ulong)((decimal)WorthNow * CostedUnits / Units);
     /// <summary>The part of the cost that is on the retainers, by units.</summary>
     public ulong ListedCost => Units == 0 ? 0 : (ulong)((decimal)Cost * ListedUnits / Units);
 }

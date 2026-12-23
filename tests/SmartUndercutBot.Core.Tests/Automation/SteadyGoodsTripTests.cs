@@ -60,23 +60,35 @@ public sealed class SteadyGoodsTripTests
     }
 
     [Theory]
-    [InlineData(14, 1)]
-    [InlineData(15, 0)]
-    public void WhatIsHeldCountsTowardsTheListingsOfSteadyGoods(int alreadyListed, int bought)
+    [InlineData(14, 0, 1)]
+    [InlineData(15, 0, 0)]
+    // More stock than sale slots, waiting in the bags, makes no room for more of them.
+    [InlineData(14, 60, 1)]
+    [InlineData(15, 60, 0)]
+    public void WhatIsHeldCountsTowardsTheListingsOfSteadyGoods(int alreadyListed, int otherListings, int bought)
     {
         using var run = Trading();
+        run.Config.Current.ContinueShoppingWhenStocked = true;
         run.Config.Current.MatchSaleSlotsToRetainers = false;
         run.Config.Current.ProcurementTargetSaleSlots = 60;
         var held = Enumerable.Range(200, alreadyListed).Select(x => (uint)x).ToArray();
         foreach (var item in held)
             run.Config.Current.ProcurementRules.Add(new() { ItemId = item, ItemName = $"Held {item}", Steady = true, LiquidateOnly = true, TargetStackSize = 1 });
         run.Repricing.ListedStock = held.Select(x => new StockExposure(x, false, 1, 1)).ToArray();
+        for (var i = 0; i < otherListings; i++)
+        {
+            var item = (uint)(300 + i);
+            run.Config.Current.ProcurementRules.Add(new() { ItemId = item, ItemName = $"Waiting {item}", TargetStackSize = 1, AllowHighQuality = false });
+            run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, (ushort)i, item, $"Waiting {item}", 1, false, 1));
+        }
 
         var summary = run.Controller.PortfolioSummary;
-        Assert.Equal((alreadyListed, 15, 0), (summary.SteadySlots, summary.SteadyCap, summary.OpportunisticSlots));
+        Assert.Equal((alreadyListed, 15), (summary.SteadySlots, summary.SteadyCap));
+        Assert.Equal(otherListings, summary.CoreSlots + summary.SecondarySlots + summary.OpportunisticSlots);
         Complete(run);
         Assert.Equal(bought, run.Game.Bought.Count(x => x.Item == Mount));
-        Assert.Contains(run.Game.Bought, x => x.Item == 1);
+        if (otherListings == 0)
+            Assert.Contains(run.Game.Bought, x => x.Item == 1);
     }
 
     [Fact]
@@ -223,6 +235,63 @@ public sealed class SteadyGoodsTripTests
         run.Tick(2);
         Assert.Equal(1u, Kept(run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount)));
         Assert.Equal(0u, run.Controller.BoughtUnitsNotListed(Mount));
+    }
+
+    [Fact]
+    public void AFindBetweenALoginAndTheFirstCheckIsNotTakenForAPieceThatSold()
+    {
+        using var run = Trading();
+        var rule = run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount);
+        // One was bought and listed the last time. It sold overnight, which nobody knows yet.
+        run.Config.Current.PerItemRules[Mount] = new() { CostBasis = 200_000, CostBasisUnits = 1 };
+        run.Repricing.LastKnownFreeSaleSlots = null;
+        run.Tick(2);
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 1, false, 1));
+        run.Tick(2);
+        Assert.Equal(1u, Kept(rule));
+
+        run.Repricing.LastKnownFreeSaleSlots = 5;
+        run.Repricing.LastFullCheckAt = run.Now;
+        run.Tick(2);
+        Assert.Equal((1u, 0u, 0u), (Kept(rule), run.Controller.BoughtUnitsNotListed(Mount), run.Config.Current.PerItemRules[Mount].CostBasisUnits));
+    }
+
+    [Fact]
+    public void ABoughtPieceThatWaitedOvernightIsStillForSale()
+    {
+        using var run = Trading();
+        var rule = run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount);
+        run.Config.Current.PerItemRules[Mount] = new() { CostBasis = 200_000, CostBasisUnits = 1 };
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 1, false, 1));
+        run.Repricing.LastKnownFreeSaleSlots = null;
+        run.Tick(2);
+        run.Tick(2);
+        run.Repricing.LastKnownFreeSaleSlots = 5;
+        run.Repricing.LastFullCheckAt = run.Now;
+        run.Tick(2);
+        Assert.Equal((0u, 1u, 1u), (Kept(rule), run.Controller.BoughtUnitsNotListed(Mount), run.Config.Current.PerItemRules[Mount].CostBasisUnits));
+    }
+
+    [Fact]
+    public void WithoutLookingAtEveryRetainerNothingSteadyIsBoughtOrSold()
+    {
+        using var run = Trading();
+        var rule = run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount);
+        // One of the player's own, and one that was bought and is on a retainer nobody looks at.
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 1, false, 1));
+        run.Tick(2);
+        Assert.Equal(1u, Kept(rule));
+        run.Config.Current.ProcessAllRetainers = false;
+        run.Config.Current.PerItemRules[Mount] = new() { CostBasis = 200_000, CostBasisUnits = 1 };
+        run.Repricing.LastFullCheckAt = run.Now;
+        run.Tick(2);
+        Assert.Equal((1u, 0u), (Kept(rule), run.Controller.BoughtUnitsNotListed(Mount)));
+
+        run.Config.Current.PerItemRules.Remove(Mount);
+        run.Controller.RunNow();
+        for (var i = 0; i < 3_000 && run.Controller.IsActive; i++) run.Tick(2);
+        Assert.DoesNotContain(run.Game.Bought, x => x.Item == Mount);
+        Assert.Contains(run.Game.Bought, x => x.Item == 1);
     }
 
     [Fact]

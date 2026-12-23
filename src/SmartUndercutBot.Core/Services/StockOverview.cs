@@ -85,7 +85,7 @@ public static class StockOverview
     {
         ArgumentNullException.ThrowIfNull(stock);
         return stock.Where(x => x.Gain < 0).Aggregate((Brings: 0UL, Loss: 0UL),
-            (sum, x) => (sum.Brings + (ulong)((decimal)x.WorthNow * x.CostedUnits / x.Units), sum.Loss + (ulong)-x.Gain!.Value));
+            (sum, x) => (sum.Brings + x.CostedWorth, sum.Loss + (ulong)-x.Gain!.Value));
     }
 
     private static decimal Net(uint unitPrice, uint quantity, decimal sellerFeePercent)

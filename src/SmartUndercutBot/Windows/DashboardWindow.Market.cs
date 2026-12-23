@@ -128,8 +128,11 @@ public sealed partial class DashboardWindow
     {
         var config = configuration.Current;
         if (!config.MayBuySteadyGoods(now))
-            Ui.State(Ui.Muted, config.SteadyGoodsEnabled ? "No longer bought: their last day has passed. What you hold is sold off."
-                : "Switched off under Settings > Markets. What you hold is sold off.");
+            Ui.State(Ui.Muted, (!config.SteadyGoodsEnabled ? "Switched off under Settings > Markets."
+                : config.SteadyGoodsMaximumPercent <= 0 ? "Not bought: the most they may take is set to 0% under Settings > Markets."
+                : "No longer bought: their last day has passed.") + " What you hold is sold off.");
+        else if (!config.ProcessAllRetainers)
+            Ui.State(Ui.Warning, "Not bought while \"Check every retainer\" is off: without it nobody can tell which pieces are yours.");
         else
         {
             Ui.State(steadyGoods.IsLooking ? Ui.Good : Ui.Muted, steadyGoods.Status, wrap: false);
@@ -156,7 +159,7 @@ public sealed partial class DashboardWindow
         new($"{good.Market.UnitsPerDay:0.#}", good.Market.UnitsPerDay, null, $"{good.Market.Sales:N0} sales in the last two weeks."),
         new($"{good.Market.Buyers:N0}", good.Market.Buyers, null, $"The largest took {good.Market.LargestBuyerPercent:N0}% of the units."),
         new($"{good.Market.ListingUnits:N0}", good.Market.ListingUnits),
-        offer is null ? Cell.Unknown("Nowhere cheap enough at the last look.") : new($"{offer.CheapestPrice:N0} {offer.World}", offer.CheapestPrice),
+        offer is null ? Cell.Unknown(steadyGoods.OffersKnown ? "Nowhere cheap enough at the last look." : "Not looked up yet.") : new($"{offer.CheapestPrice:N0} {offer.World}", offer.CheapestPrice),
         offer is null ? Cell.Unknown() : Cell.Gil((long)offer.GilPerDay),
         rule switch
         {
@@ -169,8 +172,9 @@ public sealed partial class DashboardWindow
                     : "One is on sale or waiting for a slot. No second one is bought before it sells."),
             { LiquidateOnly: false } when offer is not null && offer.CostOfOne(configuration.Current.Fees) > gil => new("Too costly", null, Ui.Muted,
                 $"One costs more than the {gil:N0} gil steady sellers may take on the next trip. That grows with your gil."),
-            { LiquidateOnly: false } when offer is not null => new("Looked for", null, null, "Trips look for it where it is cheap."),
+            { LiquidateOnly: false } when offer is not null || !steadyGoods.OffersKnown => new("Looked for", null, null, "Trips look for it where it is cheap."),
             null when offer is not null => new("Next in line", null, Ui.Muted, $"Cheap enough, but {SteadyGoodsService.MaximumLines} others should earn more."),
+            _ when !steadyGoods.OffersKnown => new("Not known yet", null, Ui.Muted, "Where it is cheap has not been looked up yet."),
             _ => new("Too dear", null, Ui.Muted, "Steady, but nowhere cheap enough to buy right now."),
         },
     ];

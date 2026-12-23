@@ -6,7 +6,7 @@ namespace SmartUndercutBot.Core.Services;
 /// <param name="Size">Units a listing should hold.</param>
 /// <param name="SlotsLeft">Listings this item may still add.</param>
 /// <param name="FullOnly">Food and potions: only whole listings, the rest waits for more.</param>
-/// <param name="SellOff">Stock that is only being cleared: whatever there is goes up.</param>
+/// <param name="SellOff">Whatever there is goes up, however little (<see cref="ResaleStockPolicy.ListsLeftovers"/>).</param>
 public sealed record BagLine(
     uint ItemId, bool IsHighQuality, IReadOnlyList<uint> BagStacks, uint Surplus, int Size, int SlotsLeft,
     uint UnitPrice, decimal OwnUnitsPerDay, ulong UnitsListed, bool FullOnly, bool SellOff);
