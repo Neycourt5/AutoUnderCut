@@ -221,6 +221,13 @@ public sealed class StuckStockAndRaiseTests
         var decision = Evaluate(Listing(2_098), Board(own), new PricingRule());
 
         Assert.Equal(PriceDecisionKind.NoMarketData, decision.Kind);
+        Assert.Equal("The 20 cheapest listings are all our own.", decision.Reason);
+        // One of them is another seller's, in normal quality: still nobody else's in high quality.
+        own[7] = Competitor(2_000) with { IsHighQuality = false };
+        Assert.Contains("hold none of anybody else in the HQ market", Evaluate(Listing(2_098), Board(own), new PricingRule()).Reason);
+        // A board that ends in the middle of a page was read to its end.
+        Assert.Equal("Nobody else sells it in the HQ market.",
+            Evaluate(Listing(2_640), Board(own[..5]), new PricingRule()).Reason);
     }
 
     [Fact]

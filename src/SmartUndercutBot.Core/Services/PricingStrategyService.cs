@@ -45,8 +45,7 @@ public sealed class PricingStrategyService : IPricingStrategyService
 
         if (competitors.Length == 0)
             return RaiseAsSoleSeller(context) ??
-                   Decision(PriceDecisionKind.NoMarketData, listing, null, floor,
-                       $"Nobody else sells it in {QualityDescription(rule.QualityFilter, listing.IsHighQuality)}.");
+                   Decision(PriceDecisionKind.NoMarketData, listing, null, floor, NoRival(market, rule, listing.IsHighQuality));
 
         // Depth-aware: a one-unit undercut in a market that turns over hundreds of
         // units a day is gone long before our stack is reached, and chasing it just
@@ -149,6 +148,20 @@ public sealed class PricingStrategyService : IPricingStrategyService
     private static PriceDecision Decision(
         PriceDecisionKind kind, RetainerListing listing, uint? lowest, uint floor, string reason, bool belowCost = false) =>
         new(kind, listing.CurrentPrice, null, lowest, floor, reason, belowCost);
+
+    /// <summary>
+    /// The price comparison shows the cheapest listings only, in pages of ten. A last page full of
+    /// our own says that we are the cheapest, not that nobody else sells it.
+    /// </summary>
+    private static string NoRival(MarketSnapshot market, PricingRule rule, bool highQuality)
+    {
+        var read = market.Listings.Count;
+        if (read == 0 || read % 10 != 0)
+            return $"Nobody else sells it in {QualityDescription(rule.QualityFilter, highQuality)}.";
+        return market.Listings.All(x => IsQualityAllowed(x.IsHighQuality, highQuality, rule.QualityFilter))
+            ? $"The {read} cheapest listings are all our own."
+            : $"The {read} cheapest listings hold none of anybody else in {QualityDescription(rule.QualityFilter, highQuality)}.";
+    }
 
     private static bool RelaxationDue(PricingContext context, StuckStockPolicy stuck) =>
         context.BelowCostSince is { } since && context.Now is { } now && now - since >= stuck.RelaxAfter;
