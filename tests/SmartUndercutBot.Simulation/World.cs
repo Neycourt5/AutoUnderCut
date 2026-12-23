@@ -43,6 +43,8 @@ internal sealed class World
     public const int StepMinutes = 5;
     public const int StepsPerDay = 24 * 60 / StepMinutes;
     public const int WarmupDays = 8;
+    /// <summary>For slow goods, whose price is judged by weeks and not by days.</summary>
+    private const int HistoryDays = 57;
     public const string Home = "Siren";
 
     public static readonly string[] Names =
@@ -69,7 +71,8 @@ internal sealed class World
     private readonly double[][] reports;
     private readonly long[] versions;
     private readonly SizeMix[] wanted;
-    private long rowIds;
+    // Slow goods count by themselves, so that dealing in them changes no luck on the other markets.
+    private readonly long[] rowIds = [0, 1L << 40];
     private int step;
 
     public World(Scenario scenario, IReadOnlyList<LineSpec> lines, ulong seed)
@@ -137,9 +140,11 @@ internal sealed class World
         return found < 0 ? null : times[found];
     }
 
+    private long NextRow(int line) => ++rowIds[Lines[line].Slow ? 1 : 0];
+
     public void Put(OwnListing listing)
     {
-        Insert(listing.Line, new(++rowIds, listing.Price, listing.Units, 0, Now, listing));
+        Insert(listing.Line, new(NextRow(listing.Line), listing.Price, listing.Units, 0, Now, listing));
         versions[listing.Line]++;
     }
 
@@ -165,7 +170,7 @@ internal sealed class World
             Competitors(i, now, activity);
             Buyers(i, now, activity);
             if (step % StepsPerDay == 0)
-                sales[i].RemoveAll(x => now - x.At > 8 * 24 * 60);
+                sales[i].RemoveAll(x => now - x.At > (Lines[i].Slow ? HistoryDays : 8) * 24 * 60);
         }
         step++;
     }
@@ -179,7 +184,7 @@ internal sealed class World
         var rows = new List<HomeRow>();
         for (var k = 0; k < Math.Max(3, line.Board * scenario.Supply); k++)
         {
-            rows.Add(new(++rowIds, (uint)Math.Max(1, price), (uint)line.Rows.Draw(Luck.Uniform(Luck.Key(seed, 1, i, k))),
+            rows.Add(new(NextRow(i), (uint)Math.Max(1, price), (uint)line.Rows.Draw(Luck.Uniform(Luck.Key(seed, 1, i, k))),
                 CompetitorFloor(Luck.Key(seed, 2, i, k)), 0, null));
             price *= 1 + Luck.Exponential(Luck.Key(seed, 3, i, k), line.Spread);
         }
@@ -224,7 +229,7 @@ internal sealed class World
                 : usual * (1 + line.Spread * 12 * luck);
             // What is sold is what was listed, so over time listings arrive in the sizes that
             // sell. The large ones stay longer, which is why a board looks full of them.
-            Insert(i, new(++rowIds, (uint)Math.Max(1, Math.Round(price)), (uint)wanted[i].Draw(Luck.Uniform(Luck.Mix(key ^ 4))), floor, now, null));
+            Insert(i, new(NextRow(i), (uint)Math.Max(1, Math.Round(price)), (uint)wanted[i].Draw(Luck.Uniform(Luck.Mix(key ^ 4))), floor, now, null));
             versions[i]++;
         }
 
@@ -266,6 +271,7 @@ internal sealed class World
             var want = mix.Draw(Luck.Uniform(Luck.Mix(key ^ 1)));
             var most = usual * (1.10 + 0.35 * Luck.Uniform(Luck.Mix(key ^ 2)));
             var hurried = Luck.Uniform(Luck.Mix(key ^ 3)) < FirstThatFits;
+            var notOurs = Lines[i].Slow && Luck.Uniform(Luck.Mix(key ^ 4)) < scenario.PassedOver;
             for (var got = 0u; got < want && board.Count > 0;)
             {
                 var need = want - got;
@@ -274,6 +280,8 @@ internal sealed class World
                 for (var k = 0; k < board.Count && k < 16 && board[k].Price <= most; k++)
                 {
                     var row = board[k];
+                    if (notOurs && row.Own is not null)
+                        continue;
                     // A listing is bought whole, so units beyond what is needed are paid for all the same.
                     var over = (double)row.Units / need;
                     if (over > 4)
@@ -345,7 +353,7 @@ internal sealed class World
         var day = (s - WarmupDays * StepsPerDay) / (double)StepsPerDay;
         var all = 1d;
         foreach (var shock in scenario.Shocks)
-            if (day >= shock.FromDay && day < shock.ToDay && line.Name.Contains(shock.Lines, StringComparison.OrdinalIgnoreCase))
+            if (day >= shock.FromDay && day < shock.ToDay && (!shock.SlowGoods || line.Slow) && line.Name.Contains(shock.Lines, StringComparison.OrdinalIgnoreCase))
                 all *= factor(shock);
         return all;
     }
@@ -354,6 +362,8 @@ internal sealed class World
     {
         var line = Lines[i];
         var price = Prices(line, i, everywhere: true);
+        if (line.Slow)
+            Past(i, price[0]);
         var mix = line.Lots.Scaled(scenario.LotSizes);
         var found = Enumerable.Range(0, Names.Length).Select(_ => new List<Offer>()).ToArray();
         var home = Array.IndexOf(Names, Home);
@@ -367,6 +377,8 @@ internal sealed class World
                 var world = (int)(Luck.Uniform(Luck.Mix(key ^ 1)) * (Names.Length - 1));
                 if (world >= home) world++;
                 // Nine tenths of the usual price is common, half of it is rare.
+                // Slow goods are often cheaper than that elsewhere. They are kept to it all the
+                // same: it gives the margin that buying them came to on real sales.
                 var share = 0.50 + 0.40 * Math.Pow(Luck.Uniform(Luck.Mix(key ^ 2)), 1 / 2.2);
                 var at = (s + Luck.Uniform(Luck.Mix(key ^ 3))) * StepMinutes;
                 // Counted on 109 markets: a fifth is gone within the hour, half after six.
@@ -389,6 +401,25 @@ internal sealed class World
             }
             reports[i * Names.Length + world] = times.ToArray();
         }
+    }
+
+    /// <summary>What sold in the weeks before the markets start, ending at this price.</summary>
+    private void Past(int i, double price)
+    {
+        var line = Lines[i];
+        for (var day = 1; day <= HistoryDays - WarmupDays; day++)
+        {
+            price *= Math.Exp(line.Wander * scenario.Volatility * Luck.Normal(Luck.Key(seed, 50, i, day)));
+            var count = Luck.Poisson(Luck.Key(seed, 51, i, day), line.UnitsPerDay * scenario.Demand / wanted[i].Mean);
+            for (var n = 0; n < count; n++)
+            {
+                var key = Luck.Key(seed, 52, i, day, n);
+                var paid = price * Math.Exp(line.Swing * scenario.Volatility * Luck.Normal(Luck.Mix(key ^ 1)));
+                sales[i].Add(new((Luck.Uniform(Luck.Mix(key ^ 2)) - day) * 24 * 60, (uint)Math.Max(1, paid),
+                    (uint)wanted[i].Draw(Luck.Uniform(Luck.Mix(key ^ 3))), false));
+            }
+        }
+        sales[i].Sort((a, b) => a.At.CompareTo(b.At));
     }
 
     private static double[] Normalise(double[] weights)

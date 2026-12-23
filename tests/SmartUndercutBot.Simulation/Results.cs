@@ -16,6 +16,9 @@ internal sealed class Results(World world, Scenario scenario)
     private int trips, emptyTrips, visits, lots, lotsGone;
     private double minutesAway, spent;
     private double closingWealth, closingStock, closingStockValue;
+    private double slowCost, slowListings, slowCostOfSales, slowHours;
+    private int mostSlowListings;
+    private int slowSales;
 
     /// <summary>The figures reported, in the order they are shown.</summary>
     public IReadOnlyDictionary<string, double> Figures { get; private set; } = new Dictionary<string, double>();
@@ -64,6 +67,10 @@ internal sealed class Results(World world, Scenario scenario)
         var stock = StockValue(trader);
         var wealth = trader.Gil + pending + stock;
         stockCost += trader.Positions.Sum(x => x.Cost);
+        slowCost += trader.Positions.Where((_, i) => world.Lines[i].Slow).Sum(x => x.Cost);
+        var slow = trader.Listings.Count(x => world.Lines[x.Line].Slow);
+        slowListings += slow;
+        mostSlowListings = Math.Max(mostSlowListings, slow);
         stockShare += stock / wealth;
         peakShare = Math.Max(peakShare, stock / wealth);
         peakWealth = Math.Max(peakWealth, wealth);
@@ -79,6 +86,11 @@ internal sealed class Results(World world, Scenario scenario)
         costOfSales += cost;
         losses += Math.Max(0, cost - net);
         hoursListedOfSales += (sale.At - listing.ListedAt) / 60;
+        if (!world.Lines[listing.Line].Slow)
+            return;
+        slowSales++;
+        slowCostOfSales += cost;
+        slowHours += (sale.At - listing.ListedAt) / 60;
     }
 
     public void Trip(TripKind kind, double minutes, int worlds, int bought, int gone, long gil, decimal expected)
@@ -177,6 +189,12 @@ internal sealed class Results(World world, Scenario scenario)
             ["Part of it bought"] = appeared <= 0 ? 0 : taken / appeared,
             ["Part gone before anyone reported it"] = appeared <= 0 ? 0 : unseen / appeared,
             ["Share of sales while listed"] = oursWhileListed.Sum() / (double)Math.Max(1, marketWhileListed.Sum()),
+            ["Profit a day from slow goods"] = profitOf.Where((_, i) => world.Lines[i].Slow).Sum() / days,
+            ["Slow goods held at cost"] = slowCost / hours,
+            ["Listings of slow goods"] = slowListings / hours,
+            ["Most listings of slow goods"] = mostSlowListings,
+            ["Margin on slow goods"] = profitOf.Where((_, i) => world.Lines[i].Slow).Sum() / Math.Max(1, slowCostOfSales),
+            ["Hours to sell slow goods"] = slowHours / Math.Max(1, slowSales),
         };
     }
 }

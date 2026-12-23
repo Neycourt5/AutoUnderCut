@@ -16,11 +16,14 @@ internal sealed class Decisions
     public const double ScanMinutes = 30;
     /// <summary>Whether lots bought or found gone are struck from memory at once.</summary>
     public const bool ForgetsWhatIsGone = false;
+    /// <summary>It knew no slow goods.</summary>
+    public const decimal SteadyPercent = 0;
     private const int SalesAskedFor = 100;
 #else
     public const string Version = "current";
     public const double ScanMinutes = 10;
     public const bool ForgetsWhatIsGone = true;
+    public const decimal SteadyPercent = 25;
     private const int SalesAskedFor = SalesVelocityPolicy.HistoryEntries;
 #endif
     private const int ReadsPerWorld = 14;
@@ -29,12 +32,18 @@ internal sealed class Decisions
     private readonly Trader trader;
     private readonly ProcurementPlannerService planner = new();
     private readonly ProcurementRule[] rules;
+    private readonly Dictionary<uint, int> lineOf;
     private readonly List<int> bagOrder = [];
 
     public Decisions(Trader trader)
     {
         this.trader = trader;
         rules = trader.World.Lines.Select(RuleFor).ToArray();
+        lineOf = rules.Select((x, i) => (x.ItemId, i)).ToDictionary(x => x.ItemId, x => x.i);
+#if !V77
+        judged = new SteadyGood?[rules.Length];
+        dealtIn = trader.World.Lines.Select(x => !x.Slow).ToArray();
+#endif
         bagOrder.AddRange(Enumerable.Range(0, rules.Length));
     }
 
@@ -84,9 +93,91 @@ internal sealed class Decisions
 #if !V77
         else if (line.Kind == LineKind.Reagent)
             rule.ListByValue = true;
+        rule.Steady = line.Slow;
 #endif
         return rule;
     }
+
+    // ---- slow goods --------------------------------------------------------------
+
+#if V77
+    private static bool IsSlow(int line) => false;
+    private static bool MayBuy(int line) => true;
+    public void LookForSlowGoods() { }
+    public double HoursBeforeALoss(int line) => Settings.StuckHours;
+#else
+    private const int MostSlowLines = 60;
+    private readonly SteadyGood?[] judged;
+    private readonly bool[] dealtIn;
+    private double lastJudged = double.NegativeInfinity;
+    private double lastOffers = double.NegativeInfinity;
+
+    private bool IsSlow(int line) => rules[line].Steady;
+
+    private bool MayBuy(int line) => !rules[line].Steady || dealtIn[line] && !rules[line].LiquidateOnly &&
+        rules[line].PlanPriceAt is { } at && Moment(World.Now) - at < SteadyGoodsPolicy.GoodFor;
+
+    public double HoursBeforeALoss(int line) => IsSlow(line) ? Math.Max(Settings.StuckHours, SteadyGoodsPolicy.HoursBeforeALoss) : Settings.StuckHours;
+
+    /// <summary>
+    /// What the plugin does in the background: judge every slow market once a day, and once an
+    /// hour deal in the best of those that are cheap somewhere.
+    /// </summary>
+    public void LookForSlowGoods()
+    {
+        if (Settings.SteadyPercent <= 0 || World.Now < lastOffers + 60)
+            return;
+        lastOffers = World.Now;
+        var slow = Enumerable.Range(0, rules.Length).Where(IsSlow).ToArray();
+        if (World.Now >= lastJudged + 24 * 60)
+        {
+            lastJudged = World.Now;
+            foreach (var i in slow)
+            {
+                // Every sale is another buyer's here, so that check never says no.
+                var verdict = SteadyGoodsPolicy.Judge(World.Sales(i).Select((x, n) =>
+                    new Core.Services.HomeSale(x.Price, x.Units, Moment(x.At), $"{n}")).ToArray(), World.Lines[i].Stack, Moment(World.Now));
+                judged[i] = verdict.IsSteady ? new(rules[i].ItemId, rules[i].ItemName, false, World.Lines[i].Stack, false, string.Empty,
+                    verdict.Market!, Moment(World.Now)) : null;
+            }
+        }
+        var gil = SteadyGoodsPolicy.GilLeft(trader.SpendableGil, SteadyGates);
+        var wanted = slow.Where(i => judged[i] is not null).Select(i => (Line: i, Price: CheapestElsewhere(i))).Where(x => x.Price > 0)
+            .Select(x => (x.Line, Offer: new SteadyOffer(judged[x.Line]!, x.Price, string.Empty, SteadyGoodsPolicy.GilPerDay(
+                judged[x.Line]!, x.Price, Fees, Settings.RoiPercent, Settings.AssumedSharePercent / 100m))))
+            .Where(x => x.Offer.GilPerDay > 0 && x.Offer.GilPerDay >= SteadyGoodsPolicy.MinimumGilPerDay(Settings.LotProfit))
+            .OrderByDescending(x => x.Offer.CostOfOne(Fees) <= gil).ThenByDescending(x => x.Offer.GilPerDay)
+            .Take(MostSlowLines).Select(x => x.Line).ToHashSet();
+        foreach (var i in slow)
+        {
+            dealtIn[i] = wanted.Contains(i) || dealtIn[i] && trader.Positions[i].Units > 0;
+            rules[i].LiquidateOnly = dealtIn[i] && judged[i] is null;
+            if (!dealtIn[i] || judged[i] is not { } good)
+                continue;
+            rules[i].PlanPrice = good.Market.PlanPrice;
+            rules[i].PlanPriceAt = good.JudgedAt;
+            rules[i].TargetStackSize = good.StackSize;
+            rules[i].ListingStackSize = Math.Clamp(good.Market.ListingUnits, 1, good.StackSize);
+            rules[i].ListByValue = true;
+            rules[i].MinimumWeeklyUnitsSold = 0;
+        }
+    }
+
+    private uint CheapestElsewhere(int line)
+    {
+        var cheapest = 0u;
+        for (var w = 0; w < World.Names.Length; w++)
+            if (World.Names[w] != World.Home && trader.Known(line, w) is { Rows: [var first, ..] } && (cheapest == 0 || first.Price < cheapest))
+                cheapest = first.Price;
+        return cheapest;
+    }
+
+    private PortfolioGates SteadyGates => Gates with
+    {
+        MinimumProfitPerSaleSlot = Settings.LotProfit, SteadyMaximumPercent = Settings.SteadyPercent,
+        StockCost = (ulong)trader.Positions.Sum(x => x.Cost), SteadyCost = (ulong)trader.Positions.Where((_, i) => IsSlow(i)).Sum(x => x.Cost),
+    };
+#endif
 
     // ---- the market as the plugin reads it ---------------------------------------
 
@@ -111,7 +202,7 @@ internal sealed class Decisions
         ? Math.Min(home.Paid, Math.Max(1, home.Lowest)) : trader.CostRules[line].CostBasis;
 
     private bool HasHomeDemand(int line) =>
-        Latest(line)?.WeekSales.TakeLast(SalesAskedFor).Sum(x => (long)x.Units) >= rules[line].MinimumWeeklyUnitsSold;
+        MayBuy(line) && Latest(line)?.WeekSales.TakeLast(SalesAskedFor).Sum(x => (long)x.Units) >= rules[line].MinimumWeeklyUnitsSold;
 
     private ProcurementEconomicPolicy Economics
     {
@@ -121,7 +212,7 @@ internal sealed class Decisions
             var assumed = Settings.AssumedSharePercent / 100m;
             for (var i = 0; i < rules.Length; i++)
             {
-                if (Latest(i) is not { } home)
+                if (Latest(i) is not { } home || !MayBuy(i) && trader.Positions[i].Units == 0)
                     continue;
                 var own = trader.OwnSales[i];
 #if V77
@@ -186,7 +277,8 @@ internal sealed class Decisions
         var economics = (ProcurementEconomicPolicy?)null;
         for (var i = 0; i < rules.Length; i++)
         {
-            if (Spare(i) is not (> 0 and var units))
+            // Slow goods that are only sold off still take a listing once they go up.
+            if (Spare(i) is not (> 0 and var units) || rules[i].LiquidateOnly && !IsSlow(i))
                 continue;
             var high = World.Lines[i].HighQuality;
 #if V77
@@ -215,7 +307,7 @@ internal sealed class Decisions
 
     private int PinnedWanted(IReadOnlyList<StockExposure> bags)
     {
-        bool Pinned(uint item) => rules.First(x => x.ItemId == item).PreferredStock;
+        bool Pinned(uint item) => rules[Line(item)].PreferredStock;
         return AdaptiveShoppingPolicy.PreferredRestockSlots(Settings.SaleSlots,
             Listed().Count(x => Pinned(x.ItemId)), bags.Where(x => Pinned(x.ItemId)).Sum(x => x.SaleSlots), 75m);
     }
@@ -228,19 +320,25 @@ internal sealed class Decisions
             if (trader.FreeSaleSlots > 0)
                 return false;
             var bags = InBags();
-            return PinnedWanted(bags) == 0 && bags.Sum(x => x.SaleSlots) >= Math.Max(1, (Spares + 1) / 2);
+            return PinnedWanted(bags) == 0 && bags.Where(x => !IsSlow(Line(x.ItemId))).Sum(x => x.SaleSlots) >= Math.Max(1, (Spares + 1) / 2);
         }
     }
 
     private int OrdinarySlots(IReadOnlyList<StockExposure> bags)
     {
         var free = trader.FreeSaleSlots;
-        var held = bags.Sum(x => x.SaleSlots);
 #if V77
+        var held = bags.Sum(x => x.SaleSlots);
         var ready = held;
 #else
         var listed = trader.Listings.GroupBy(x => rules[x.Line].ItemId).ToDictionary(x => x.Key, x => x.Count());
-        var ready = bags.Sum(x => Math.Min(x.SaleSlots, Math.Max(0, Settings.MostListingsPerItem - listed.GetValueOrDefault(x.ItemId))));
+        int Listable(IEnumerable<StockExposure> stock) => stock.Sum(x => Math.Min(x.SaleSlots,
+            Math.Max(0, (IsSlow(Line(x.ItemId)) ? 1 : Settings.MostListingsPerItem) - listed.GetValueOrDefault(x.ItemId))));
+        // Slow goods take their open slots, and are no spare stock for the others.
+        free = Math.Max(0, free - Listable(bags.Where(x => IsSlow(Line(x.ItemId)))));
+        bags = bags.Where(x => !IsSlow(Line(x.ItemId))).ToArray();
+        var held = bags.Sum(x => x.SaleSlots);
+        var ready = Listable(bags);
 #endif
         return free > ready ? free - ready
             : Math.Min(Math.Max(0, free + Spares - held), Math.Max(0, trader.FreeInventorySlots - 5));
@@ -248,17 +346,18 @@ internal sealed class Decisions
 
     private uint OrdinaryGil(IReadOnlyList<StockExposure> bags)
     {
-        var ordinary = bags.Where(x => !rules.First(r => r.ItemId == x.ItemId).PreferredStock).ToArray();
+        var ordinary = bags.Where(x => !rules[Line(x.ItemId)].PreferredStock).ToArray();
         if (trader.FreeSaleSlots > ordinary.Sum(x => x.SaleSlots))
             return trader.SpendableGil;
-        var cost = ordinary.Aggregate(0UL, (sum, x) => sum + (ulong)x.Quantity * trader.CostRules[Line(x.ItemId)].CostBasis);
+        var cost = ordinary.Where(x => !IsSlow(Line(x.ItemId))).Aggregate(0UL, (sum, x) => sum + (ulong)x.Quantity * trader.CostRules[Line(x.ItemId)].CostBasis);
         return Math.Min(trader.SpendableGil, ResaleStockPolicy.BufferSpendableGil(trader.SpendableGil, cost, 20m));
     }
 
-    private int Line(uint item) => Array.FindIndex(rules, x => x.ItemId == item);
+    private int Line(uint item) => lineOf[item];
 
-    private ProcurementRule[] SizedRules() => rules.Select((rule, i) =>
+    private ProcurementRule[] SizedRules() => rules.Select((rule, i) => (rule, i)).Where(x => MayBuy(x.i)).Select(x =>
     {
+        var (rule, i) = x;
 #if V77
         return rule;
 #else
@@ -278,7 +377,12 @@ internal sealed class Decisions
         return new(markets, SizedRules(), trader.SpendableGil,
             Math.Min(Math.Max(ordinary, Spares), Math.Max(0, trader.FreeInventorySlots - 5)), Math.Max(0, trader.FreeInventorySlots - 5),
             Settings.RoiPercent, 100, Fees.MarketTaxPercent, Fees.BuyerFeePercent, World.Home, Trader.OwnRetainers,
-            Listed().Concat(bags).Select(x => x with { Tier = TierOf(x) }).ToArray(), 25m, true, home, Gates with { MinimumProfitPerSaleSlot = Settings.LotProfit },
+            Listed().Concat(bags).Select(x => x with { Tier = TierOf(x) }).ToArray(), 25m, true, home,
+#if V77
+            Gates with { MinimumProfitPerSaleSlot = Settings.LotProfit },
+#else
+            SteadyGates,
+#endif
             Settings.SaleSlots, Economics, OrdinaryGil(bags), ordinary)
 #if !V77
             { Now = Moment(World.Now) }
@@ -286,7 +390,11 @@ internal sealed class Decisions
             ;
     }
 
-    private PortfolioTier TierOf(StockExposure stock) => rules[Line(stock.ItemId)].PreferredStock ? PortfolioTier.Core : PortfolioTier.Secondary;
+    private PortfolioTier TierOf(StockExposure stock) =>
+#if !V77
+        IsSlow(Line(stock.ItemId)) ? PortfolioTier.Steady :
+#endif
+        rules[Line(stock.ItemId)].PreferredStock ? PortfolioTier.Core : PortfolioTier.Secondary;
 
     // ---- trips -------------------------------------------------------------------
 
@@ -375,7 +483,7 @@ internal sealed class Decisions
         var offers = new List<RememberedOffers>();
         for (var i = 0; i < rules.Length; i++)
         {
-            if (Latest(i) is not { Paid: > 0, DepthFloor: > 1 } home)
+            if (!MayBuy(i) || Latest(i) is not { Paid: > 0, DepthFloor: > 1 } home)
                 continue;
             var high = World.Lines[i].HighQuality;
             lines.Add(new(rules[i].ItemId, rules[i].ItemName, high, Math.Min(home.Paid, home.DepthFloor - 1), home.UnitsPerDay,
@@ -436,12 +544,14 @@ internal sealed class Decisions
             return Aim(forecast);
         if (due)
         {
+            // Slow goods are only looked for where one is known to be cheap.
             var known = new int[World.Names.Length];
-            for (var i = 0; i < rules.Length; i++)
+            var ordinary = Enumerable.Range(0, rules.Length).Where(i => !IsSlow(i)).ToArray();
+            foreach (var i in ordinary)
                 for (var w = 0; w < known.Length; w++)
                     if (trader.Known(i, w) is { } seen && World.Now - seen.SeenAt <= Settings.FullCircuitHours * 60)
                         known[w]++;
-            var unknown = World.Names.Where((x, w) => x != World.Home && known[w] * 2 < rules.Length).ToArray();
+            var unknown = World.Names.Where((x, w) => x != World.Home && known[w] * 2 < ordinary.Length).ToArray();
             if (unknown.Length > 0)
                 return Route(forecast, unknown);
         }
@@ -457,11 +567,11 @@ internal sealed class Decisions
         var route = ShoppingScoutPolicy.BuildRoute(World.Names, World.Home, scores).Where(scores.ContainsKey).ToArray();
         var home = Enumerable.Range(0, rules.Length).Where(HasHomeDemand).ToArray();
         var always = home.Where(i => rules[i].PreferredStock || rules[i].AlwaysScout).Select(i => rules[i].ItemId).ToArray();
-        var others = unknown.Length == 0 ? [] : home.Where(i => !(rules[i].PreferredStock || rules[i].AlwaysScout)).Select(i => rules[i].ItemId).ToArray();
+        var others = unknown.Length == 0 ? [] : home.Where(i => !(rules[i].PreferredStock || rules[i].AlwaysScout || IsSlow(i))).Select(i => rules[i].ItemId).ToArray();
         var reads = route.Select((world, n) => (Array.IndexOf(World.Names, world), ShoppingScoutPolicy.SelectWorldItems(always, others,
             stops.GetValueOrDefault(world)?.Items ?? [], [], n, ReadsPerWorld).Select(Line).ToArray())).ToArray();
         return new(unknown.Length == 0 ? TripKind.Targeted : route.Length >= World.Names.Length - 1 ? TripKind.FullCircuit : TripKind.Survey,
-            reads, unknown.Length == 0 ? reads.SelectMany(x => x.Item2).Distinct().ToArray() : home, forecast.ExpectedProfit);
+            reads, reads.SelectMany(x => x.Item2).Concat(unknown.Length == 0 ? [] : home.Where(i => !IsSlow(i))).Distinct().ToArray(), forecast.ExpectedProfit);
     }
 
     /// <summary>The home prices have just been read: go only if the trip still pays at them.</summary>
@@ -515,7 +625,7 @@ internal sealed class Decisions
         foreach (var line in bagOrder)
         {
             var spare = Spare(line);
-            if (spare == 0 || trader.Listings.Count(x => x.Line == line) >= Settings.MostListingsPerItem)
+            if (spare == 0 || trader.Listings.Count(x => x.Line == line) >= (IsSlow(line) ? 1 : Settings.MostListingsPerItem))
                 continue;
             var size = ListingUnits(line, KnownPrice(line));
 #if V77
@@ -527,6 +637,9 @@ internal sealed class Decisions
             var units = ListingSizePolicy.Next(Math.Min(spare, 99), size);
             if (rules[line].PreferredStock && units < size)
                 continue;
+            // There is one listing of each slow good, and it goes up before anything else.
+            if (IsSlow(line))
+                return (line, units);
             var listed = (ulong)trader.Listings.Where(x => x.Line == line).Sum(x => (long)x.Units);
             economicsForListing ??= (World.Now, Economics);
             if (World.Now - economicsForListing.Value.At > 30)

@@ -186,6 +186,7 @@ internal sealed class Trader
         lastScan = World.Now;
         for (var i = 0; i < Readings.Length; i++)
             Readings[i] = Read(i);
+        decisions.LookForSlowGoods();
     }
 
     private void Reprice()
@@ -216,7 +217,7 @@ internal sealed class Trader
             AbsorbableUnits: (Readings[line]?.UnitsPerDay ?? 0) * (decimal)Settings.WaitHours / 24);
         var decision = pricing.Evaluate(new(
             new(1, "R", 0, spec.ItemId, spec.Name, units, current, spec.HighQuality), market, CostRules[line], OwnRetainers,
-            decisions.Fees, new(TimeSpan.FromHours(Settings.StuckHours), Settings.StuckLossPercent),
+            decisions.Fees, new(TimeSpan.FromHours(decisions.HoursBeforeALoss(line)), Settings.StuckLossPercent),
             belowCostSince[line] is { } since ? Moment(since) : null, Moment(World.Now),
             PriceRaisePolicy.Default with { MedianCapPercent = Settings.RaiseCapPercent }));
         if (decision.Kind is not (PriceDecisionKind.InvalidData or PriceDecisionKind.NoMarketData))

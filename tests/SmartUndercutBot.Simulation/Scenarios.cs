@@ -13,7 +13,8 @@ public sealed record StartStock(string Line, int Listings, int UnitsEach, int In
 /// <param name="Price">Factor on the home price.</param>
 /// <param name="Demand">Factor on how much is bought.</param>
 /// <param name="Elsewhere">Whether the other worlds' prices move along.</param>
-public sealed record Shock(string Lines, double FromDay, double ToDay, double Price = 1, double Demand = 1, bool Elsewhere = true);
+/// <param name="SlowGoods">Whether it is the slow goods this happens to, and only those.</param>
+public sealed record Shock(string Lines, double FromDay, double ToDay, double Price = 1, double Demand = 1, bool Elsewhere = true, bool SlowGoods = false);
 
 /// <summary>One made-up situation. Every number not mentioned is that of an ordinary week.</summary>
 public sealed record Scenario(string Key, string Title)
@@ -37,6 +38,12 @@ public sealed record Scenario(string Key, string Title)
     /// <summary>The chance that a world cannot be reached.</summary>
     public double TravelFailure { get; init; }
     public double BuyerSizes { get; init; } = 1;
+    /// <summary>
+    /// The part of the buyers of slow goods who never look at ours. How often we would win such
+    /// a sale has not been measured. Single listings of other sellers won 15 to 30% of them, and
+    /// with this so do ours.
+    /// </summary>
+    public double PassedOver { get; init; } = 0.5;
     public double LotSizes { get; init; } = 1;
     /// <summary>What the retainers' city really takes.</summary>
     public decimal SellerFeePercent { get; init; } = 3m;
@@ -102,5 +109,7 @@ public sealed record Scenario(string Key, string Title)
         new("small-buyers", "Buyers want a third of the usual quantity") { BuyerSizes = 0.34 },
         new("large-lots", "Stock elsewhere only comes in large lots") { LotSizes = 4 },
         new("evenings-only", "The game runs six hours a day") { HoursOnline = 6 },
+        new("slow-crash", "Slow goods lose 40% on day four and stay there") { Shocks = [new("", 4, 99, .6, SlowGoods: true)] },
+        new("slow-unsold", "Nine in ten buyers of slow goods pass ours over") { PassedOver = 0.9 },
     ];
 }

@@ -8,7 +8,8 @@ same conditions. It does not forecast what a real week will earn.
 
 ## What is simulated
 
-- **34 markets** at home and on 31 other worlds, in steps of five minutes, for 14 days after
+- **34 markets**, and 180 slow ones in a [comparison of their own](#goods-that-sell-slowly-at-a-steady-price),
+  at home and on 31 other worlds, in steps of five minutes, for 14 days after
   eight days of warming up. Prices, daily volume, sizes bought and sizes offered are those of the
   lines the plugin trades, from public market data of December 2026.
 - **Competitors** put up new stock, undercut the cheapest listing, and come back to retake the
@@ -137,6 +138,44 @@ within a day be bought at 12% instead of 20 to 35%.
 It accepts thinner margins than the approved ones, which is why it is not switched on. In 90
 days of real sales on the home world, a lot bought at 12% and sold within a day would have
 ended at a loss 10% of the time, against 6% at 20%.
+
+## Goods that sell slowly at a steady price
+
+Since 1.0.0.83 the plugin also buys goods that sell a few times a week, if their price has held for
+weeks. The 34 markets above have none of those, so this comparison adds 180. They are 45 real ones,
+four times over: price, units a day, sizes, listings, cheap lots on other worlds and price swings as
+public data had them before 9 December 2026. They are an even sample of the 188 goods that passed
+the plugin's own rule that day. Three more that cost millions were left out, because four of each
+would have decided every result.
+
+How often our single listing would win such a sale has not been measured in the game. So half of
+the buyers never look at it here. That leaves us 15 to 30% of the sales, which is what single
+listings of other sellers got. The last situation makes it nine in ten.
+
+10 seeds each, without these goods (`--set SteadyPercent=0`) and with them. All other tables on
+this page were made without them.
+
+| Situation | Profit a day without | with | Change | Better, of 10 | Listings of these goods | Hours away without | with | Largest drop in wealth without | with |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| An ordinary fortnight | 723,039 | 1,207,994 | +67% | 10 | 12.0 | 17 | 26 | 4.7% | 4.2% |
+| Hardly any cheap stock on other worlds, as in December 2026 | 231,431 | 382,121 | +65% | 10 | 4.4 | 4 | 7 | 6.0% | 5.1% |
+| Steady prices and strong demand | 1,254,166 | 2,223,750 | +77% | 10 | 14.8 | 26 | 44 | 1.4% | 1.0% |
+| Prices falling 5% a day | 636,416 | 922,160 | +45% | 10 | 14.0 | 25 | 33 | 6.6% | 4.8% |
+| Many competitors who undercut constantly | 340,724 | 656,379 | +93% | 10 | 11.1 | 9 | 15 | 7.4% | 5.9% |
+| Food and potions lose 40% on day four and stay there | 523,960 | 1,006,507 | +92% | 10 | 12.2 | 16 | 24 | 7.4% | 6.1% |
+| Starting over with 1.2 million gil | 604,406 | 809,168 | +34% | 10 | 7.1 | 15 | 21 | 9.6% | 8.2% |
+| 60 million gil to put to work | 723,039 | 1,199,852 | +66% | 10 | 12.1 | 17 | 26 | 1.1% | 1.0% |
+| Every slot taken and bags full of spares | 739,416 | 1,237,185 | +67% | 10 | 12.2 | 16 | 25 | 5.9% | 4.3% |
+| The game runs six hours a day | 465,538 | 770,206 | +65% | 10 | 9.6 | 9 | 14 | 5.2% | 4.8% |
+| Slow goods lose 40% on day four and stay there | 723,039 | 952,918 | +32% | 10 | 13.4 | 17 | 24 | 4.7% | 9.3% |
+| Nine in ten buyers of slow goods pass ours over | 723,039 | 834,739 | +15% | 10 | 13.9 | 17 | 21 | 4.7% | 4.5% |
+
+- They never had more than 15 listings at a time, a quarter of 60. In the ordinary fortnight they
+  earned 41% on their cost and sold after 38 hours on average.
+- What the other goods earned changed by -5% to +1%. So these goods came on top and did not take
+  the place of food and potions.
+- The gain is larger here than it is likely to be in the game. Replaying 40 days of real sales with
+  similar rules gave about a quarter to a third more.
 
 ## What the settings are worth
 

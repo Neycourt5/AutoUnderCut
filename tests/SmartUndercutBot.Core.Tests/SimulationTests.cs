@@ -15,9 +15,9 @@ public sealed class SimulationTests
 
     private static Scenario Named(string key, double days) => Scenario.All.First(x => x.Key == key) with { Days = days };
 
-    private static Trader Run(Scenario scenario, ulong seed = 1, Settings? settings = null)
+    private static Trader Run(Scenario scenario, ulong seed = 1, Settings? settings = null, LineSpec[]? lines = null)
     {
-        var trader = new Trader(scenario, new World(scenario, Traded, seed), settings ?? new(), seed);
+        var trader = new Trader(scenario, new World(scenario, lines ?? Traded, seed), settings ?? new(), seed);
         trader.Run();
         return trader;
     }
@@ -106,6 +106,30 @@ public sealed class SimulationTests
         Assert.Same(ours, world.Board(0)[1].Own);
         world.Reprice(ours, price - 1);
         Assert.Same(ours, world.Board(0)[0].Own);
+    }
+
+    [Fact]
+    public void SlowGoodsStayWithinTheirPartAndLeaveTheOtherMarketsAlone()
+    {
+        var scenario = Named("ordinary", 4);
+        var slow = SlowLines.All.Take(45).ToArray();
+        var world = new World(scenario, [.. Traded, .. slow], 1);
+        var trader = new Trader(scenario, world, new(), 1);
+        trader.Run();
+
+        var figures = trader.Results.Figures;
+        Assert.True(figures["Profit a day from slow goods"] > 0);
+        Assert.InRange(figures["Listings of slow goods"], 0.5, 15);
+        Assert.InRange(figures["Most listings of slow goods"], 1, 15);
+        // One listing of each, and what they hold is a quarter of everything in the trade.
+        Assert.All(trader.Listings.Where(x => world.Lines[x.Line].Slow).GroupBy(x => x.Line), x => Assert.Single(x));
+        var held = trader.Positions.Where((_, i) => world.Lines[i].Slow).Sum(x => x.Cost);
+        Assert.InRange(held, 0, (trader.Gil + trader.Positions.Sum(x => x.Cost)) * 0.3);
+
+        // The other markets see the same buyers, competitors and cheap lots as without them.
+        IEnumerable<(int, int, uint, uint, double)> Lots(World of) => of.AllOffers().Where(x => x.Line < Traded.Length)
+            .Select(x => (x.Line, x.World, x.Offer.Price, x.Offer.Units, x.Offer.Appears));
+        Assert.Equal(Lots(Run(scenario, settings: new() { SteadyPercent = 0 }).World), Lots(world));
     }
 
     [Fact]

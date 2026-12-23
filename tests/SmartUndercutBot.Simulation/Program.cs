@@ -60,10 +60,11 @@ static void Why(string key, Settings settings, int seeds, string? only)
     var scenario = Scenario.All.First(x => x.Key == key);
     var runs = new Results[seeds];
     Parallel.For(0, seeds, n => runs[n] = Simulation.Run(scenario, settings, (ulong)n + 1, explain: true));
-    var wanted = runs.SelectMany(x => x.Reasons).Where(x => only is null || Lines.All[x.Key.Line].Name.Contains(only)).ToArray();
+    string Name(int line) => runs[0].Lines[line].Name;
+    var wanted = runs.SelectMany(x => x.Reasons).Where(x => only is null || Name(x.Key.Line).Contains(only)).ToArray();
     foreach (var reason in wanted.GroupBy(x => x.Key.Reason).OrderByDescending(x => x.Sum(y => y.Value)))
         Console.WriteLine($"{reason.Sum(x => x.Value) / seeds,10:N0} a day  {reason.Key}   " + string.Join(", ", reason.GroupBy(x => x.Key.Line)
-            .OrderByDescending(x => x.Sum(y => y.Value)).Take(6).Select(x => $"{Lines.All[x.Key].Name.Replace("Craftsman's ", "").Replace("Grade 4 Gemdraught of ", "").Replace("General-purpose ", "")} {x.Sum(y => y.Value) / seeds / 1000:N0}k")));
+            .OrderByDescending(x => x.Sum(y => y.Value)).Take(6).Select(x => $"{Name(x.Key).Replace("Craftsman's ", "").Replace("Grade 4 Gemdraught of ", "").Replace("General-purpose ", "")} {x.Sum(y => y.Value) / seeds / 1000:N0}k")));
 }
 
 // Where the profit of one situation comes from, and what was passed over.
@@ -110,7 +111,7 @@ static void Compare(Run before, Run after, bool all)
             {
                 var a = Mean(group.Select(x => x.Figures[name]));
                 var b = Mean(after.Rows.Where(x => x.Scenario == group.Key.Scenario).Select(x => x.Figures[name]));
-                var format = name is "Slots in use" or "Wealth in stock" or "Most wealth in stock" or "Largest drop in wealth" or "Part of it bought" or "Part gone before anyone reported it" or "Share of sales while listed" ? "P1"
+                var format = name is "Slots in use" or "Wealth in stock" or "Most wealth in stock" or "Largest drop in wealth" or "Part of it bought" or "Part gone before anyone reported it" or "Share of sales while listed" or "Margin on slow goods" ? "P1"
                     : Math.Abs(a) < 1000 && Math.Abs(b) < 1000 ? "N1" : "N0";
                 text.AppendLine($"| {name} | {a.ToString(format)} | {b.ToString(format)} |");
             }

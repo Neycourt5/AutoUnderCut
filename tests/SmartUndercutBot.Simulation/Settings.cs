@@ -39,6 +39,8 @@ internal sealed record Settings
     /// sell instead of being undercut. Zero always goes under the cheapest one.
     /// </summary>
     public double WaitHours { get; init; }
+    /// <summary>The part of the gil and of the listings that slow goods may take; zero for none of them.</summary>
+    public decimal SteadyPercent { get; init; } = Decisions.SteadyPercent;
     /// <summary>Kept in the bags of each pinned food and potion.</summary>
     public uint KeptBack { get; init; }
 

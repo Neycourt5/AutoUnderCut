@@ -1,6 +1,6 @@
 namespace SmartUndercutBot.Simulation;
 
-public enum LineKind { Food, Potion, Dye, Materia, Reagent }
+public enum LineKind { Food, Potion, Dye, Materia, Reagent, Steady }
 
 /// <summary>One traded market.</summary>
 /// <param name="Price">What buyers pay at home on an ordinary day.</param>
@@ -13,12 +13,14 @@ public enum LineKind { Food, Potion, Dye, Materia, Reagent }
 /// <param name="Swing">Day-to-day movement that comes back, as a fraction of the price.</param>
 /// <param name="Wander">Day-to-day movement that stays.</param>
 /// <param name="Drift">Change a day from now on that nobody can see coming.</param>
+/// <param name="Stack">How many the game puts in one stack, up to what one listing holds.</param>
 public sealed record LineSpec(
     uint ItemId, string Name, LineKind Kind, double Price, double UnitsPerDay, SizeMix Wanted, SizeMix Rows, int Board,
-    double Spread, double CheapLotsPerDay, SizeMix Lots, double Swing = 0.10, double Wander = 0.05, double Drift = 0)
+    double Spread, double CheapLotsPerDay, SizeMix Lots, double Swing = 0.10, double Wander = 0.05, double Drift = 0, int Stack = 99)
 {
     public bool HighQuality => Kind is LineKind.Food or LineKind.Potion;
     public bool Consumable => HighQuality;
+    public bool Slow => Kind == LineKind.Steady;
 }
 
 /// <summary>
