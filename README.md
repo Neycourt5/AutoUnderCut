@@ -35,8 +35,10 @@ Start repeats this until you stop it:
 - The usual price is 1 gil under the cheapest real competitor.
 - A few cheap units that the market buys up within half a day are ignored.
 - A price that is lower than it needs to be is raised, to at most 110% of recent sales.
-- Stock whose cost is known is never sold at a loss, with one exception: if the market stays
-  below its cost for 24 hours, it may go down to 5% under cost.
+- Stock whose cost is known is not sold at a loss, with two exceptions. If the market stays below
+  its cost for 24 hours, it may go down to 5% under cost. And if you press **Take the loss** on the
+  Stock tab, that one item follows the market down whatever it cost. It is not bought again until
+  none of it is left, and you can change your mind at any time.
 - A price 60% below recent sales is treated as a mistake or a price war and not followed.
 
 ### Buying
@@ -81,10 +83,31 @@ Once a day it looks at what sells well at home and is cheaper elsewhere. Food an
 added on their own, two at a time and six at most, and dropped again when they stop qualifying.
 Everything else is only suggested, under **Markets > Other markets**.
 
+### Steady sellers
+
+Many goods sell only a few times a week, but at a price that holds: hairstyles, mounts, furniture,
+crafting materials, rare fish. Once a day the plugin goes through everything that is sold at home
+and picks the ones that
+
+- sold at least ten times in two weeks, to three buyers or more, none of whom took over 35%;
+- held their price in three of the last four weeks, with no drop in the latest sales;
+- are worth at least 100,000 gil a stack, or a piece if they do not stack.
+
+The best 60 that are cheap enough somewhere are looked for on trips, for the same margin and profit
+as other goods. The plan counts on a price from their poorer weeks, not on what the board happens
+to ask that day. Each of them gets one listing, and together they may take 25% of your gil and 25%
+of your sale slots. If you got something of that kind yourself, it is never sold.
+
+**Markets > Steady sellers** shows what was found and why each one is bought or not. Gear is left
+out: the game puts it into the Armoury Chest, where the plugin cannot see it.
+
 ### Left running overnight
 
 It is meant to be left alone, so it recovers from most trouble by itself:
 
+- It walks right up to a market board or a bell before clicking it. If one does not open all the
+  same, it steps closer and clicks again, four times at most. If the board at home stays shut before
+  the purchases, the trip goes back to it once more before it gives up what it found.
 - If the bell list closes, a menu stalls or a check runs into an error, it returns to the bell
   and starts a fresh check. That check reads every listing, price and gil balance again.
 - If the game never confirms a new listing, the stack is counted as listed, so it cannot go up
@@ -107,7 +130,7 @@ If you log in with another character, the trip of the first one ends there and s
 | **Overview** | What did I earn, where is my gil, what happens next, does anything need me? |
 | **Stock** | What do I hold, what did it cost, how long will it last, what may be sold? |
 | **Shopping** | Where does the next trip go, and why was each item bought or skipped? |
-| **Markets** | What do my lines cost elsewhere, and what else sells well? |
+| **Markets** | What do my lines cost elsewhere, and what else sells well or steadily? |
 | **Results** | Which items, trips and days earned the most? |
 | **Settings** | Every limit, with an explanation when you point at it. |
 | **Activity** | What did the last price checks decide, and why? |
@@ -129,6 +152,9 @@ The books begin when this version first runs. Nothing from before is guessed.
 - **Food and potions are used until** (Stock levels): enter the date of the next expansion, and
   stock of current food and potions runs down in time.
 - **Other goods too** (Markets, off): lets the daily look add dyes, materials and gear as well.
+- **Buy steady sellers** (Markets, on): with how much of your gil and sale slots they may take, and
+  their last day. That is 2 February 2027, three weeks before the next expansion, when many of these
+  prices are expected to fall. Whatever is left on that day is sold off.
 - **Shop in the other region too** (Trips), **Fill every retainer** (Stock levels) and **Recover
   on its own** (Automation) are on. Each can be switched off.
 - **Your retainers' city** is not a setting here, but it matters a great deal: each city takes
@@ -165,6 +191,7 @@ about your character, retainers, gil or sales leaves your computer.
 | `SmartUndercutBot/trade-ledger-*.json` | Purchases, sales, trips and daily results |
 | `SmartUndercutBot/price-memory-*.json` | Prices seen in the last seven days |
 | `SmartUndercutBot/portfolio-*.json` | What is on your retainers and in your bags |
+| `SmartUndercutBot/steady-goods-*.json` | The steady sellers found by the last look |
 | `SmartUndercutBot/wealth-history-*.json` | The wealth graph |
 | `SmartUndercutBot/logs` | One log for each session |
 

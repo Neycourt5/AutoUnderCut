@@ -1,3 +1,56 @@
+# Completed: steady sellers, taking a loss, and boards that ignore a click (v1.0.0.83)
+
+Started 2026-12-23. The user asked whether the plugin trades the best goods for making gil, had it researched by independent agents who then argued over each other's results, and answered the proposal with "Build it". While it was being built they added that old, dear stock should be sellable at a loss, so that its gil can go into something better.
+
+## What the research found
+
+Everything below is public sales history of the home world, replayed. It is not a forecast, and how often our own listings win a slow sale has never been measured in the game.
+
+- Of the 57 goods the plugin may buy, 13 earned practically everything in 40 replayed days.
+- It passed over goods that sell fewer than 20 times a week. About 80 of those sold steadily, at a price that held for weeks, and could be bought much cheaper elsewhere. With them the replay earned about a third more. An outside critic put the gain anywhere between 5 and 60%.
+- Prices of slow goods jump. Buying whatever looked cheap against last week lost most of that gain again. What helped was to judge each market by weeks, by several buyers, and by its poorer weeks.
+- Gear looked best of all, but the game puts bought gear into the Armoury Chest, where the plugin cannot see it.
+
+## What was done
+
+- [x] A. **Steady sellers.** Once a day everything sold at home is gone through in the background, and the goods that pass are bought on trips like any other line: one listing each, at most 25% of the gil and of the sale slots together (`SteadyGoodsPolicy`, `SteadyGoodsService`). Margin, profit per lot, the ten-day limit and the live check before every purchase are the same as before. The rules are in section 12 of [PURCHASING_RESALE_LOGIC.md](PURCHASING_RESALE_LOGIC.md).
+- [x] B. Only units the plugin bought are ever sold of them. What the player got themself stays in the bags. Where that cannot be told, with another character or with "Check every retainer" off, none of them are bought or listed.
+- [x] C. Buying them ends on 2 February 2027, three weeks before patch 8.0. The day is a setting.
+- [x] D. **Take the loss**, a button for each item on the Stock tab that is worth less than it cost. That item follows the market down, is not bought again until none is left, and can be taken back. The Overview says when old stock is what trips are waiting for.
+- [x] E. **Market boards that stayed shut.** The plugin stopped the walk to a board as soon as it was within 4.5 yalms and clicked from there. Now it clicks from 3.5, or from where the walk ends by itself. If a board or bell still does not open, it steps closer and clicks again, four times at most. The home board gets a second visit before a trip gives up what it found.
+- [x] F. Two explanations were wrong: "Already first in line" for a listing under its floor, and "Nobody else sells it" when only our own listings were among those read. The second one appeared 317 times in the log of one morning.
+- [x] G. The dashboard has a list of the steady sellers with the reason why each one is bought or not, and their settings under Settings > Markets.
+
+Settings stay at version 49; the new ones have defaults. **No existing margin, limit or tier rule changed.** In 22 simulated situations with 20 seeds each, this version without steady sellers traded exactly like v1.0.0.82.
+
+Three known limits, left as they are:
+
+- If a bought piece sells and the player finds the same item, both during one trip or one round of the retainers, the found one can be taken for the bought one.
+- How often our single listing wins a slow sale is assumed (20%) until our own record has enough sales of an item.
+- The daily look needs Universalis. When it does not answer, the lines of the last look stay for three days, then nothing steady is bought.
+
+## Seen in the game with v1.0.0.82
+
+- The walk to the aetheryte works, and all three retainers' 60 slots were in use again.
+- **Four of 18 market boards stayed shut** on 2026-12-23. For ten of these visits the game's log tells where the character stood: the three that failed were clicked from 4.06 to 4.12 yalms, the seven that opened from 2.90 to 3.33. Having just logged in is not the reason, as six of nine boards clicked seconds after a login opened. One was the home board at the end of a trip of nine minutes, which then bought nothing. Two cost another trip its look at one world and five of its six purchases, most of what it was expected to earn. The last was on the only world its trip was made for. E is about that.
+
+## Validation
+
+- [x] 1,255 tests pass, 118 more than for v1.0.0.82. The Release build has no warnings.
+- [x] Two rounds of review by independent readers. Everything they found is fixed, and so are two defects the simulator showed: more than 15 listings when the bags were full, or when a line stopped passing before its goods were listed. 23 of these fixes were taken out again, one at a time, and at least one test failed every time.
+- [x] `TravelChaosTests` now has boards and bells that ignore clicks, and walks that end out of their reach. In 3,000 random half days with 689,783 clicks, 182,094 of them repeated, nothing was bought twice or after Stop, and every day ended at the bell.
+- [x] The daily look was tried with real prices, the last time with the final code: 131 requests in under six minutes, none failed. Of 8,816 goods 176 passed, and 49 of them were cheap enough somewhere.
+- [x] The same rule was replayed on real sales, on 18 days from 20 November to 7 December 2026, each judged only by what had been sold until then: 15 listings, 1.25 million gil, one round of buying. It ended 711,000 gil up on average after writing off what was left, and 89% had sold within two weeks. Buying what looked cheap against last week's average ended 431,000 up. With half as many sales going to us it was 592,000 against 368,000.
+- [x] Simulator, 12 situations with 10 seeds each: better in every one of them, by 15 to 93%. The other goods earned 95 to 101% of what they did without them. Never more than 15 listings. These are synthetic markets, and the gain in the game will be smaller. Details are in the [README](tests/SmartUndercutBot.Simulation/README.md).
+- [x] The settings upgrade was rehearsed on a copy of the live file: all 272 lines and every value kept, only the new fields added.
+- [x] The changed parts of the dashboard were drawn without the game.
+- [ ] Not run in the game. What to look for is under "To look at in the first live session" below.
+
+## Left out, and why
+
+- **Gear.** Two ways were looked at. Moving pieces out of the Armoury Chest is a new kind of game action that cannot be tried without the game. The game's own option to put new gear into the bags was not found among the settings a plugin can read reliably. Until one of them is proven, no gear is bought.
+- **Fewer searches for lines that never pay.** The time saved looked too small for the risk of missing a good day.
+
 # Completed: full worlds, walks to the aetheryte, and retainers that are closed (v1.0.0.82)
 
 Started 2026-12-22, during the first live session of v1.0.0.81. The user saw a trip stand still in front of a full world, saw the character teleport to an aetheryte ten steps away, and pointed out that the dashboard counted the sale slots of a retainer that cannot be opened. The log of that session showed a fourth thing.
@@ -36,7 +89,7 @@ No setting was added and settings stay at version 49. No margin, price or tier r
 - [x] The new code was broken on purpose in 44 ways, one at a time. Those that went unnoticed at first got tests of their own. Now at least one test fails for each.
 - [x] `TravelChaosTests` ran 3,000 random half days with full worlds, a world list left open, and walks that get stuck or are turned down: 440,480 visits, 5,176 full worlds, 280,274 walks that arrived and 8,799 that were given up. Nothing was bought twice or after Stop, no journey began while the character was still walking or behind an open list, and no world that refused cost more than 20 seconds.
 - [x] The Shopping tab was drawn without the game, with two worlds left out.
-- [ ] Not run in the game. What to look for is under "To look at in the first live session" below.
+- [x] Ran in the game on 2026-12-23. What it showed is under v1.0.0.83 above.
 
 ## Forty sale slots instead of sixty
 
@@ -48,7 +101,7 @@ Every setting that depends on the number of slots follows the last full check, s
 ## Seen in that session, not changed
 
 - **The ten-day limit refused the best offer of the trip**, by half a day (`InventoryCoveragePolicy.FirstLotMaximumDays`, added in v1.0.0.80 for lines that are not preferred). The lot cost about a twentieth of what it would bring at home, so a day of sales would have paid for it. The proposal was to let a lot through when the part that sells within ten days already pays for all of it, with the required margin and the minimum profit on top. **Decided by the user on 2026-12-22: the limit stays as it is.**
-- **A wrong explanation.** When a listing lies under its own floor and the market is lower still, `RaiseTowardFront` says "Already first in line." The price is right, only the text is not. It shows up when the city raises its seller fee on stock listed at break-even. To be fixed with the next update.
+- **A wrong explanation.** When a listing lies under its own floor and the market is lower still, `RaiseTowardFront` says "Already first in line." The price is right, only the text is not. It shows up when the city raises its seller fee on stock listed at break-even. Fixed in v1.0.0.83.
 - **Stock that cost twice today's price** is best left alone. In the simulator, where a fallen price stays down, selling it off or taking it off the board was clearly better. The public history says otherwise: the price of Strength gemdraughts at Siren went from about 2,000 to 4,000 on 1 December and again on 8 December, and came back down each time. So the limit of 5% under cost stays. The simulator's prices swing too little to answer that question.
 
 ## Publication
@@ -224,11 +277,19 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 
 ## To look at in the first live session
 
-The first live session since v1.0.0.73 was on 2026-12-22 with v1.0.0.81. What it proved is listed under v1.0.0.82 above. Still open, all of it in the session log unless noted:
+The first live sessions since v1.0.0.73 were on 2026-12-22 with v1.0.0.81 and on 2026-12-23 with v1.0.0.82. What they proved is listed under v1.0.0.82 and v1.0.0.83 above. Still open, all of it in the session log unless noted:
+
+New in v1.0.0.83:
+
+- `STEADY GOODS`: that the daily look finishes in the background, how many goods pass, and how many are cheap enough.
+- **How many of the sales of a steady good go to our listing.** The plan assumes 20% for goods sold one at a time. What was measured is in the tip on "Your share of the home market" under Settings > Stock levels, and the plugin plans with it from then on.
+- `KEPT FOR YOU`: only for items the player had or found. Never for one the plugin bought.
+- `TAKING THE LOSS`: that the item follows the cheapest rival from the next check on, and is bought again only once none is left.
+- `has not opened yet; trying again`: whether a board or a bell still ignores the first click now that the character walks closer, and whether the next click opens it.
+
+Still open from before:
 
 - `WORLD VISIT REFUSED` and `WORLD FULL`: that the game's refusal is heard at a full world, by number, on the screen or both, and that the trip goes on within seconds.
-- `Walked to the aetheryte in ... seconds`: that it gets there from the board of each city used, and that no teleport follows.
-- `RETAINERS: ... can no longer be opened`: once, after the first full check. From then on the dashboard counts only the sale slots of the others.
 - Results > Items: whether booked sales match the retainers' sale history.
 - If `STUCK AT THE CHARACTER SCREEN` appears, whether Lifestream brings the character home.
 - An unattended night: whether recovery gets back to the bell, and how often (`UNATTENDED RECOVERY`).

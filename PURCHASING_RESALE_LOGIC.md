@@ -1,6 +1,6 @@
 # How it buys and sells
 
-The rules as of version 1.0.0.82, settings version 49. The code is the authority; the file
+The rules as of version 1.0.0.83, settings version 49. The code is the authority; the file
 names are given so each rule can be checked there. Earlier versions of this document are in the
 Git history.
 
@@ -25,6 +25,8 @@ pauses while the character is away on a trip.
 | Live market board | Listings and recent sales | Every check, every trip | Every price and every purchase |
 | Universalis, other worlds | Cheapest listings of each line, one request per region | 10 min† | Where to travel |
 | Universalis, home world | Listings and a week of sales | 30 min | Resale price before a trip, sizes, stock levels |
+| Universalis, home world | Eight weeks of sales of everything that could sell steadily | Daily | Steady sellers |
+| Universalis, other worlds | Their cheapest price, one request per 100 items and region | Hourly | Which of them to look for |
 | Universalis, tax rates | The fee of each retainer city | At start, then daily | Advice about the city |
 | Saddlebag Exchange | What sold at home in a week | Daily† | Finding new lines |
 
@@ -69,6 +71,7 @@ sales. Until one is known, 5% is assumed.
 | Other goods that sell fast | 25%† |
 | Slower goods | 25%† |
 | Low-value lots | 35%† |
+| Steady sellers (section 12) | 25%†, or 20%† for food and potions that sell fast |
 | Anything | never below 20%† |
 | Lots that should sell within a day, if switched on | off† |
 
@@ -76,6 +79,8 @@ sales. Until one is known, 5% is assumed.
 - Food and potions are judged by a full stack of 99, everything else by the lot itself.
 - With fewer than three recent sales at home, a line has to clear at least the standard margin.
 - Every lot must earn 25,000 gil† and every unit 100 gil†.
+- Steady sellers are spared the 35%, which is there because low prices prove little. Theirs have held
+  for weeks. Their margin is reckoned from the planned price in section 12, not from today's board.
 
 The **quick-sale margin** is optional. If it is set, a lot that your own listings should sell
 within a day†, counting everything of it already held, may be bought at that margin instead. The
@@ -101,6 +106,7 @@ listings** sell: units sold at home a day, times your share of that market.
 | Core | Lines you marked as preferred | 1.25 | Goal of 75%† of all listings |
 | Secondary | 10 units a day, 150,000 gil a listing, enough profit | 1.0 | |
 | Opportunistic | Everything else | 0.6 | At most 10%† of slots and gil |
+| Steady | What the daily look found (section 12) | 1.0 | At most 25%† of slots and gil, next to the others |
 
 Once every sale slot is covered, at most 20%† of the gil goes into spare stock that is not
 preferred. The comparison holds all purchases of a trip to that at once, at the prices it saw.
@@ -271,12 +277,18 @@ Materia XI, 3 for Command Materia XII and 5 for Mason's Abrasive.
 4. **A price 60%† below recent sales** is taken for a mistake or a price war, and nothing changes.
    Stock that still earns a profit there may follow.
 5. **Below cost:** go to break-even at once. If the market stays below cost for 24 hours†, follow it
-   to at most 5%† under cost.
+   to at most 5%† under cost. Steady sellers wait for 72 hours, because one cheap listing in a slow
+   market is usually bought within a day or two and the price is back.
 6. **Lower than necessary:** raise to just under the cheapest competitor, at most 110%† of recent
    sales.
 7. **Already the cheapest:** change nothing.
 8. **Never below the floor:** what the stock cost plus one gil, after the seller fee, or your own
    minimum for the item.
+
+**Taking the loss.** The button on the Stock tab takes what one item cost out of points 5 and 8. From
+the next check on it follows the cheapest real competitor down, but not to a price that looks like a
+mistake (point 4), and never under your own minimum for it. No trip buys it until none of it is left,
+and then the choice is forgotten. Other items keep their limits.
 
 HQ and NQ are separate markets. The general rule under **Settings > Pricing** applies to every item
 unless you give an item its own. After a change, the price is read back from the retainer's list,
@@ -321,6 +333,48 @@ the high quality sells for.
   at least 75,000 gil is in reach.
 - A line you removed is not added again.
 
+### Steady sellers
+
+`SteadyGoodsPolicy`, `SteadyGoodsService`. A week of sales says little about goods that sell a few
+times a week: one buyer can make most of them, and one good week looks like a trend. So these are
+judged by eight weeks of sales at home, once a day, in the background. That takes about 130
+requests, with a second between them. An item passes if
+
+- it sold at least 10 times in the last 14 days, to at least 3 buyers, none of whom took over 35%;
+- its median price was at least 85% of the planned price in 3 of the last 4 weeks;
+- the median of its last 5 sales is at least 95% of the planned price;
+- a full stack, or one piece of what does not stack, is worth at least 100,000 gil.
+
+The **planned price** is what the cheaper sales of the last 14 days went for (the price that 30% of
+the units stayed under), or the median of a poor week, the second poorest of eight, if that is lower.
+Purchases are reckoned with it for three days at most, then the item has to have passed again.
+
+**What is looked for.** Once an hour the cheapest price of each on the other worlds is read. The 60
+that should earn the most a day become lines of their own, between trips. Their remembered prices
+then go through the same planner as everything else, and every purchase through the same live checks
+(section 8).
+
+**How much of it.** Listings have the size that most units are bought in. One listing of each is up at
+a time. A second one may wait in the bags if buyers take several at once, or if more than two a day
+are sold singly. What is left over of a lot follows its listing, however little it is. For goods
+that are bought singly, 20% of the sales are expected to be ours until our own record says otherwise:
+that is what single listings of other sellers won. A first lot must sell within ten days.
+Together these goods take 25%† of a trip's gil, 25%† of all gil and stock taken together, and 25%† of
+the sale slots, 15 of 60. Stock waiting in the bags does not count as slots.
+
+**What is yours stays yours.** The plugin sells as many units as it has on record as bought. Any more
+of that item in your bags are kept back, and the log says `KEPT FOR YOU`. That includes what turns up
+between a login and the first check, when a bought piece may have sold unseen. With another character
+than the one the purchases are on record for, or with **Check every retainer** off, none of these
+goods are bought or listed, because it cannot be told whose they are.
+
+**When it ends.** What no longer passes is not bought any more, and what is held is sold as usual. The
+same happens to all of them when the switch is turned off, and after 2 February 2027†.
+
+**Left out:** gear, because the game puts it into the Armoury Chest and the plugin only sees the bags;
+materials bought with tomestones; normal quality of goods that also come in high quality, while only
+high quality is bought†.
+
 ## 13. When something goes wrong
 
 | What happened | What it does |
@@ -333,6 +387,8 @@ the high quality sells for.
 | Listing from the bags broke off | A full check after 5 minutes, up to 30 when it keeps happening |
 | Five fresh starts† without one finished check | Stops until you press Start |
 | A menu closed, a board did not answer | Tries again with growing pauses, then moves on |
+| A board or bell does not open | It is clicked from at most 3.5 yalms, or from where the walk to it ends. If it stays shut, the character steps up to 2 yalms and clicks again every four seconds, four times at most |
+| The board at home stays shut or silent before the purchases | One second visit, then the trip ends without buying |
 | Two searches in a row without an answer | Leaves that world |
 | World cannot be reached | Skips it, comes back to it at the end, then avoids it for an hour |
 | Stopped on another world | Tries to get home: after 30 seconds, one minute, two minutes and so on |
@@ -367,3 +423,6 @@ One file for each session in `pluginConfigs/SmartUndercutBot/logs`. Useful words
 | `BELOW COST`, `BACK ABOVE COST` | Stock whose market fell below its cost |
 | `RETAINER SALE`, `SELLER FEE` | Sales and the fee they showed |
 | `MARKET SCAN`, `MARKET DISCOVERY` | Reading public prices, and new lines |
+| `STEADY GOODS` | The daily look for steady sellers, and which became lines |
+| `KEPT FOR YOU` | Units the plugin did not buy and will not sell |
+| `TAKING THE LOSS` | An item you chose to sell whatever it cost |
