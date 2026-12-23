@@ -51,6 +51,13 @@ Three known limits, left as they are:
 - **Gear.** Two ways were looked at. Moving pieces out of the Armoury Chest is a new kind of game action that cannot be tried without the game. The game's own option to put new gear into the bags was not found among the settings a plugin can read reliably. Until one of them is proven, no gear is bought.
 - **Fewer searches for lines that never pay.** The time saved looked too small for the risk of missing a good day.
 
+## Publication
+
+- [x] Released on 2026-12-23 and verified from the public download URLs. Commit e807993 pushed to origin/main, annotated tag v1.0.0.83 on it. Release workflow 51427564722 and Build 51427549191 both succeeded on that commit.
+- The latest release is v1.0.0.83, published 20:12 UTC, not a draft or prerelease. The public latest `repo.json` and the ZIP manifest report 1.0.0.83 / API 15, with the install and update URLs unchanged.
+- Both DLLs and the manifest are at the ZIP root. The ZIP is 1,296,088 bytes, and its SHA-256 matches GitHub's digest: 8084F6DF23FB5C8CE6E1A686447DFD4091AE6E9400A9FD59B7A3F2FE59035A19.
+- Ready through the Dalamud installer. Nothing new in this version has run in the game yet.
+
 # Completed: full worlds, walks to the aetheryte, and retainers that are closed (v1.0.0.82)
 
 Started 2026-12-22, during the first live session of v1.0.0.81. The user saw a trip stand still in front of a full world, saw the character teleport to an aetheryte ten steps away, and pointed out that the dashboard counted the sale slots of a retainer that cannot be opened. The log of that session showed a fourth thing.
