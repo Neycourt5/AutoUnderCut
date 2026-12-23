@@ -2978,6 +2978,12 @@ public sealed partial class ProcurementController : IDisposable
 
     private bool MayBuy(ProcurementRule rule) => configuration.Current.MayBuy(rule, timeProvider.GetUtcNow());
 
+    /// <summary>Whether any of an item is listed, waits to be, or was bought and is not known to be gone.</summary>
+    public bool Holds(uint itemId) =>
+        configuration.Current.PerItemRules.TryGetValue(itemId, out var rule) && rule?.CostBasisUnits > 0 ||
+        repricing.ListedStock.Any(x => x.ItemId == itemId) ||
+        ledger.Snapshot().Any(x => x.ItemId == itemId && x.PendingQuantity > 0);
+
     /// <summary>
     /// Units of an item the plugin bought that are in the bags. What the player came by on
     /// another way is theirs, and another character's costs say nothing about these bags.

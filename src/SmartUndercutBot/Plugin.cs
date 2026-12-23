@@ -54,6 +54,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly PriceMemoryService priceMemory;
     private readonly TradeLedgerService tradeLedger;
     private readonly MarketScanService marketScan;
+    private readonly SteadyGoodsService steadyGoods;
     private readonly RetainerSaleService retainerSales;
 
     public Plugin()
@@ -169,6 +170,19 @@ public sealed class Plugin : IDalamudPlugin
                 listingValue: () => procurement.ListingValueTarget,
                 // The other region is scanned only while shopping may travel there.
                 regions: () => worldDirectory.ShoppingRegions(HomeWorldName(), procurement.CrossRegionShoppingActive)));
+            steadyGoods = cleanup.Track(new SteadyGoodsService(
+                new MarketScanSource(universalis, marketStatistics),
+                configuration,
+                PluginInterface.ConfigDirectory.FullName,
+                () => PlayerState.IsLoaded ? PlayerState.ContentId : 0,
+                HomeWorldName,
+                universalis.TradeableGoods,
+                universalis.LookupItem,
+                universalis.ResolveWorldName,
+                () => worldDirectory.ShoppingRegions(HomeWorldName(), procurement.CrossRegionShoppingActive),
+                mayChangeLines: () => PlayerState.IsLoaded && !procurement.IsActive,
+                isHeld: procurement.Holds,
+                automationLog));
             retainerSales = cleanup.Track(new RetainerSaleService(
                 ChatGui,
                 configuration,
@@ -397,6 +411,7 @@ public sealed class Plugin : IDalamudPlugin
             priceMemory.Update();
             tradeLedger.Update(stockAutomation.IsRunning);
             marketScan.Update();
+            steadyGoods.Update();
         }
         catch (Exception ex)
         {

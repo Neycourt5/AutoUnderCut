@@ -200,6 +200,13 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
             .Select(x => LookupItem(x.Row.RowId)).OfType<MarketItemFacts>().ToArray();
     }
 
+    /// <summary>
+    /// Everything the plugin could trade in: not unique, so more than one fits in the bags, and
+    /// no gear, which lands in the Armoury Chest where the plugin does not look.
+    /// </summary>
+    public IReadOnlyList<uint> TradeableGoods() => TradeableItems()
+        .Where(x => !x.Row.IsUnique && x.Row.EquipSlotCategory.RowId == 0).Select(x => x.Row.RowId).ToArray();
+
     private IEnumerable<(Item Row, string Name)> TradeableItems() => dataManager.GetExcelSheet<Item>()
         .Where(x => !x.IsUntradable && x.ItemSearchCategory.RowId != 0)
         .Select(x => (Row: x, Name: x.Name.ToString()))
@@ -435,6 +442,11 @@ public sealed class UniversalisService : IUniversalisService, IDisposable
         $"https://universalis.app/api/v2/{Uri.EscapeDataString(world)}/{string.Join(',', itemIds)}" +
         $"?listings=20&entries={SalesVelocityPolicy.HistoryEntries}&statsWithin=604800000&hq={(highQuality ? "true" : "false")}" +
         (itemIds.Count > 1 ? "&fields=" + WorldMarketFields : string.Empty), itemIds.Count, token);
+
+    /// <summary>Every sale of these items on one world over so many days, a thousand of each at most.</summary>
+    public Task<JsonDocument?> SalesHistoryAsync(IReadOnlyList<uint> itemIds, string world, int days, CancellationToken token) =>
+        GetJsonAsync($"https://universalis.app/api/v2/history/{Uri.EscapeDataString(world)}/{string.Join(',', itemIds)}" +
+                     $"?entriesToReturn=1000&entriesWithin={days * 86_400}", itemIds.Count, token);
 
     /// <summary>The cached aggregate for at most a hundred ids.</summary>
     public Task<JsonDocument?> AggregatedAsync(IReadOnlyList<uint> itemIds, string scope, CancellationToken token) =>

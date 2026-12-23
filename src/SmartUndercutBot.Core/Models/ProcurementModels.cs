@@ -191,6 +191,10 @@ public sealed class ProcurementRule
     public bool Steady { get; set; }
     // The most a unit of a steady line is counted on to bring, however dear the board is.
     public uint PlanPrice { get; set; }
+    // When that was judged. A plan price a few days old is not bought on any more.
+    public DateTimeOffset? PlanPriceAt { get; set; }
+    // A method: a property would end up in the saved file.
+    public bool IsHighQualityOnly() => RequireHighQuality;
     public ProcurementRule Clone() => (ProcurementRule)MemberwiseClone();
 }
 

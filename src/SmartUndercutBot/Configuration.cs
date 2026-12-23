@@ -341,7 +341,8 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Whether a line may be bought at all now. Price, demand and room are judged later.</summary>
     public bool MayBuy(ProcurementRule rule, DateTimeOffset now) => rule is { Enabled: true, LiquidateOnly: false } &&
-        rule.ItemId != 0 && !IsTakingTheLoss(rule.ItemId) && (!rule.Steady || MayBuySteadyGoods(now));
+        rule.ItemId != 0 && !IsTakingTheLoss(rule.ItemId) &&
+        (!rule.Steady || MayBuySteadyGoods(now) && rule.PlanPriceAt is { } judged && now - judged < SteadyGoodsPolicy.GoodFor);
 
     /// <summary>Whether slow goods may be bought now: the switch is on and their last day has not come.</summary>
     public bool MayBuySteadyGoods(DateTimeOffset now) => SteadyGoodsEnabled && SteadyGoodsMaximumPercent > 0 &&

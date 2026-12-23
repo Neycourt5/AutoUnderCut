@@ -15,6 +15,14 @@ public sealed record SteadyMarket(
     uint PlanPrice, decimal UnitsPerDay, int Sales, int Buyers, decimal LargestBuyerPercent, int WeeksHeld,
     DateTimeOffset LastSaleAt);
 
+/// <summary>A steady market as it was judged, with what is needed to trade it.</summary>
+public sealed record SteadyGood(
+    uint ItemId, string ItemName, bool IsHighQuality, int StackSize, bool IsFoodOrMedicine, string Category,
+    SteadyMarket Market, DateTimeOffset JudgedAt);
+
+/// <summary>A steady market and the cheapest offer elsewhere. It pays when a day of it is worth anything.</summary>
+public sealed record SteadyOffer(SteadyGood Good, uint CheapestPrice, string World, decimal GilPerDay);
+
 /// <param name="Reason">Why it is not steady enough. Null when it is.</param>
 public sealed record SteadyVerdict(SteadyMarket? Market, string? Reason)
 {
@@ -55,6 +63,9 @@ public static class SteadyGoodsPolicy
 
     /// <summary>Above this many units a day a second piece may wait in the bags.</summary>
     public const decimal SpareAboveUnitsPerDay = 2m;
+
+    /// <summary>How long what was judged steady may be bought on.</summary>
+    public static readonly TimeSpan GoodFor = TimeSpan.FromDays(3);
 
     /// <summary>
     /// How long the market must stay under what a piece cost before it is sold at a loss. One
@@ -100,6 +111,30 @@ public static class SteadyGoodsPolicy
     /// <summary>The share of the sales to count on before our own listings have shown one.</summary>
     public static decimal ExpectedShare(int stackSize, decimal assumed) =>
         stackSize <= 1 ? Math.Min(assumed, SingleGoodsShare) : assumed;
+
+    /// <summary>
+    /// Whether the sales are worth reading, from the world's average price and pace alone. Those
+    /// cover a few days only, so this is generous: the sales themselves decide.
+    /// </summary>
+    public static bool MayBeSteady(WorldQualityFigures figures, int stackSize) =>
+        figures.UnitsPerDay * 7m >= MinimumSales / 4m &&
+        (decimal)figures.AverageSalePrice * Math.Clamp(stackSize, 1, ListingSizePolicy.GameMaximum) >= MinimumStackValue * 0.6m;
+
+    /// <summary>
+    /// Profit a day when bought at this price elsewhere, or zero when that is not cheap enough.
+    /// Only puts one market before another; every purchase is judged again on its own.
+    /// </summary>
+    public static decimal GilPerDay(SteadyGood good, uint cheapestElsewhere, FeeModel fees, decimal requiredRoiPercent, decimal assumedShare)
+    {
+        ArgumentNullException.ThrowIfNull(good);
+        ArgumentNullException.ThrowIfNull(fees);
+        if (cheapestElsewhere == 0)
+            return 0m;
+        var cost = (decimal)fees.LandedUnitCost(cheapestElsewhere);
+        var profit = fees.NetUnitProceeds(good.Market.PlanPrice) - cost;
+        return profit <= 0 || profit * 100m < cost * requiredRoiPercent
+            ? 0m : profit * good.Market.UnitsPerDay * ExpectedShare(good.StackSize, assumedShare);
+    }
 
     /// <summary>
     /// Lots to hold at once, listed and in the bags: one on sale, and one to follow it where

@@ -16,6 +16,9 @@ public sealed class MarketScanSource(UniversalisService universalis, SaddlebagSt
     public Task<JsonDocument?> AggregatedAsync(IReadOnlyList<uint> itemIds, string scope, CancellationToken token) =>
         universalis.AggregatedAsync(itemIds, scope, token);
 
+    public Task<JsonDocument?> SalesHistoryAsync(IReadOnlyList<uint> itemIds, string world, int days, CancellationToken token) =>
+        universalis.SalesHistoryAsync(itemIds, world, days, token);
+
     public Task<JsonDocument?> MarketshareAsync(string world, int hours, int minimumSales, int minimumAveragePrice,
         IReadOnlyList<int> filters, string sortBy, CancellationToken token) =>
         saddlebag.MarketshareAsync(world, hours, minimumSales, minimumAveragePrice, filters, sortBy, token);

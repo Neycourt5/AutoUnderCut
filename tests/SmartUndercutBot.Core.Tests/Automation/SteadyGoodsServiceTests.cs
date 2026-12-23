@@ -1,0 +1,316 @@
+using System.Globalization;
+using System.Text.Json;
+using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
+using SmartUndercutBot.Services;
+using Xunit;
+
+namespace SmartUndercutBot.Core.Tests.Automation;
+
+/// <summary>The daily look for slow but steady goods, and what becomes of the lines it adds.</summary>
+public sealed class SteadyGoodsServiceTests : IDisposable
+{
+    private const uint Mount = 101, Quiet = 102, Own = 103, Hoarded = 104, Dish = 105, Stone = 106;
+    private readonly string folder = Path.Combine(Path.GetTempPath(), "steady-" + Guid.NewGuid().ToString("N"));
+    private readonly Clock clock = new();
+    private readonly ConfigurationService config = new();
+    private readonly AutomationLog log = new();
+    private readonly Market market;
+    private readonly HashSet<uint> held = [];
+    private bool onATrip;
+
+    public SteadyGoodsServiceTests()
+    {
+        market = new(clock);
+        config.Current.ProcurementRules.Clear();
+        config.Current.ProcurementRules.Add(new() { ItemId = Own, ItemName = "My Own Line" });
+    }
+
+    [Fact]
+    public async Task WhatHeldItsPriceAndIsCheapElsewhereBecomesALine()
+    {
+        using var service = Service();
+        await Run(service);
+
+        var rule = Assert.Single(config.Current.ProcurementRules, x => x.Steady);
+        Assert.Equal((Mount, "Steady Mount", 500_000u, 1, 1), (rule.ItemId, rule.ItemName, rule.PlanPrice, rule.TargetStackSize, rule.MaximumSaleSlots));
+        Assert.True(rule.ListFromBags);
+        Assert.True(rule.ReserveHeldUnits);
+        Assert.True(config.Current.MayBuy(rule, clock.GetUtcNow()));
+        var offer = Assert.Single(service.Offers);
+        Assert.Equal((200_000u, "Gilgamesh"), (offer.CheapestPrice, offer.World));
+        // The dish held its price as well, but costs almost as much everywhere else.
+        Assert.Equal([Mount, Dish], service.Goods.Select(x => x.ItemId).Order());
+        Assert.Contains(log.Messages, x => x.Contains("STEADY GOODS") && x.Contains("New: Steady Mount"));
+        // No request ever asked about the tomestone material or the player's own line.
+        Assert.DoesNotContain(market.Calls, x => x.Contains(Own.ToString()) || x.Contains(Stone.ToString()));
+        // And no buyer's name is kept.
+        service.Dispose();
+        Assert.DoesNotContain("Buyer 1", File.ReadAllText(Directory.GetFiles(folder, "steady-goods-*.json").Single()));
+    }
+
+    [Fact]
+    public async Task EverythingIsLookedThroughOnceADayAndTheOffersEveryHour()
+    {
+        using (var service = Service())
+        {
+            await Run(service);
+            var first = market.Calls.Count;
+            await Run(service);
+            Assert.Equal(first, market.Calls.Count);
+
+            clock.Advance(TimeSpan.FromMinutes(61));
+            await Run(service);
+            Assert.Equal(["average North-America 101,105"], market.Calls.Skip(first));
+        }
+        // A restart keeps what was found and only asks where it is cheap.
+        market.Calls.Clear();
+        using var again = Service();
+        await Run(again);
+        Assert.Equal(["average North-America 101,105"], market.Calls);
+        Assert.Single(again.Offers);
+
+        market.Calls.Clear();
+        clock.Advance(TimeSpan.FromHours(24));
+        await Run(again);
+        Assert.Contains(market.Calls, x => x.StartsWith("sales Siren"));
+    }
+
+    [Fact]
+    public async Task ALineThatIsNoLongerCheapGoesUnlessSomeOfItIsHeld()
+    {
+        using var service = Service();
+        await Run(service);
+        held.Add(Mount);
+        market.CheapestMount = 450_000;
+        clock.Advance(TimeSpan.FromMinutes(61));
+        await Run(service);
+        // Still steady, so it may be bought again should it get cheap.
+        Assert.False(Assert.Single(config.Current.ProcurementRules, x => x.Steady).LiquidateOnly);
+
+        held.Clear();
+        clock.Advance(TimeSpan.FromMinutes(61));
+        await Run(service);
+        Assert.DoesNotContain(config.Current.ProcurementRules, x => x.Steady);
+        Assert.Contains(config.Current.ProcurementRules, x => x.ItemId == Own);
+    }
+
+    [Fact]
+    public async Task AHeldLineWhosePriceBrokeIsOnlySoldFromThenOn()
+    {
+        using var service = Service();
+        await Run(service);
+        held.Add(Mount);
+        // The last three went for a fifth of what the weeks before paid.
+        market.MountPrice = sale => sale < 3 ? 100_000u : 500_000u;
+        clock.Advance(TimeSpan.FromHours(25));
+        await Run(service);
+
+        var rule = Assert.Single(config.Current.ProcurementRules, x => x.Steady);
+        Assert.True(rule.LiquidateOnly);
+        Assert.True(ResaleStockPolicy.CanListFromBags(Kept(rule), rule.ItemName, false));
+        Assert.Contains(log.Messages, x => x.Contains("Only sold from now on: Steady Mount"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheSwitchAndTheLastDayEndTheBuyingButNotTheSelling(bool bySwitch)
+    {
+        using var service = Service();
+        await Run(service);
+        held.Add(Mount);
+        if (bySwitch)
+            config.Current.SteadyGoodsEnabled = false;
+        else
+            config.Current.SteadyGoodsBuyUntil = clock.GetUtcNow().LocalDateTime.Date;
+        service.Update();
+        Assert.True(Assert.Single(config.Current.ProcurementRules, x => x.Steady).LiquidateOnly);
+
+        market.Calls.Clear();
+        clock.Advance(TimeSpan.FromHours(48));
+        await Run(service);
+        Assert.Empty(market.Calls);
+    }
+
+    [Fact]
+    public async Task NothingChangesDuringATripOrInARuleOfThePlayers()
+    {
+        using var service = Service();
+        onATrip = true;
+        await Run(service);
+        Assert.DoesNotContain(config.Current.ProcurementRules, x => x.Steady);
+        // The player adds the same item by hand before the trip is over.
+        config.Current.ProcurementRules.Add(new() { ItemId = Mount, ItemName = "Steady Mount", TargetStackSize = 7 });
+        onATrip = false;
+        service.Update();
+        Assert.Equal((false, 7), config.Current.ProcurementRules.Where(x => x.ItemId == Mount).Select(x => (x.Steady, x.TargetStackSize)).Single());
+    }
+
+    [Fact]
+    public async Task ARemovedLineDoesNotComeBack()
+    {
+        using var service = Service();
+        await Run(service);
+        config.Current.ProcurementRules.RemoveAll(x => x.Steady);
+        config.Current.DismissedDiscoveries.Add(Mount);
+        clock.Advance(TimeSpan.FromMinutes(61));
+        await Run(service);
+        Assert.DoesNotContain(config.Current.ProcurementRules, x => x.Steady);
+    }
+
+    [Fact]
+    public async Task WhileTheSiteIsDownNothingIsForgottenAndNothingOldIsBought()
+    {
+        using var service = Service();
+        await Run(service);
+        var rule = Assert.Single(config.Current.ProcurementRules, x => x.Steady);
+        market.Down = true;
+        clock.Advance(TimeSpan.FromHours(25));
+        await Run(service);
+        Assert.Equal([Mount, Dish], service.Goods.Select(x => x.ItemId).Order());
+        Assert.Same(rule, Assert.Single(config.Current.ProcurementRules, x => x.Steady));
+        Assert.True(config.Current.MayBuy(rule, clock.GetUtcNow()));
+        // Three days on, the plan price proves nothing any more.
+        clock.Advance(TimeSpan.FromHours(48));
+        await Run(service);
+        Assert.False(config.Current.MayBuy(rule, clock.GetUtcNow()));
+    }
+
+    [Fact]
+    public async Task NormalQualityOfWhatAlsoComesInHighQualityIsLeftOutWhileOnlyThatIsBought()
+    {
+        market.DishInNormalQuality = true;
+        config.Current.BuyHighQualityOnly = true;
+        using (var service = Service())
+        {
+            await Run(service);
+            Assert.DoesNotContain(service.Goods, x => x.ItemId == Dish);
+        }
+        Directory.Delete(folder, true);
+        config.Current.BuyHighQualityOnly = false;
+        using var both = Service();
+        await Run(both);
+        Assert.False(both.Goods.Single(x => x.ItemId == Dish).IsHighQuality);
+    }
+
+    [Fact]
+    public void SalesAreReadWithoutTheOnesFromAMannequin()
+    {
+        using var answer = JsonDocument.Parse("""
+            {"itemID":7,"entries":[
+              {"hq":true,"pricePerUnit":500,"quantity":2,"buyerName":"A","onMannequin":false,"timestamp":1798022402},
+              {"hq":true,"pricePerUnit":900,"quantity":1,"buyerName":"B","onMannequin":true,"timestamp":1798022402},
+              {"hq":false,"pricePerUnit":300,"quantity":1,"buyerName":null,"timestamp":1798022402},
+              {"hq":false,"pricePerUnit":0,"quantity":1,"timestamp":1798022402},
+              {"hq":false,"pricePerUnit":10,"quantity":1,"timestamp":99999999999999999},
+              {"hq":false,"pricePerUnit":"x","quantity":1,"timestamp":1798022402}, 5]}
+            """);
+        var sales = UniversalisHistoryParser.Parse(answer.RootElement);
+        Assert.Equal(new HomeSale(500, 2, DateTimeOffset.FromUnixTimeSeconds(1798022402), "A"), Assert.Single(sales[(7, true)]));
+        Assert.Equal((300u, ""), (Assert.Single(sales[(7, false)]).PricePerUnit, sales[(7, false)][0].Buyer));
+        using var nothing = JsonDocument.Parse("[]");
+        Assert.Empty(UniversalisHistoryParser.Parse(nothing.RootElement));
+    }
+
+    private static ProcurementRule Kept(ProcurementRule rule)
+    {
+        rule.ReserveHeldUnits = false; // done by the shopper as soon as the bags are readable
+        return rule;
+    }
+
+    private SteadyGoodsService Service() => new(market, config, folder, () => 7, () => "Siren",
+        () => [Mount, Quiet, Own, Hoarded, Dish, Stone], id => id switch
+        {
+            Mount => new(id, "Steady Mount", true, false, false, 1, "Mounts"),
+            Quiet => new(id, "Quiet Mount", true, false, false, 1, "Mounts"),
+            Own => new(id, "My Own Line", true, false, false, 99, "Reagents"),
+            Hoarded => new(id, "Hoarded Mount", true, false, false, 1, "Mounts"),
+            Dish => new(id, "Steady Dish", true, true, true, 999, "Meals"),
+            Stone => new(id, ResaleStockPolicy.TomeMaterialNames[0], true, false, false, 999, "Reagents"),
+            _ => null,
+        }, id => id == 63 ? "Gilgamesh" : null, () => ["North-America"], () => !onATrip, held.Contains, log, clock, (_, _) => Task.CompletedTask);
+
+    private static async Task Run(SteadyGoodsService service)
+    {
+        service.Update();
+        for (var i = 0; i < 500 && service.IsLooking; i++)
+            await Task.Delay(10);
+        Assert.False(service.IsLooking);
+        service.Update();
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(folder))
+            Directory.Delete(folder, true);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        private DateTimeOffset now = new(2026, 12, 23, 18, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => now;
+        public void Advance(TimeSpan by) => now += by;
+    }
+
+    private sealed class Market(TimeProvider time) : IMarketScanSource
+    {
+        public List<string> Calls { get; } = [];
+        public bool Down { get; set; }
+        public bool DishInNormalQuality { get; set; }
+        public uint CheapestMount { get; set; } = 200_000;
+        public Func<int, uint> MountPrice { get; set; } = _ => 500_000;
+
+        public Task<JsonDocument?> RegionListingsAsync(IReadOnlyList<uint> itemIds, string region, bool highQuality, int listings, CancellationToken token) =>
+            throw new NotSupportedException();
+        public Task<JsonDocument?> WorldMarketAsync(IReadOnlyList<uint> itemIds, string world, bool highQuality, CancellationToken token) =>
+            throw new NotSupportedException();
+        public Task<JsonDocument?> MarketshareAsync(string world, int hours, int minimumSales, int minimumAveragePrice,
+            IReadOnlyList<int> filters, string sortBy, CancellationToken token) => throw new NotSupportedException();
+
+        public Task<JsonDocument?> AggregatedAsync(IReadOnlyList<uint> itemIds, string scope, CancellationToken token)
+        {
+            Calls.Add($"average {scope} {string.Join(',', itemIds)}");
+            if (Down) return Task.FromResult<JsonDocument?>(null);
+            var home = scope == "Siren";
+            object Side(uint price, decimal perDay, uint cheapest) => home
+                ? new { minListing = new { world = new { price } }, averageSalePrice = new { world = new { price } }, dailySaleVelocity = new { world = new { quantity = perDay } } }
+                : new { minListing = new { region = new { price = cheapest, worldId = 63 } } };
+            return Reply(new
+            {
+                results = itemIds.Select(id => id switch
+                {
+                    Quiet => new { itemId = id, nq = Side(500_000, 0.1m, 100_000), hq = new object() },
+                    Dish when !DishInNormalQuality => new { itemId = id, nq = new object(), hq = Side(5_000, 90m, 4_500) },
+                    Dish => new { itemId = id, nq = Side(5_000, 90m, 4_500), hq = new object() },
+                    _ => new { itemId = id, nq = Side(500_000, 0.9m, CheapestMount), hq = new object() },
+                }).ToArray(),
+            });
+        }
+
+        public Task<JsonDocument?> SalesHistoryAsync(IReadOnlyList<uint> itemIds, string world, int days, CancellationToken token)
+        {
+            Calls.Add($"sales {world} {string.Join(',', itemIds)} {days}");
+            if (Down) return Task.FromResult<JsonDocument?>(null);
+            return Reply(new
+            {
+                items = itemIds.ToDictionary(x => x.ToString(CultureInfo.InvariantCulture), id => new
+                {
+                    itemID = id,
+                    entries = Enumerable.Range(0, 48).Select(i => new
+                    {
+                        hq = id == Dish && !DishInNormalQuality,
+                        pricePerUnit = id == Dish ? 5_000u : MountPrice(i),
+                        quantity = id == Dish ? 30 : 1,
+                        buyerName = id == Hoarded ? "Buyer" : $"Buyer {i}",
+                        onMannequin = false,
+                        timestamp = time.GetUtcNow().AddDays(-56d / 48 * (i + 0.5)).ToUnixTimeSeconds(),
+                    }).ToArray(),
+                }),
+            });
+        }
+
+        private static Task<JsonDocument?> Reply(object answer) =>
+            Task.FromResult<JsonDocument?>(JsonDocument.Parse(JsonSerializer.Serialize(answer)));
+    }
+}

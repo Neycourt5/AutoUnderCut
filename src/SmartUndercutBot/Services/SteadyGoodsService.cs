@@ -1,0 +1,380 @@
+using System.Text.Json;
+using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
+
+namespace SmartUndercutBot.Services;
+
+/// <summary>What the daily look found, as it is kept between sessions. No buyer is ever kept.</summary>
+public sealed class SteadyGoodsData
+{
+    public string World { get; set; } = string.Empty;
+    public DateTimeOffset? LookedAt { get; set; }
+    public List<SteadyGood> Goods { get; set; } = [];
+}
+
+/// <summary>
+/// Finds goods that sell only a few times a week, but at a price that has held for weeks.
+///
+/// Once a day it goes through everything the home world buys: first the cached averages of a
+/// hundred items at a time, then eight weeks of real sales for what could qualify. Every hour
+/// it asks where the ones that passed are cheapest, and the best of those cheap enough to
+/// buy become lines of their own. One request runs at a time, with a pause between two, so
+/// the first look takes some minutes in the background.
+///
+/// It only decides where to look. What a trip buys is still read live from the boards and
+/// held to every limit there is. Nothing here ever throws.
+/// </summary>
+public sealed class SteadyGoodsService : IDisposable
+{
+    /// <summary>Lines kept at once. More would crowd the busy lines out of the regular price scan.</summary>
+    public const int MaximumLines = 60;
+    public const int AveragesPerRequest = 100;
+    public const int HistoriesPerRequest = 25;
+    private static readonly TimeSpan LookInterval = TimeSpan.FromHours(24);
+    private static readonly TimeSpan OfferInterval = TimeSpan.FromHours(1);
+    private static readonly TimeSpan BetweenRequests = TimeSpan.FromSeconds(1);
+
+    private readonly IMarketScanSource source;
+    private readonly ConfigurationService configuration;
+    private readonly Func<string?> homeWorld;
+    private readonly Func<IReadOnlyList<uint>> tradeable;
+    private readonly Func<uint, MarketItemFacts?> lookup;
+    private readonly Func<uint, string?> worldName;
+    private readonly Func<IReadOnlyList<string>> regions;
+    private readonly Func<bool> mayChangeLines;
+    private readonly Func<uint, bool> isHeld;
+    private readonly AutomationLog log;
+    private readonly TimeProvider time;
+    private readonly Func<TimeSpan, CancellationToken, Task> pause;
+    private readonly CharacterFile<SteadyGoodsData> file;
+    private readonly CancellationTokenSource stopping = new();
+    private readonly object sync = new();
+    private Task? running;
+    private bool disposed;
+    private SteadyGoodsData data = new();
+    private long revision;
+    private IReadOnlyList<SteadyOffer>? found;
+    private DateTimeOffset nextLook = DateTimeOffset.MinValue;
+    private DateTimeOffset nextOffers = DateTimeOffset.MinValue;
+
+    public SteadyGoodsService(
+        IMarketScanSource source,
+        ConfigurationService configuration,
+        string directory,
+        Func<ulong> characterId,
+        Func<string?> homeWorld,
+        Func<IReadOnlyList<uint>> tradeable,
+        Func<uint, MarketItemFacts?> lookup,
+        Func<uint, string?> worldName,
+        Func<IReadOnlyList<string>> regions,
+        Func<bool> mayChangeLines,
+        Func<uint, bool> isHeld,
+        AutomationLog log,
+        TimeProvider? timeProvider = null,
+        Func<TimeSpan, CancellationToken, Task>? pause = null)
+    {
+        this.source = source;
+        this.configuration = configuration;
+        this.homeWorld = homeWorld;
+        this.tradeable = tradeable;
+        this.lookup = lookup;
+        this.worldName = worldName;
+        this.regions = regions;
+        this.mayChangeLines = mayChangeLines;
+        this.isHeld = isHeld;
+        this.log = log;
+        time = timeProvider ?? TimeProvider.System;
+        this.pause = pause ?? ((wait, token) => Task.Delay(wait, time, token));
+        file = new(directory, "steady-goods", "STEADY GOODS", characterId, x => x.Goods is not null, log,
+            TimeSpan.FromMinutes(1), time);
+    }
+
+    /// <summary>What passed the last look, whether or not it is cheap anywhere.</summary>
+    public IReadOnlyList<SteadyGood> Goods { get { lock (sync) return data.Goods.ToArray(); } }
+    public DateTimeOffset? LookedAt { get { lock (sync) return data.LookedAt; } }
+
+    /// <summary>The ones cheap enough somewhere to buy, best first, from the last hourly look.</summary>
+    public IReadOnlyList<SteadyOffer> Offers { get; private set; } = [];
+    public string Status { get; private set; } = "Not looked yet.";
+    public bool IsLooking { get { lock (sync) return running is { IsCompleted: false }; } }
+
+    /// <summary>Called on every frame. Starts what is due and takes over what is finished.</summary>
+    public void Update()
+    {
+        if (file.CharacterChanged)
+            LoadCharacter();
+        TakeOver();
+        if (file.Character == 0)
+            return;
+        file.SaveWhenDue(Volatile.Read(ref revision), Copy);
+        var config = configuration.Current;
+        var now = time.GetUtcNow();
+        if (!config.MayBuySteadyGoods(now) || IsLooking || homeWorld() is not { Length: > 0 } home)
+            return;
+        var look = now >= nextLook && !(LookedAt is { } last && now - last < LookInterval && data.World == home);
+        if (!look && (now < nextOffers || Goods.Count == 0))
+            return;
+        // Everything read from the settings is read here, on the framework thread.
+        var request = new Request(home, config.BuyHighQualityOnly, config.Fees, config.ProcurementCaptureSharePercent / 100m,
+            Math.Max(config.ProcurementMinimumRoiPercent, config.ProcurementAbsoluteMinimumRoiPercent),
+            Math.Max(Math.Min(config.ProcurementFastMoverRoiPercent, config.ProcurementMinimumRoiPercent), config.ProcurementAbsoluteMinimumRoiPercent),
+            config.ProcurementRules.Where(x => x.ItemId != 0 && !x.Steady).Select(x => x.ItemId).Concat(config.DismissedDiscoveries).ToHashSet(),
+            regions().Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        nextOffers = now + OfferInterval;
+        if (look)
+            nextLook = now + OfferInterval;
+        lock (sync)
+            running = Task.Run(() => RunAsync(request, look, stopping.Token));
+    }
+
+    private sealed record Request(string Home, bool HighQualityOnly, FeeModel Fees, decimal Share, decimal Margin,
+        decimal FoodMargin, IReadOnlySet<uint> NotThese, IReadOnlyList<string> Regions);
+
+    private async Task RunAsync(Request request, bool look, CancellationToken token)
+    {
+        try
+        {
+            if (look && !await LookAsync(request, token).ConfigureAwait(false))
+                return;
+            await FindOffersAsync(request, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Status = "The last look failed and is repeated within the hour.";
+            log.Add(AutomationLogLevel.Warning, $"STEADY GOODS: the look failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>The daily look at everything. False when too little of it was answered to go by.</summary>
+    private async Task<bool> LookAsync(Request request, CancellationToken token)
+    {
+        var started = time.GetUtcNow();
+        var facts = tradeable().Where(x => !request.NotThese.Contains(x)).Select(lookup).OfType<MarketItemFacts>()
+            .Where(x => x is { IsTradable: true, IsUnique: false } && !ResaleStockPolicy.IsTomeMaterial(x.Name))
+            .DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId);
+        Status = $"Looking through {facts.Count:N0} items.";
+        var promising = new List<uint>();
+        var unanswered = 0;
+        var batches = facts.Keys.Chunk(AveragesPerRequest).ToArray();
+        foreach (var batch in batches)
+        {
+            using var answer = await source.AggregatedAsync(batch, request.Home, token).ConfigureAwait(false);
+            if (answer is null)
+                unanswered++;
+            else
+                promising.AddRange(UniversalisAggregatedParser.ParseWorld(answer.RootElement)
+                    .Where(x => facts.TryGetValue(x.Key.ItemId, out var item) && MayTrade(item, x.Key.HighQuality, request) &&
+                        SteadyGoodsPolicy.MayBeSteady(x.Value, item.StackSize))
+                    .Select(x => x.Key.ItemId).Distinct());
+            // One in twenty is enough to call it a bad hour.
+            if (unanswered * 20 > batches.Length)
+            {
+                Status = "Universalis did not answer; the look is repeated within the hour.";
+                log.Add(AutomationLogLevel.Warning, $"STEADY GOODS: {Status}");
+                return false;
+            }
+            await pause(BetweenRequests, token).ConfigureAwait(false);
+        }
+
+        var goods = new List<SteadyGood>();
+        var unread = new HashSet<uint>();
+        foreach (var batch in promising.Distinct().Chunk(HistoriesPerRequest))
+        {
+            using var answer = await source.SalesHistoryAsync(batch, request.Home, (int)SteadyGoodsPolicy.History.TotalDays, token).ConfigureAwait(false);
+            if (answer is null)
+                unread.UnionWith(batch);
+            else
+                goods.AddRange(UniversalisHistoryParser.Parse(answer.RootElement).GroupBy(x => x.Key.ItemId)
+                    .Where(x => facts.ContainsKey(x.Key))
+                    .Select(x => Judge(facts[x.Key], x.ToDictionary(y => y.Key.HighQuality, y => y.Value), request, started))
+                    .OfType<SteadyGood>());
+            await pause(BetweenRequests, token).ConfigureAwait(false);
+        }
+        lock (sync)
+        {
+            // What could not be read today is taken from the last look, for as long as that may stand.
+            if (data.World.Equals(request.Home, StringComparison.OrdinalIgnoreCase))
+                goods.AddRange(data.Goods.Where(x => unread.Contains(x.ItemId) && started - x.JudgedAt < SteadyGoodsPolicy.GoodFor));
+            data = new() { World = request.Home, LookedAt = started, Goods = goods };
+            revision++;
+        }
+        log.Add(AutomationLogLevel.Information,
+            $"STEADY GOODS: looked through {facts.Count:N0} items on {request.Home}; {promising.Count:N0} sell for enough, " +
+            $"{goods.Count:N0} of them often enough, to several buyers and at a price that held for weeks.");
+        return true;
+    }
+
+    private static bool MayTrade(MarketItemFacts item, bool highQuality, Request request) =>
+        highQuality ? item.CanBeHighQuality : !item.CanBeHighQuality || !request.HighQualityOnly;
+
+    /// <summary>One line an item, so of two steady qualities the one that turns over more.</summary>
+    private static SteadyGood? Judge(MarketItemFacts item, IReadOnlyDictionary<bool, IReadOnlyList<HomeSale>> sales,
+        Request request, DateTimeOffset now) => new[] { true, false }
+        .Where(quality => sales.ContainsKey(quality) && MayTrade(item, quality, request))
+        .Select(quality => (Quality: quality, Verdict: SteadyGoodsPolicy.Judge(sales[quality], item.StackSize, now)))
+        .Where(x => x.Verdict.IsSteady)
+        .OrderByDescending(x => x.Verdict.Market!.PlanPrice * x.Verdict.Market.UnitsPerDay)
+        .Select(x => new SteadyGood(item.ItemId, item.Name, x.Quality, item.StackSize, item.IsFoodOrMedicine, item.Category,
+            x.Verdict.Market!, now))
+        .FirstOrDefault();
+
+    /// <summary>Where each steady line is cheapest now, and which of them that is cheap enough for.</summary>
+    private async Task FindOffersAsync(Request request, CancellationToken token)
+    {
+        var now = time.GetUtcNow();
+        var goods = Goods.Where(x => now - x.JudgedAt < SteadyGoodsPolicy.GoodFor && !request.NotThese.Contains(x.ItemId)).ToArray();
+        var cheapest = new Dictionary<(uint, bool), MarketPriceHint>();
+        var unanswered = 0;
+        foreach (var region in request.Regions)
+            foreach (var batch in goods.Select(x => x.ItemId).Distinct().Chunk(AveragesPerRequest))
+            {
+                using var answer = await source.AggregatedAsync(batch, region, token).ConfigureAwait(false);
+                if (answer is null)
+                    unanswered++;
+                else
+                    foreach (var hint in UniversalisAggregatedParser.ParseHints(answer.RootElement, worldName)
+                                 .Where(x => !x.WorldName.Equals(request.Home, StringComparison.OrdinalIgnoreCase)))
+                        if (!cheapest.TryGetValue((hint.ItemId, hint.IsHighQuality), out var have) || hint.PricePerUnit < have.PricePerUnit)
+                            cheapest[(hint.ItemId, hint.IsHighQuality)] = hint;
+                await pause(BetweenRequests, token).ConfigureAwait(false);
+            }
+        // Dropping lines because a site was down would lose what is known about them.
+        if (unanswered > 0)
+        {
+            Status = $"{goods.Length:N0} steady goods known; where they are cheap went unanswered and is asked again within the hour.";
+            return;
+        }
+        var offers = goods.Where(x => cheapest.ContainsKey((x.ItemId, x.IsHighQuality))).Select(x =>
+            {
+                var at = cheapest[(x.ItemId, x.IsHighQuality)];
+                return new SteadyOffer(x, at.PricePerUnit, at.WorldName, SteadyGoodsPolicy.GilPerDay(x, at.PricePerUnit, request.Fees,
+                    x.IsFoodOrMedicine ? request.FoodMargin : request.Margin, request.Share));
+            }).Where(x => x.GilPerDay > 0).OrderByDescending(x => x.GilPerDay).Take(MaximumLines).ToArray();
+        lock (sync)
+            found = offers;
+        Status = $"{goods.Length:N0} steady goods known, {offers.Length:N0} of them cheap enough somewhere now.";
+    }
+
+    /// <summary>
+    /// Make the best offers lines of their own and let go of lines nothing is left of. Only
+    /// between trips: a trip under way keeps what it was planned with.
+    /// </summary>
+    private void TakeOver()
+    {
+        IReadOnlyList<SteadyOffer>? offers;
+        lock (sync)
+            offers = found;
+        var config = configuration.Current;
+        var buying = config.MayBuySteadyGoods(time.GetUtcNow());
+        // Switched off, or past the last day: nothing is wanted, and what is held sells off.
+        if (!buying)
+            offers = config.ProcurementRules.Any(x => x is { Steady: true, LiquidateOnly: false }) ? [] : null;
+        if (offers is null || !mayChangeLines())
+            return;
+        lock (sync)
+            found = null;
+        Offers = offers;
+        var rules = config.ProcurementRules;
+        var steady = buying ? Goods.DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId) : [];
+        var wanted = offers.Select(x => x.Good.ItemId).ToHashSet();
+        List<string> added = [], ended = [];
+        var changed = false;
+        foreach (var rule in rules.Where(x => x.Steady && !wanted.Contains(x.ItemId)).ToArray())
+        {
+            if (!isHeld(rule.ItemId))
+            {
+                rules.Remove(rule);
+                changed = true;
+                continue;
+            }
+            // Held and steady but nowhere cheap: it stays as it is. Not steady any more: it is
+            // sold like everything else and not bought again.
+            if (steady.ContainsKey(rule.ItemId) || rule.LiquidateOnly)
+                continue;
+            rule.LiquidateOnly = changed = true;
+            ended.Add(rule.ItemName);
+        }
+        foreach (var good in offers.Select(x => x.Good))
+        {
+            var rule = rules.FirstOrDefault(x => x.ItemId == good.ItemId);
+            // The player's own line, or one the player removed since the look began.
+            if (rule is { Steady: false } || rule is null && config.DismissedDiscoveries.Contains(good.ItemId))
+                continue;
+            if (rule is null)
+            {
+                rules.Add(rule = new() { ItemId = good.ItemId, Steady = true, ReserveHeldUnits = true, ListFromBags = true });
+                added.Add(good.ItemName);
+            }
+            else if (rule.IsHighQualityOnly() != good.IsHighQuality && isHeld(rule.ItemId))
+                continue; // Sold in the other quality first.
+            changed |= Describe(rule, good);
+        }
+        foreach (var rule in rules.Where(x => x.Steady && !wanted.Contains(x.ItemId) && steady.ContainsKey(x.ItemId)))
+            if (steady[rule.ItemId].IsHighQuality == rule.IsHighQualityOnly())
+                changed |= Describe(rule, steady[rule.ItemId]);
+        if (!changed)
+            return;
+        configuration.Save();
+        if (added.Count + ended.Count > 0)
+            log.Add(AutomationLogLevel.Information, $"STEADY GOODS: {rules.Count(x => x is { Steady: true, LiquidateOnly: false })} line(s) now." +
+                (added.Count > 0 ? $" New: {string.Join(", ", added)}." : string.Empty) +
+                (ended.Count > 0 ? $" Only sold from now on: {string.Join(", ", ended)}." : string.Empty));
+    }
+
+    /// <summary>Bring a line up to date with how its market was last judged. True when that changed it.</summary>
+    private static bool Describe(ProcurementRule rule, SteadyGood good)
+    {
+        var stack = Math.Clamp(good.StackSize, 1, ListingSizePolicy.GameMaximum);
+        if (rule.PlanPriceAt == good.JudgedAt && !rule.LiquidateOnly)
+            return false;
+        rule.PlanPriceAt = good.JudgedAt;
+        rule.ItemName = good.ItemName;
+        rule.LiquidateOnly = false;
+        rule.PlanPrice = rule.LastObservedUnitPrice = good.Market.PlanPrice;
+        rule.LastObservedSalesPerDay = good.Market.UnitsPerDay;
+        rule.TargetStackSize = stack;
+        rule.ListByValue = true;
+        rule.MaximumSaleSlots = 1;
+        // How often it sells was judged over eight weeks. One quiet week says nothing.
+        rule.MinimumWeeklyUnitsSold = 0;
+        rule.Consumable = good.IsFoodOrMedicine;
+        rule.AllowHighQuality = rule.RequireHighQuality = good.IsHighQuality;
+        rule.TourPriority = 5;
+        return true;
+    }
+
+    private void LoadCharacter()
+    {
+        if (file.Character != 0)
+            file.SaveNow(Volatile.Read(ref revision), Copy);
+        file.Load(read =>
+        {
+            lock (sync)
+            {
+                data = read ?? new();
+                data.World ??= string.Empty;
+                data.Goods.RemoveAll(x => x?.Market is null || x.ItemId == 0);
+                return revision;
+            }
+        });
+        Offers = [];
+        nextLook = nextOffers = time.GetUtcNow();
+    }
+
+    private SteadyGoodsData Copy()
+    {
+        lock (sync)
+            return new() { World = data.World, LookedAt = data.LookedAt, Goods = [.. data.Goods] };
+    }
+
+    public void Dispose()
+    {
+        if (disposed)
+            return;
+        disposed = true;
+        stopping.Cancel();
+        file.SaveNow(Volatile.Read(ref revision), Copy);
+        stopping.Dispose();
+    }
+}

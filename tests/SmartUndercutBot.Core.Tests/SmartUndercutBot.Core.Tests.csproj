@@ -35,6 +35,7 @@
     <Compile Include="../../src/SmartUndercutBot/Services/CharacterFile.cs" Link="Production/CharacterFile.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/TradeLedgerService.cs" Link="Production/TradeLedgerService.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/MarketScanService.cs" Link="Production/MarketScanService.cs" />
+    <Compile Include="../../src/SmartUndercutBot/Services/SteadyGoodsService.cs" Link="Production/SteadyGoodsService.cs" />
     <Compile Include="../../src/SmartUndercutBot/Automation/StockAutomationController.cs" Link="Production/StockAutomationController.cs" />
     <Compile Include="../../src/SmartUndercutBot/Configuration.cs" Link="Production/Configuration.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/ProcurementLedger.cs" Link="Production/ProcurementLedger.cs" />

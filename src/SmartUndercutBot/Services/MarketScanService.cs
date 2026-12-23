@@ -24,6 +24,10 @@ public interface IMarketScanSource
     Task<JsonDocument?> MarketshareAsync(string world, int hours, int minimumSales, int minimumAveragePrice,
         IReadOnlyList<int> filters, string sortBy, CancellationToken token);
 
+    /// <summary>Every sale of these items on one world over so many days, a thousand of each at most.</summary>
+    Task<JsonDocument?> SalesHistoryAsync(IReadOnlyList<uint> itemIds, string world, int days, CancellationToken token) =>
+        Task.FromResult<JsonDocument?>(null);
+
     /// <summary>What each city charges sellers on one world this week. Shown as advice, never used in a calculation.</summary>
     Task<JsonDocument?> TownFeesAsync(string world, CancellationToken token) => Task.FromResult<JsonDocument?>(null);
 }
