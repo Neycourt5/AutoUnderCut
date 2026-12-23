@@ -287,6 +287,18 @@ public sealed class StuckStockAndRaiseTests
         Assert.Equal(2_499u, chosen.TargetPrice);
     }
 
+    [Fact]
+    public void AskingAsMuchAsAFewCheapUnitsIsNotCalledALoss()
+    {
+        // 2,300 covers the cost of 2,256. One unit is as cheap, and everybody else asks 2,600.
+        var board = new MarketSnapshot(1, Now, [Competitor(2_300, 1), Competitor(2_600, 50)], 2_400, AbsorbableUnits: 1m,
+            HistoricalMedianHighQuality: 2_400);
+        var decision = service.Evaluate(new(Listing(2_300), board, Popcorn(), new HashSet<ulong> { 10 }, Fees,
+            StuckStockPolicy.Default, null, Now, PriceRaisePolicy.Default));
+        Assert.Equal((PriceDecisionKind.NoChange, false), (decision.Kind, decision.MarketBelowCost));
+        Assert.Equal("Only a few units are as cheap, and those will sell on their own.", decision.Reason);
+    }
+
     private PriceDecision Evaluate(RetainerListing listing, MarketSnapshot board, PricingRule rule,
         DateTimeOffset? since = null, bool stuck = true, bool raise = true, bool clearing = false) =>
         service.Evaluate(new(listing, board, rule, new HashSet<ulong> { 10 }, Fees,

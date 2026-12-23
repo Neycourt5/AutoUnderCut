@@ -64,6 +64,22 @@ public static class PortfolioPolicy
     }
 
     /// <summary>
+    /// The bar for a lot of one line. Planning a trip and the last check at the board both ask
+    /// here, or a trip would be made for goods that are then turned down.
+    /// </summary>
+    public static decimal UsualRoiPercent(
+        ProcurementEconomicPolicy policy, ProcurementRule rule, decimal salesPerDay, uint salePrice, uint quantity)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(rule);
+        var bar = RequiredRoiPercent(policy, rule.PreferredStock || rule.Consumable, salesPerDay,
+            (ulong)salePrice * UnitsJudgedByBar(rule, quantity));
+        // The stricter bar for low-value stock is there because such prices prove little. A
+        // steady line has proved its price, so it is held to the standard one.
+        return rule.Steady ? Math.Min(bar, Math.Max(policy.StandardRoiPercent, policy.AbsoluteMinimumRoiPercent)) : bar;
+    }
+
+    /// <summary>
     /// The bar for one lot: <paramref name="usual"/>, or the lower one the player allowed
     /// for stock that is expected to be sold again within a day.
     /// </summary>

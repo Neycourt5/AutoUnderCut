@@ -193,6 +193,9 @@ public sealed class ProcurementRule
     // for weeks. One listing at a time, from an allowance of its own, and only units the
     // plugin bought itself are ever sold.
     public bool Steady { get; set; }
+    // Pieces of a steady line in the bags that the player came by. They stay there, and are
+    // counted again whenever the retainers were read.
+    public uint OwnUnits { get; set; }
     // The most a unit of a steady line is counted on to bring, however dear the board is.
     public uint PlanPrice { get; set; }
     // When that was judged. A plan price a few days old is not bought on any more.

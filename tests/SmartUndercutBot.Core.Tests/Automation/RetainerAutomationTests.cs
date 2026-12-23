@@ -840,6 +840,21 @@ public sealed class RetainerAutomationTests
     }
 
     [Fact]
+    public void ASteadyLineNeverHasTwoListingsUp()
+    {
+        using var run = new Session();
+        run.Config.Current.ProcurementRules.Add(new() { ItemId = 10, ItemName = "Mount", Steady = true });
+        run.Config.Current.ProcurementRules.Add(new() { ItemId = 20, ItemName = "Other Mount", Steady = true });
+        run.Game.LiveRepricing = true;
+        run.Game.Listings = [Stack(0, 10, 1_000, 1)];
+        run.Bot.StartNow();
+        run.CompletePass();
+        ProcurementLedgerEntry Queued(uint item) => new(item, $"Mount {item}", 1, 0, 1_000, 1, false, OwnUnitsPerDay: 1m);
+        Assert.Null(run.Game.WorthOfListing!(Queued(10), 1));
+        Assert.Equal(decimal.MaxValue, run.Game.WorthOfListing!(Queued(20), 1));
+    }
+
+    [Fact]
     public void ASaleBringsTheNextCheckForwardButNeverStartsOneMidPass()
     {
         using var run = new Session();

@@ -97,6 +97,8 @@ public sealed class StockOverviewTests
         // The potions cost 350,000 and bring 190,000. The food earns, and what 77 cost is unknown.
         Assert.Equal((190_000UL, 160_000UL), StockOverview.BelowCost(stock));
         Assert.Equal((0UL, 0UL), StockOverview.BelowCost([]));
+        // Of ten units worth 8,000 only five were paid for, 5,000 in all: those bring 4,000.
+        Assert.Equal((4_000UL, 1_000UL), StockOverview.BelowCost([new StockLine(1, "Dye", false, 10, 1, 0, 5_000, 5, 8_000, -1_000, null, false, 1m, null)]));
     }
 
     [Fact]

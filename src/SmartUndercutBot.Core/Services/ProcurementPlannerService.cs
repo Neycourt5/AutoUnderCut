@@ -235,7 +235,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         var ceilings = new Dictionary<decimal, uint>();
         (decimal Roi, uint Ceiling) BarFor(uint quantity)
         {
-            var roi = UsualBar(context.Policy, rule, salesPerDay, targetSalePrice, quantity);
+            var roi = PortfolioPolicy.UsualRoiPercent(context.Policy, rule, salesPerDay, targetSalePrice, quantity);
             roi = !reliableHistory && context.Policy.AbsoluteMinimumRoiPercent > 0
                 ? Math.Max(roi, context.Policy.StandardRoiPercent)
                 : PortfolioPolicy.RoiPercentFor(context.Policy, roi,
@@ -293,17 +293,6 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     salesPerDay * captureShare, context.Policy.CoverageDaysFor(PortfolioTier.Core)),
                 CaptureShare: captureShare));
         }
-    }
-
-    // Food and potions share one bar whether pinned as core stock or not.
-    private static decimal UsualBar(
-        ProcurementEconomicPolicy policy, ProcurementRule rule, decimal salesPerDay, uint salePrice, uint quantity)
-    {
-        var bar = PortfolioPolicy.RequiredRoiPercent(policy, rule.PreferredStock || rule.Consumable, salesPerDay,
-            (ulong)salePrice * PortfolioPolicy.UnitsJudgedByBar(rule, quantity));
-        // The stricter bar for low-value stock is there because such prices prove little. A
-        // steady line has proved its price, so it is held to the standard one.
-        return rule.Steady ? Math.Min(bar, Math.Max(policy.StandardRoiPercent, policy.AbsoluteMinimumRoiPercent)) : bar;
     }
 
     /// <summary>
@@ -513,7 +502,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     }
                     // The lots picked before it may have moved this one past a quick sale.
                     if (policy.QuickSaleRoiPercent > 0 && lot.DaysToClear > policy.QuickSaleDays &&
-                        lot.Order.NetRoiPercent < UsualBar(
+                        lot.Order.NetRoiPercent < PortfolioPolicy.UsualRoiPercent(
                             policy, lot.Rule, lot.Order.SalesPerDay, lot.Order.TargetSalePrice, lot.Order.Quantity))
                     {
                         if (explain)

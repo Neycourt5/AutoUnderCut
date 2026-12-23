@@ -118,9 +118,7 @@ public sealed class SteadyGoodsService : IDisposable
         if (!look && (now < nextOffers || Goods.Count == 0))
             return;
         // Everything read from the settings is read here, on the framework thread.
-        var request = new Request(home, config.BuyHighQualityOnly, config.Fees, config.ProcurementCaptureSharePercent / 100m,
-            Math.Max(config.ProcurementMinimumRoiPercent, config.ProcurementAbsoluteMinimumRoiPercent),
-            Math.Max(Math.Min(config.ProcurementFastMoverRoiPercent, config.ProcurementMinimumRoiPercent), config.ProcurementAbsoluteMinimumRoiPercent),
+        var request = new Request(home, config.BuyHighQualityOnly, config.Fees, config.ProcurementCaptureSharePercent / 100m, config.EconomicPolicy,
             SteadyGoodsPolicy.MinimumGilPerDay(config.ProcurementMinimumProfitPerSaleSlot), gilForATrip?.Invoke() ?? decimal.MaxValue,
             config.ProcurementRules.Where(x => x.ItemId != 0 && !x.Steady).Select(x => x.ItemId).Concat(config.DismissedDiscoveries).ToHashSet(),
             regions().Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
@@ -131,8 +129,8 @@ public sealed class SteadyGoodsService : IDisposable
             running = Task.Run(() => RunAsync(request, look, stopping.Token));
     }
 
-    private sealed record Request(string Home, bool HighQualityOnly, FeeModel Fees, decimal Share, decimal Margin,
-        decimal FoodMargin, decimal LeastPerDay, decimal Gil, IReadOnlySet<uint> NotThese, IReadOnlyList<string> Regions);
+    private sealed record Request(string Home, bool HighQualityOnly, FeeModel Fees, decimal Share, ProcurementEconomicPolicy Margins,
+        decimal LeastPerDay, decimal Gil, IReadOnlySet<uint> NotThese, IReadOnlyList<string> Regions);
 
     private async Task RunAsync(Request request, bool look, CancellationToken token)
     {
@@ -159,20 +157,23 @@ public sealed class SteadyGoodsService : IDisposable
             .DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId);
         Status = $"Looking through {facts.Count:N0} items.";
         var promising = new List<uint>();
+        var unread = new HashSet<uint>();
         var unanswered = 0;
         var batches = facts.Keys.Chunk(AveragesPerRequest).ToArray();
         foreach (var batch in batches)
         {
             using var answer = await source.AggregatedAsync(batch, request.Home, token).ConfigureAwait(false);
             if (answer is null)
+            {
                 unanswered++;
+                unread.UnionWith(batch);
+            }
             else
                 promising.AddRange(UniversalisAggregatedParser.ParseWorld(answer.RootElement)
                     .Where(x => facts.TryGetValue(x.Key.ItemId, out var item) && MayTrade(item, x.Key.HighQuality, request) &&
                         SteadyGoodsPolicy.MayBeSteady(x.Value, item.StackSize))
                     .Select(x => x.Key.ItemId).Distinct());
-            // One in twenty is enough to call it a bad hour.
-            if (unanswered * 20 > batches.Length)
+            if (IsBadHour(unanswered, batches.Length))
             {
                 Status = "Universalis did not answer; the look is repeated within the hour.";
                 log.Add(AutomationLogLevel.Warning, $"STEADY GOODS: {Status}");
@@ -182,12 +183,22 @@ public sealed class SteadyGoodsService : IDisposable
         }
 
         var goods = new List<SteadyGood>();
-        var unread = new HashSet<uint>();
-        foreach (var batch in promising.Distinct().Chunk(HistoriesPerRequest))
+        batches = promising.Distinct().Chunk(HistoriesPerRequest).ToArray();
+        unanswered = 0;
+        foreach (var batch in batches)
         {
+            // What was read by then still counts, and the rest is not asked for in vain.
+            if (IsBadHour(unanswered, batches.Length))
+            {
+                unread.UnionWith(batch);
+                continue;
+            }
             using var answer = await source.SalesHistoryAsync(batch, request.Home, (int)SteadyGoodsPolicy.History.TotalDays, token).ConfigureAwait(false);
             if (answer is null)
+            {
+                unanswered++;
                 unread.UnionWith(batch);
+            }
             else
                 goods.AddRange(UniversalisHistoryParser.Parse(answer.RootElement).GroupBy(x => x.Key.ItemId)
                     .Where(x => facts.ContainsKey(x.Key))
@@ -195,19 +206,24 @@ public sealed class SteadyGoodsService : IDisposable
                     .OfType<SteadyGood>());
             await pause(BetweenRequests, token).ConfigureAwait(false);
         }
+        var complete = !IsBadHour(unanswered, batches.Length);
         lock (sync)
         {
             // What could not be read today is taken from the last look, for as long as that may stand.
-            if (data.World.Equals(request.Home, StringComparison.OrdinalIgnoreCase))
-                goods.AddRange(data.Goods.Where(x => unread.Contains(x.ItemId) && started - x.JudgedAt < SteadyGoodsPolicy.GoodFor));
-            data = new() { World = request.Home, LookedAt = started, Goods = goods };
+            var known = data.World.Equals(request.Home, StringComparison.OrdinalIgnoreCase) ? data : new();
+            goods.AddRange(known.Goods.Where(x => unread.Contains(x.ItemId) && started - x.JudgedAt < SteadyGoodsPolicy.GoodFor));
+            data = new() { World = request.Home, LookedAt = complete ? started : known.LookedAt, Goods = goods };
             revision++;
         }
-        log.Add(AutomationLogLevel.Information,
+        log.Add(complete ? AutomationLogLevel.Information : AutomationLogLevel.Warning,
             $"STEADY GOODS: looked through {facts.Count:N0} items on {request.Home}; {promising.Count:N0} sell for enough, " +
-            $"{goods.Count:N0} of them often enough, to several buyers and at a price that held for weeks.");
+            $"{goods.Count:N0} of them often enough, to several buyers and at a price that held for weeks." +
+            (complete ? string.Empty : " Too many of their sales went unanswered, so the look is repeated within the hour."));
         return true;
     }
+
+    /// <summary>One request in twenty without an answer is enough to try again later.</summary>
+    private static bool IsBadHour(int unanswered, int requests) => unanswered * 20 > requests;
 
     private static bool MayTrade(MarketItemFacts item, bool highQuality, Request request) =>
         highQuality ? item.CanBeHighQuality : !item.CanBeHighQuality || !request.HighQualityOnly;
@@ -253,13 +269,21 @@ public sealed class SteadyGoodsService : IDisposable
             {
                 var at = cheapest[(x.ItemId, x.IsHighQuality)];
                 return new SteadyOffer(x, at.PricePerUnit, at.WorldName, SteadyGoodsPolicy.GilPerDay(x, at.PricePerUnit, request.Fees,
-                    x.IsFoodOrMedicine ? request.FoodMargin : request.Margin, request.Share));
+                    RequiredRoiPercent(x, request.Margins), request.Share));
             }).Where(x => x.GilPerDay > 0 && x.GilPerDay >= request.LeastPerDay)
             // What there is not enough gil for would only take the place of what could be bought.
-            .OrderByDescending(x => x.CostOfOne(request.Fees) <= request.Gil).ThenByDescending(x => x.GilPerDay).Take(MaximumLines).ToArray();
+            .OrderByDescending(x => x.CostOfOne(request.Fees) <= request.Gil).ThenByDescending(x => x.GilPerDay).ToArray();
         lock (sync)
             found = offers;
         Status = $"{goods.Length:N0} steady goods known, {offers.Length:N0} of them cheap enough somewhere now.";
+    }
+
+    /// <summary>The margin a trip will ask of it, so that no line is looked for that is then turned down.</summary>
+    private static decimal RequiredRoiPercent(SteadyGood good, ProcurementEconomicPolicy margins)
+    {
+        var line = new ProcurementRule { Steady = true };
+        Describe(line, good);
+        return PortfolioPolicy.UsualRoiPercent(margins, line, good.Market.UnitsPerDay, good.Market.PlanPrice, (uint)line.ListingStackSize);
     }
 
     /// <summary>
@@ -283,6 +307,7 @@ public sealed class SteadyGoodsService : IDisposable
         Offers = offers;
         var rules = config.ProcurementRules;
         var steady = buying ? Goods.DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId) : [];
+        offers = offers.Take(MaximumLines).ToArray();
         var wanted = offers.Select(x => x.Good.ItemId).ToHashSet();
         List<string> added = [], ended = [];
         var changed = false;

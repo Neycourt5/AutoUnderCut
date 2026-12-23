@@ -311,6 +311,22 @@ public sealed class SteadyGoodsTests
         Assert.Empty(Plan([Market(1, 84_000, 110_000)], [Rule(1, 110_000)]).Orders);
     }
 
+    [Theory]
+    // Worth little: ordinary goods need 35%, a price that held for weeks the standard 25%.
+    [InlineData(false, 1, 110_000u, false, 35)]
+    [InlineData(true, 1, 110_000u, false, 25)]
+    // Food earns its thinner margin by selling fast and being worth something, steady or not.
+    [InlineData(true, 40, 5_000u, true, 20)]
+    [InlineData(true, 4, 5_000u, true, 25)]
+    [InlineData(true, 40, 1_200u, true, 25)]
+    [InlineData(false, 40, 1_200u, true, 35)]
+    public void OneMarginIsAskedWhenPlanningAndAtTheBoard(bool steady, int perDay, uint price, bool food, int expected)
+    {
+        var rule = Rule(1, price, food ? 99 : 1);
+        (rule.Steady, rule.Consumable) = (steady, food);
+        Assert.Equal(expected, PortfolioPolicy.UsualRoiPercent(Policy, rule, perDay, price, food ? 30u : 1u));
+    }
+
     [Fact]
     public void SingleGoodsAreCountedOnForASmallerShareOfTheSales()
     {

@@ -91,6 +91,40 @@ public sealed class ProcurementControllerTests
         Assert.Equal(ignored >= 8, run.Log.Messages.Any(x => x.Contains("Home resale refresh failed; no purchases authorized")));
     }
 
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public void AHomeBoardThatOpensAndStaysSilentGetsASecondVisitToo(bool always, int expectedBuys)
+    {
+        using var run = new Route(priority: true);
+        run.Config.Current.ProcurementRules[0].PreferredStock = true;
+        run.Config.Current.PriorityWorldsPerTrip = 31;
+        run.Game.AutomaticWorldArrival = run.Game.AutomaticPurchaseConfirmation = true;
+        run.Game.LiveProvider = (world, item) => world switch
+        {
+            "Siren" => [new(0, item, 11, 21, 2000, 99, true, 0)],
+            "Cactuar" => [new(0, item, 10, 20, 1000, 99, true, 4950)],
+            _ => [],
+        };
+        var aged = false;
+        run.Controller.RunNow();
+        for (var i = 0; i < 3000 && run.Controller.IsActive; i++)
+        {
+            if (!aged && run.Controller.RecentPrices.Any(x => x.World == "Cactuar"))
+            {
+                aged = true;
+                run.Tick(1860);
+                continue;
+            }
+            run.Game.ListingsReady = !run.Log.Messages.Any(x => x.Contains("Refreshing 1 home resale price")) ||
+                !always && run.Log.Messages.Any(x => x.Contains("tried once more"));
+            run.Tick(1);
+        }
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+        Assert.Equal(expectedBuys, run.Game.Purchases);
+        Assert.Single(run.Log.Messages, x => x.Contains("opened but answered nothing") && x.Contains("tried once more"));
+    }
+
     [Fact]
     public void ABoardClickedFromTooFarIsWalkedUpToBeforeTheNextClick()
     {

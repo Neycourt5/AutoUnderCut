@@ -186,9 +186,9 @@ public sealed class PricingStrategyService : IPricingStrategyService
         var goal = belowCost ? desired : Math.Max(floor, RoundDown(front, rule.Rounding));
         return RaiseTo(context, goal, cheapest, floor, raise, belowCost) ??
                Decision(PriceDecisionKind.NoChange, context.Listing, cheapest, floor,
-                   context.Listing.CurrentPrice >= cheapest
-                       ? "It asks less than it cost, but its recent sales do not allow a higher price."
-                       : "Already first in line.", belowCost);
+                   context.Listing.CurrentPrice < cheapest ? "Already first in line."
+                       : belowCost ? "It asks less than it cost, but its recent sales do not allow a higher price."
+                       : "Only a few units are as cheap, and those will sell on their own.", belowCost);
     }
 
     /// <summary>

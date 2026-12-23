@@ -17,6 +17,7 @@ public sealed class SteadyGoodsServiceTests : IDisposable
     private readonly AutomationLog log = new();
     private readonly Market market;
     private readonly HashSet<uint> held = [];
+    private uint[] others = [];
     private bool onATrip;
     private decimal gil = 1_000_000;
 
@@ -241,6 +242,74 @@ public sealed class SteadyGoodsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task OneUnansweredRequestForgetsNothing()
+    {
+        // Twenty-one requests for the averages, and the one with both steady goods in it fails.
+        others = Enumerable.Range(2_000, 2_000).Select(x => (uint)x).ToArray();
+        using var service = Service();
+        await Run(service);
+        held.Add(Mount);
+        market.Unanswered = call => call.StartsWith("average Siren 101,");
+        clock.Advance(TimeSpan.FromHours(25));
+        await Run(service);
+
+        Assert.Equal([Mount, Dish], service.Goods.Select(x => x.ItemId).Order());
+        Assert.False(Assert.Single(config.Current.ProcurementRules, x => x.Steady).LiquidateOnly);
+        Assert.Equal(clock.GetUtcNow(), service.LookedAt);
+    }
+
+    [Fact]
+    public async Task SalesThatWentUnansweredAreAskedForAgainWithinTheHour()
+    {
+        market.Unanswered = call => call.StartsWith("sales");
+        using var service = Service();
+        await Run(service);
+        Assert.Empty(service.Goods);
+        Assert.Null(service.LookedAt);
+        Assert.Contains(log.Messages, x => x.Contains("repeated within the hour"));
+
+        market.Unanswered = _ => false;
+        await Run(service);
+        Assert.Empty(service.Goods);
+        clock.Advance(TimeSpan.FromMinutes(61));
+        await Run(service);
+        Assert.Equal([Mount, Dish], service.Goods.Select(x => x.ItemId).Order());
+        Assert.Single(config.Current.ProcurementRules, x => x.Steady);
+    }
+
+    [Theory]
+    // Ninety portions a day at 5,000: busy and valuable enough for the thinner margin of food.
+    [InlineData(5_000u, 3_700u, true)]
+    [InlineData(5_000u, 3_900u, false)]
+    // At 1,200 a stack is worth too little for that, and a trip would ask for the usual 25%.
+    [InlineData(1_200u, 890u, false)]
+    [InlineData(1_200u, 860u, true)]
+    public async Task NothingIsLookedForThatATripWouldTurnDown(uint price, uint cheapest, bool wanted)
+    {
+        config.Current.ProcurementMinimumProfitPerSaleSlot = 1_000;
+        (market.DishPrice, market.CheapestDish) = (price, cheapest);
+        using var service = Service();
+        await Run(service);
+        Assert.Equal(wanted, config.Current.ProcurementRules.Any(x => x is { Steady: true, ItemId: Dish }));
+    }
+
+    [Fact]
+    public async Task TheBestSixtyBecomeLinesAndTheRestStaysInSight()
+    {
+        others = Enumerable.Range(1_000, 80).Select(x => (uint)x).ToArray();
+        using var service = Service();
+        await Run(service);
+        Assert.Equal(81, service.Offers.Count);
+        Assert.Equal(SteadyGoodsService.MaximumLines, config.Current.ProcurementRules.Count(x => x.Steady));
+
+        // And each of them is priced, however many lines there are besides.
+        config.Current.ProcurementRules.AddRange(Enumerable.Range(5_000, 130).Select(x => new ProcurementRule { ItemId = (uint)x, ItemName = $"Line {x}" }));
+        var priced = MarketScanService.TrackedItems(config.Current).Select(x => x.ItemId).ToHashSet();
+        Assert.All(config.Current.ProcurementRules.Where(x => x.Steady), x => Assert.Contains(x.ItemId, priced));
+        Assert.Equal(120, priced.Count(x => !config.Current.ProcurementRules.Single(y => y.ItemId == x).Steady));
+    }
+
+    [Fact]
     public async Task NormalQualityOfWhatAlsoComesInHighQualityIsLeftOutWhileOnlyThatIsBought()
     {
         market.DishInNormalQuality = true;
@@ -283,7 +352,7 @@ public sealed class SteadyGoodsServiceTests : IDisposable
     }
 
     private SteadyGoodsService Service() => new(market, config, folder, () => 7, () => "Siren",
-        () => [Mount, Quiet, Own, Hoarded, Dish, Stone], id => id switch
+        () => [Mount, Quiet, Own, Hoarded, Dish, Stone, .. others], id => id switch
         {
             Mount => new(id, "Steady Mount", true, false, false, 1, "Mounts"),
             Quiet => new(id, "Quiet Mount", true, false, false, 1, "Mounts"),
@@ -291,6 +360,7 @@ public sealed class SteadyGoodsServiceTests : IDisposable
             Hoarded => new(id, "Hoarded Mount", true, false, false, 1, "Mounts"),
             Dish => new(id, "Steady Dish", true, true, true, 999, "Meals"),
             Stone => new(id, ResaleStockPolicy.TomeMaterialNames[0], true, false, false, 999, "Reagents"),
+            >= 1_000 and < 5_000 => new(id, $"Mount {id}", true, false, false, 1, "Mounts"),
             _ => null,
         }, id => id == 63 ? "Gilgamesh" : null, () => ["North-America"], () => !onATrip, held.Contains, log, clock, (_, _) => Task.CompletedTask, () => gil);
 
@@ -320,7 +390,9 @@ public sealed class SteadyGoodsServiceTests : IDisposable
     {
         public List<string> Calls { get; } = [];
         public bool Down { get; set; }
+        public Func<string, bool> Unanswered { get; set; } = _ => false;
         public bool DishInNormalQuality { get; set; }
+        public uint DishPrice { get; set; } = 5_000;
         public uint CheapestMount { get; set; } = 200_000;
         public uint CheapestDish { get; set; } = 4_500;
         public Func<int, uint> MountPrice { get; set; } = _ => 500_000;
@@ -335,7 +407,7 @@ public sealed class SteadyGoodsServiceTests : IDisposable
         public Task<JsonDocument?> AggregatedAsync(IReadOnlyList<uint> itemIds, string scope, CancellationToken token)
         {
             Calls.Add($"average {scope} {string.Join(',', itemIds)}");
-            if (Down) return Task.FromResult<JsonDocument?>(null);
+            if (Down || Unanswered(Calls[^1])) return Task.FromResult<JsonDocument?>(null);
             var home = scope == "Siren";
             object Side(uint price, decimal perDay, uint cheapest) => home
                 ? new { minListing = new { world = new { price } }, averageSalePrice = new { world = new { price } }, dailySaleVelocity = new { world = new { quantity = perDay } } }
@@ -344,9 +416,9 @@ public sealed class SteadyGoodsServiceTests : IDisposable
             {
                 results = itemIds.Select(id => id switch
                 {
-                    Quiet => new { itemId = id, nq = Side(500_000, 0.1m, 100_000), hq = new object() },
-                    Dish when !DishInNormalQuality => new { itemId = id, nq = new object(), hq = Side(5_000, 90m, CheapestDish) },
-                    Dish => new { itemId = id, nq = Side(5_000, 90m, CheapestDish), hq = new object() },
+                    Quiet or >= 2_000 => new { itemId = id, nq = Side(500_000, 0.1m, 100_000), hq = new object() },
+                    Dish when !DishInNormalQuality => new { itemId = id, nq = new object(), hq = Side(DishPrice, 90m, CheapestDish) },
+                    Dish => new { itemId = id, nq = Side(DishPrice, 90m, CheapestDish), hq = new object() },
                     _ => new { itemId = id, nq = Side(500_000, 0.9m, CheapestMount), hq = new object() },
                 }).ToArray(),
             });
@@ -355,7 +427,7 @@ public sealed class SteadyGoodsServiceTests : IDisposable
         public Task<JsonDocument?> SalesHistoryAsync(IReadOnlyList<uint> itemIds, string world, int days, CancellationToken token)
         {
             Calls.Add($"sales {world} {string.Join(',', itemIds)} {days}");
-            if (Down) return Task.FromResult<JsonDocument?>(null);
+            if (Down || Unanswered(Calls[^1])) return Task.FromResult<JsonDocument?>(null);
             return Reply(new
             {
                 items = itemIds.ToDictionary(x => x.ToString(CultureInfo.InvariantCulture), id => new
@@ -364,7 +436,7 @@ public sealed class SteadyGoodsServiceTests : IDisposable
                     entries = Enumerable.Range(0, 48).Select(i => new
                     {
                         hq = id == Dish && !DishInNormalQuality,
-                        pricePerUnit = id == Dish ? 5_000u : MountPrice(i),
+                        pricePerUnit = id == Dish ? DishPrice : MountPrice(i),
                         quantity = id == Dish ? 30 : 1,
                         buyerName = id == Hoarded ? "Buyer" : $"Buyer {i}",
                         onMannequin = false,

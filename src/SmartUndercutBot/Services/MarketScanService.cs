@@ -202,18 +202,21 @@ public sealed class MarketScanService : IDisposable
     }
 
     /// <summary>The traded lines: every enabled, buyable rule, in each quality it may be bought.</summary>
-    public static IReadOnlyList<(uint ItemId, bool HighQuality)> TrackedItems(Configuration config) =>
-        config.ProcurementRules
+    public static IReadOnlyList<(uint ItemId, bool HighQuality)> TrackedItems(Configuration config)
+    {
+        var lines = config.ProcurementRules
             .Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly)
             .DistinctBy(x => x.ItemId)
             .OrderByDescending(x => x.PreferredStock || x.AlwaysScout)
-            .ThenBy(x => x.Steady)
             .ThenBy(x => x.TourPriority)
             .SelectMany(rule => new[] { true, false }
                 .Where(q => ResaleStockPolicy.BuyableQuality(rule, q, config.BuyHighQualityOnly))
-                .Select(q => (rule.ItemId, q)))
-            .Take(120)
-            .ToArray();
+                .Select(q => (rule.Steady, Line: (rule.ItemId, q))))
+            .ToLookup(x => x.Steady, x => x.Line);
+        // Steady lines come on top; their number is kept small where they are chosen. A trip only
+        // looks for what was priced here.
+        return [.. lines[false].Take(120), .. lines[true]];
+    }
 
     private sealed record DiscoveryContext(IReadOnlySet<uint> Configured, IReadOnlySet<uint> Traded, FeeModel Fees,
         decimal AbsorptionDays, ProcurementPlanRequest Limits, uint ListingValue, bool AnyCategory);

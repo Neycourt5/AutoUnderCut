@@ -155,7 +155,7 @@ public sealed class SteadyGoodsTripTests
         run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 1, false, 1));
         run.Tick(2);
         var rule = run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount);
-        Assert.Equal(1u, rule.BagReserveQuantity);
+        Assert.Equal(1u, Kept(rule));
         Assert.Contains(run.Log.Messages, x => x.Contains("KEPT FOR YOU") && x.Contains("Steady Mount"));
 
         // The listed one sells. The next full check settles it, and nothing is left to sell.
@@ -164,7 +164,48 @@ public sealed class SteadyGoodsTripTests
         run.Tick(2);
         Assert.Equal(0u, run.Config.Current.PerItemRules[Mount].CostBasisUnits);
         Assert.Equal(0u, run.Controller.BoughtUnitsNotListed(Mount));
-        Assert.Equal(1u, rule.BagReserveQuantity);
+        Assert.Equal(1u, Kept(rule));
+    }
+
+    [Fact]
+    public void WhatIsKeptForThePlayerFollowsWhatThePlayerHas()
+    {
+        using var run = Trading();
+        var rule = run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount);
+        // Two of the player's own and one that was bought, all in the bags.
+        run.Config.Current.PerItemRules[Mount] = new() { CostBasis = 200_000, CostBasisUnits = 1 };
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 3, false, 1));
+        run.Tick(2);
+        Assert.Equal(2u, Kept(rule));
+        // Two are used up. What is left was bought, and is not held back for pieces that are gone.
+        run.Game.OtherBagItems[^1] = new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 1, false, 1);
+        run.Tick(2);
+        Assert.Equal((0u, 1u), (Kept(rule), run.Controller.BoughtUnitsNotListed(Mount)));
+        // An amount the player sets by hand stands, whoever the pieces came from.
+        rule.BagReserveQuantity = 1;
+        run.Tick(2);
+        Assert.Equal(1u, Kept(rule));
+    }
+
+    [Fact]
+    public void PiecesOfTheOtherQualityAreNoneOfTheLine()
+    {
+        using var run = Trading();
+        var rule = run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount);
+        rule.AllowHighQuality = rule.RequireHighQuality = true;
+        run.Config.Current.PerItemRules[Mount] = new() { CostBasis = 200_000, CostBasisUnits = 1 };
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 1, true, 1));
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 2, Mount, "Steady Mount", 2, false, 1));
+        run.Repricing.ListedStock = [new(Mount, false, 1, 1)];
+        run.Repricing.LastFullCheckAt = run.Now;
+        run.Tick(2);
+        // Three plain ones, one of them on sale, neither hold the bought one back nor pass for it.
+        Assert.Equal((0u, 1u), (Kept(rule), run.Controller.BoughtUnitsNotListed(Mount)));
+
+        run.Game.OtherBagItems.RemoveAll(x => x.IsHighQuality);
+        run.Repricing.LastFullCheckAt = run.Now.AddMinutes(1);
+        run.Tick(2);
+        Assert.Equal(0u, run.Config.Current.PerItemRules[Mount].CostBasisUnits);
     }
 
     [Fact]
@@ -180,7 +221,7 @@ public sealed class SteadyGoodsTripTests
         run.Tick(2);
         run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 1, false, 1));
         run.Tick(2);
-        Assert.Equal(1u, run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount).BagReserveQuantity);
+        Assert.Equal(1u, Kept(run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount)));
         Assert.Equal(0u, run.Controller.BoughtUnitsNotListed(Mount));
     }
 
@@ -193,6 +234,48 @@ public sealed class SteadyGoodsTripTests
         Assert.Equal(1u, run.Controller.BoughtUnitsNotListed(Mount));
         run.Character = 8;
         Assert.Equal(0u, run.Controller.BoughtUnitsNotListed(Mount));
+        // What this one carries says nothing about the other one's bags.
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 2, false, 1));
+        run.Tick(2);
+        Assert.Equal(0u, Kept(run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount)));
+        // And nothing is bought that could then not be told from the player's own.
+        Complete(run);
+        Assert.DoesNotContain(run.Game.Bought, x => x.Item == Mount);
+        Assert.Contains(run.Game.Bought, x => x.Item == 1);
+    }
+
+    [Theory]
+    [InlineData(130_000u, 90_000u)]
+    [InlineData(140_000u, 98_000u)]
+    [InlineData(160_000u, 110_000u)]
+    public void WhatATripIsMadeForIsNotTurnedDownAtTheBoard(uint plan, uint price)
+    {
+        // About 30% each. Under 150,000 gil ordinary goods would need 35%.
+        using var run = Trading(price, plan, plan);
+        (run.Config.Current.ProcurementMinimumRoiPercent, run.Config.Current.ProcurementLowValueRoiPercent) = (25m, 35m);
+        (run.Config.Current.ProcurementAbsoluteMinimumRoiPercent, run.Config.Current.ProcurementFillRoiPercent) = (20m, 25m);
+        run.Config.Current.ProcurementMinimumProfitPerSaleSlot = 25_000;
+        Complete(run);
+        Assert.Contains(("Gilgamesh", Mount), run.Game.Searches);
+        Assert.Single(run.Game.Bought, x => x.Item == Mount);
+    }
+
+    [Theory]
+    [InlineData(1, 0u)]
+    [InlineData(0, 1u)]
+    public void OnlyOnePieceIsPutUpAndTheNextOneWaitsInTheBags(int listed, uint queued)
+    {
+        // Three a day sell, so a second one may be held.
+        using var run = Trading(perDay: 3m);
+        run.Repricing.ListedStock = listed == 0 ? [] : [new(Mount, false, 1, 1)];
+        if (listed > 0)
+            run.Config.Current.PerItemRules[Mount] = new() { CostBasis = 200_000, CostBasisUnits = 1 };
+        Complete(run);
+        Assert.Equal(2 - listed, run.Game.Bought.Count(x => x.Item == Mount));
+        var entry = run.Ledger.Snapshot().Single(x => x.ItemId == Mount);
+        Assert.Equal((int)queued, entry.MaximumListingSlots);
+        run.Ledger.MarkListed(Mount, false, 1);
+        Assert.Equal(0u, run.Ledger.Snapshot().Single(x => x.ItemId == Mount).PendingQuantity);
     }
 
     [Fact]
@@ -247,6 +330,8 @@ public sealed class SteadyGoodsTripTests
         Assert.Null(config.StuckStockPolicyFor(Mount));
     }
 
+    private static uint Kept(ProcurementRule rule) => ResaleStockPolicy.BagReserve(rule, rule.ItemName, 0);
+
     private static Func<string, uint, IReadOnlyList<LivePurchaseListing>> Boards(uint mountPrice, uint homePrice) => (world, item) =>
         (world, item) switch
         {
@@ -257,7 +342,7 @@ public sealed class SteadyGoodsTripTests
             _ => [],
         };
 
-    private static Route Trading(uint mountPrice = 200_000, uint homePrice = 500_000)
+    private static Route Trading(uint mountPrice = 200_000, uint homePrice = 500_000, uint plan = 500_000, decimal perDay = 1m)
     {
         var memory = new PriceMemory();
         var run = new Route(priority: true, memory: memory);
@@ -267,7 +352,7 @@ public sealed class SteadyGoodsTripTests
         config.SteadyGoodsBuyUntil = null;
         config.ProcurementRules.Add(new()
         {
-            ItemId = Mount, ItemName = "Steady Mount", Steady = true, PlanPrice = 500_000, PlanPriceAt = run.Now, TargetStackSize = 1,
+            ItemId = Mount, ItemName = "Steady Mount", Steady = true, PlanPrice = plan, PlanPriceAt = run.Now, TargetStackSize = 1,
             MaximumSaleSlots = 1, MinimumWeeklyUnitsSold = 0, ListByValue = true, ListFromBags = true, TourPriority = 5,
         });
         run.Game.AutomaticWorldArrival = run.Game.AutomaticPurchaseConfirmation = true;
@@ -278,14 +363,14 @@ public sealed class SteadyGoodsTripTests
             new(1, "Popcorn", [new(1, 11, 21, "Siren", 2, 2_000, 99, true)],
                 Enumerable.Range(1, 3).Select(i => new ProcurementSale(2_000, 233, true, run.Now.AddDays(-i))).ToArray()),
             new(Mount, "Steady Mount", [new(Mount, 71, 81, "Siren", 2, homePrice, 1, false)],
-                Enumerable.Range(1, 6).Select(i => new ProcurementSale(500_000, 1, false, run.Now.AddDays(-i))).ToArray()),
+                Enumerable.Range(1, (int)(6 * perDay)).Select(i => new ProcurementSale(plan, 1, false, run.Now.AddDays(-(double)(i / perDay)))).ToArray()),
         ];
         foreach (var world in new[] { "Gilgamesh", "Behemoth" })
             memory.RecordWorld(new WorldPriceSnapshot(world, 1, true, PriceSource.Universalis, run.Now, 1, 99, [new RememberedListing(1, 1, 1_000, 99)]));
         memory.RecordHome(new HomeMarketSnapshot(1, true, PriceSource.Universalis, run.Now, 2_000, 5, 495, 100m, 3m, 2_000, 99));
         memory.RecordWorld(new WorldPriceSnapshot("Gilgamesh", Mount, false, PriceSource.Universalis, run.Now, 1, 2,
             [new RememberedListing(70, 80, mountPrice, 1), new RememberedListing(72, 82, mountPrice, 1)]));
-        memory.RecordHome(new HomeMarketSnapshot(Mount, false, PriceSource.Universalis, run.Now, homePrice, 1, 1, 1m, 1m, 500_000, 1));
+        memory.RecordHome(new HomeMarketSnapshot(Mount, false, PriceSource.Universalis, run.Now, homePrice, 1, 1, perDay, perDay, plan, 1));
         return run;
     }
 

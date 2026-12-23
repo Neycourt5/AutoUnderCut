@@ -162,10 +162,15 @@ public sealed partial class DashboardWindow
         {
             { Steady: false } => new("Your line", null, Ui.Muted, "On your own list, under your own limits."),
             { Enabled: false } => new("Off", null, Ui.Muted, "Switched off under Settings > Items."),
-            _ when procurement.Holds(good.ItemId) => new("Held", null, Ui.Good, "One is on sale or waiting for a slot. No second one is bought before it sells."),
+            null when configuration.Current.DismissedDiscoveries.Contains(good.ItemId) => new("Taken off", null, Ui.Muted, "You took it off the list."),
+            _ when procurement.Holds(good.ItemId) => new("Held", null, Ui.Good,
+                SteadyGoodsPolicy.MaximumListingsHeld(good.Market.ListingUnits <= 1, good.Market.UnitsPerDay) > 1
+                    ? "On sale or waiting for a slot. At most one more listing of it is kept in your bags to follow that one."
+                    : "One is on sale or waiting for a slot. No second one is bought before it sells."),
             { LiquidateOnly: false } when offer is not null && offer.CostOfOne(configuration.Current.Fees) > gil => new("Too costly", null, Ui.Muted,
                 $"One costs more than the {gil:N0} gil steady sellers may take on the next trip. That grows with your gil."),
             { LiquidateOnly: false } when offer is not null => new("Looked for", null, null, "Trips look for it where it is cheap."),
+            null when offer is not null => new("Next in line", null, Ui.Muted, $"Cheap enough, but {SteadyGoodsService.MaximumLines} others should earn more."),
             _ => new("Too dear", null, Ui.Muted, "Steady, but nowhere cheap enough to buy right now."),
         },
     ];

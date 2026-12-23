@@ -1051,8 +1051,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                 x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity);
         // One piece of a slow line earns more than another listing of a busy one, and there is
         // never more than one of it up. The limit on how many such lines there are is kept when buying.
-        if (listed == 0 && configuration.Current.ProcurementRules.Any(x => x.ItemId == entry.ItemId && x.Steady))
-            return decimal.MaxValue;
+        if (configuration.Current.ProcurementRules.Any(x => x.ItemId == entry.ItemId && x.Steady))
+            return listed == 0 ? decimal.MaxValue : null;
         return SaleSlotPolicy.GilPerDay(entry.TargetSalePrice, quantity, (ulong)listed, entry.OwnUnitsPerDay);
     }
 

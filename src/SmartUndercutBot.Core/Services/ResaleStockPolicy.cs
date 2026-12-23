@@ -136,7 +136,7 @@ public static class ResaleStockPolicy
         (rule?.ListFromBags ?? (hq && IsCuratedConsumable(name)));
 
     public static uint BagReserve(ProcurementRule? rule, string name, uint consumableReserve) =>
-        rule?.BagReserveQuantity ?? (IsCuratedConsumable(name) ? consumableReserve : 0);
+        Math.Max(rule?.OwnUnits ?? 0, rule?.BagReserveQuantity ?? (IsCuratedConsumable(name) ? consumableReserve : 0));
 
     public static uint SpendableGil(uint wallet, uint travelReserve, bool reinvest, uint tripCap, uint spent = 0)
     {

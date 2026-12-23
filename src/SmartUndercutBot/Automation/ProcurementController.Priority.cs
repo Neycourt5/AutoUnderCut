@@ -466,7 +466,7 @@ public sealed partial class ProcurementController
         var owned = CollectOwnedStock()
             .Concat(compared.Orders.Select(o => new StockExposure(o.ItemId, o.IsHighQuality, o.Quantity, o.Listings, o.Tier)))
             .ToArray();
-        var fill = planner.BuildPlan(new(remaining, ShoppingRules(tripRules), budget, free,
+        var fill = planner.BuildPlan(new(remaining, ShoppingRules(tripRules).Where(x => !x.Steady).ToArray(), budget, free,
             Math.Max(0, (int)market.FreeInventorySlots - config.ProcurementInventoryReserve - compared.Orders.Count),
             config.ProcurementFillRoiPercent, config.ProcurementMinimumProfitPerUnit,
             HomeWorld: homeWorld, OwnedRetainerIds: retainerListings.OwnedRetainerIds,

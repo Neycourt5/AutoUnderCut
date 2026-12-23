@@ -1395,6 +1395,11 @@ public sealed partial class ProcurementController : IDisposable
     {
         if (priorityShopping && priorityRefreshingHome)
         {
+            if (worldSuccessfulScans == 0 && unansweredSearches > 0 && !homeRefreshRetried)
+            {
+                SkipStockHuntWorld($"{homeWorld}'s Market Board opened but answered nothing.");
+                return;
+            }
             priorityRefreshingHome = false;
             currentStockHuntRule = null;
             market.CloseMarketBoard();
@@ -1461,7 +1466,7 @@ public sealed partial class ProcurementController : IDisposable
                 vnavmesh.Stop();
                 market.CloseMarketBoard();
                 market.ResetListingRequest();
-                stockHuntRuleIndex = worldSuccessfulScans = 0;
+                stockHuntRuleIndex = worldSuccessfulScans = unansweredSearches = 0;
                 currentStockHuntRule = null;
                 Delay(ProcurementState.WaitingAfterWorldArrival, $"Trying {homeWorld}'s Market Board once more.", 5_000);
                 return;
@@ -2071,7 +2076,8 @@ public sealed partial class ProcurementController : IDisposable
         // Listed in the size its buyers take, not the size it was bought in.
         var stackSize = buyRule is null ? 99
             : ListingUnits(buyRule, actual.ItemId, actual.IsHighQuality, buyRule.ItemName, actual.TargetSalePrice);
-        ledger.RecordPurchase(actual, stackSize);
+        ledger.RecordPurchase(actual, stackSize, buyRule is { Steady: true }
+            ? Math.Max(0, buyRule.MaximumSaleSlots - repricing.ListedStock.Where(x => x.ItemId == bought.ItemId).Sum(x => x.SaleSlots)) : null);
         unresolvedPurchasesSinceConfirmed = 0;
         // Owned stock just changed, so the next cap check must not use the cache.
         portfolioSummary = null;
@@ -2410,13 +2416,12 @@ public sealed partial class ProcurementController : IDisposable
             : Economics;
         // The planner's own measure, so a lot cannot land in a different margin band here
         // than it did during planning.
-        var referenceValuePerSlot = (ulong)order.TargetSalePrice *
-            (rule is null ? Math.Max(1, order.Quantity) : PortfolioPolicy.UnitsJudgedByBar(rule, order.Quantity));
         // The bar the order was planned against is kept as a floor, so a plan built
         // before the settings changed can never buy under a laxer rule than the one
         // now in force.
-        var usual = PortfolioPolicy.RequiredRoiPercent(
-            policy, rule is { PreferredStock: true } or { Consumable: true }, order.SalesPerDay, referenceValuePerSlot);
+        var usual = rule is null
+            ? PortfolioPolicy.RequiredRoiPercent(policy, false, order.SalesPerDay, (ulong)order.TargetSalePrice * Math.Max(1, order.Quantity))
+            : PortfolioPolicy.UsualRoiPercent(policy, rule, order.SalesPerDay, order.TargetSalePrice, order.Quantity);
         // The thinner margin for quick sales is judged on what is held now, not on what was
         // held when the trip was planned.
         if (policy.QuickSaleRoiPercent > 0)
@@ -3044,7 +3049,10 @@ public sealed partial class ProcurementController : IDisposable
             configuration.Save();
     }
 
-    private bool MayBuy(ProcurementRule rule) => configuration.Current.MayBuy(rule, timeProvider.GetUtcNow());
+    // Of steady goods only what was bought is ever sold, and with another character than the one
+    // whose purchases are on record that cannot be told.
+    private bool MayBuy(ProcurementRule rule) => configuration.Current.MayBuy(rule, timeProvider.GetUtcNow()) &&
+        (!rule.Steady || OwnsPositionCosts);
 
     /// <summary>Whether any of an item is listed, waits to be, or was bought and is not known to be gone.</summary>
     public bool Holds(uint itemId) =>
@@ -3060,7 +3068,8 @@ public sealed partial class ProcurementController : IDisposable
     {
         if (!OwnsPositionCosts || !configuration.Current.PerItemRules.TryGetValue(itemId, out var rule) || rule is null)
             return 0;
-        var listed = repricing.ListedStock.Where(x => x.ItemId == itemId).Sum(x => (long)x.Quantity);
+        var line = configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == itemId);
+        var listed = repricing.ListedStock.Where(x => x.ItemId == itemId && IsOfTheLine(line, x.IsHighQuality)).Sum(x => (long)x.Quantity);
         return (uint)Math.Max(0L, rule.CostBasisUnits - listed);
     }
 
@@ -3074,12 +3083,14 @@ public sealed partial class ProcurementController : IDisposable
     private Dictionary<uint, long> CollectHeldUnits()
     {
         var config = configuration.Current;
+        ProcurementRule? Line(uint itemId) => config.ProcurementRules.FirstOrDefault(x => x.ItemId == itemId);
         var bags = retainerListings.ReadBagListingCandidates()
             .GroupBy(x => (x.ItemId, x.IsHighQuality))
+            .Where(x => IsOfTheLine(Line(x.Key.ItemId), x.Key.IsHighQuality))
             .Select(x => (x.Key.ItemId, Quantity: Math.Max(0L, x.Sum(y => (long)y.Quantity) - ResaleStockPolicy.BagReserve(
-                config.ProcurementRules.FirstOrDefault(r => r.ItemId == x.Key.ItemId), x.First().ItemName,
-                (uint)Math.Max(0, config.BagListingReservePerItem)))));
-        return repricing.ListedStock.Select(x => (x.ItemId, Quantity: (long)x.Quantity)).Concat(bags)
+                Line(x.Key.ItemId), x.First().ItemName, (uint)Math.Max(0, config.BagListingReservePerItem)))));
+        return repricing.ListedStock.Where(x => IsOfTheLine(Line(x.ItemId), x.IsHighQuality))
+            .Select(x => (x.ItemId, Quantity: (long)x.Quantity)).Concat(bags)
             .GroupBy(x => x.ItemId)
             .ToDictionary(x => x.Key, x => x.Sum(y => y.Quantity));
     }

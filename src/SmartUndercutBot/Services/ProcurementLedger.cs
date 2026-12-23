@@ -45,12 +45,16 @@ public sealed class ProcurementLedger
             return entries.Values.OrderBy(x => x.ItemName).ToArray();
     }
 
-    public void RecordPurchase(ProcurementOrder order, int targetStackSize)
+    /// <param name="openListings">How many more listings of it may go up now; the rest waits in the bags. Null for no limit.</param>
+    public void RecordPurchase(ProcurementOrder order, int targetStackSize, int? openListings = null)
     {
         lock (sync)
         {
             var key = (order.ItemId, order.IsHighQuality);
             var requiredSlots = Math.Max(order.SaleSlots, ListingSizePolicy.Count(order.Quantity, targetStackSize));
+            if (openListings is { } open)
+                requiredSlots = Math.Clamp(open - (entries.GetValueOrDefault(key) is { } waiting
+                    ? waiting.MaximumListingSlots - waiting.ListingsCreated : 0), 0, requiredSlots);
             if (entries.TryGetValue(key, out var existing))
             {
                 entries[key] = existing with

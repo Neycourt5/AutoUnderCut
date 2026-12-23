@@ -80,6 +80,10 @@ public sealed partial class ProcurementController
         return sized;
     }
 
+    /// <summary>A steady line is one quality of an item. Whatever there is of the other one is the player's.</summary>
+    private static bool IsOfTheLine(ProcurementRule? rule, bool highQuality) =>
+        rule is not { Steady: true } || ResaleStockPolicy.QualityAllowed(rule, highQuality);
+
     private DateTimeOffset nextHeldStockCheck = DateTimeOffset.MinValue;
     private DateTimeOffset? slowGoodsSettledAt;
 
@@ -97,24 +101,28 @@ public sealed partial class ProcurementController
         if (!configuration.Current.ProcurementRules.Any(x => x.ReserveHeldUnits || x.Steady) || !playerState.IsLoaded ||
             !retainerListings.IsPlayerInventoryReady)
             return;
-        var held = retainerListings.ReadBagListingCandidates().GroupBy(x => x.ItemId)
-            .ToDictionary(x => x.Key, x => x.Sum(y => (long)y.Quantity));
+        var bags = retainerListings.ReadBagListingCandidates().ToLookup(x => x.ItemId);
+        long Held(ProcurementRule rule) => bags[rule.ItemId].Where(x => IsOfTheLine(rule, x.IsHighQuality)).Sum(x => (long)x.Quantity);
         var changed = false;
         foreach (var rule in configuration.Current.ProcurementRules.Where(x => x.ReserveHeldUnits))
         {
             rule.ReserveHeldUnits = false;
             changed = true;
-            if (held.GetValueOrDefault(rule.ItemId) is not (> 0 and var units))
+            if (Held(rule) is not (> 0 and var units))
                 continue;
-            rule.BagReserveQuantity = Math.Max(rule.BagReserveQuantity ?? 0, (uint)Math.Min(units, uint.MaxValue));
-            changed = true;
+            if (rule.Steady)
+                rule.OwnUnits = (uint)Math.Min(units, uint.MaxValue);
+            else
+                rule.BagReserveQuantity = Math.Max(rule.BagReserveQuantity ?? 0, (uint)Math.Min(units, uint.MaxValue));
             log.Add(AutomationLogLevel.Information,
                 $"KEPT FOR YOU: the {units:N0} {rule.ItemName} already in your bags stay there. " +
                 "Lower the amount kept under Stock > In your bags to sell them too.");
         }
         // Slow goods are things a player also comes by while playing: a mount, a hairstyle.
-        // One more in the bags than the plugin bought is the player's own.
-        if (!IsActive && (!repricing.IsActive || repricing.IsWaitingForNextCheck) && repricing.LastKnownFreeSaleSlots.HasValue)
+        // One more in the bags than the plugin bought is the player's own. Which ones it bought
+        // is only known of the character that did.
+        if (!IsActive && (!repricing.IsActive || repricing.IsWaitingForNextCheck) && repricing.LastKnownFreeSaleSlots.HasValue &&
+            OwnsPositionCosts)
         {
             // Every retainer was just read. What sold is settled first, or a piece the player
             // finds would pass for the one that is gone.
@@ -125,13 +133,14 @@ public sealed partial class ProcurementController
             }
             foreach (var rule in configuration.Current.ProcurementRules.Where(x => x.Steady))
             {
-                var own = held.GetValueOrDefault(rule.ItemId) - BoughtUnitsNotListed(rule.ItemId);
-                if (own <= (rule.BagReserveQuantity ?? 0))
+                var own = (uint)Math.Clamp(Held(rule) - BoughtUnitsNotListed(rule.ItemId), 0L, uint.MaxValue);
+                if (own == rule.OwnUnits)
                     continue;
-                rule.BagReserveQuantity = (uint)Math.Min(own, uint.MaxValue);
+                if (own > rule.OwnUnits)
+                    log.Add(AutomationLogLevel.Information,
+                        $"KEPT FOR YOU: {own:N0} {rule.ItemName} in your bags were not bought by the plugin and stay there.");
+                rule.OwnUnits = own;
                 changed = true;
-                log.Add(AutomationLogLevel.Information,
-                    $"KEPT FOR YOU: {own:N0} {rule.ItemName} in your bags were not bought by the plugin and stay there.");
             }
         }
         if (changed)

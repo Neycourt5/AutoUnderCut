@@ -103,10 +103,11 @@ public sealed partial class DashboardWindow
         if (configuration.Current.IsTakingTheLoss(line.ItemId, line.IsHighQuality))
             return new("Stop", 2, null, $"{name} is sold for whatever the market pays, and not bought. Click to go back to the usual limits.",
                 () => TakeTheLoss(line, name, false));
+        var lowest = PositionCostPolicy.ClearancePrice(configuration.Current.GetEffectiveRule(line.ItemId));
         return line.Gain is < 0 and var loss
             ? new("Take the loss", 1, null, $"Sells {name} just under the cheapest rival from the next check on, whatever it cost: about " +
-                $"{Ui.Gil(line.WorthNow)} gil after fees, {Ui.Gil(-loss)} less than you paid. None of it is bought until it is gone. " +
-                "A lowest price you set for it by hand still holds.", () => TakeTheLoss(line, name, true))
+                $"{Ui.Gil(line.WorthNow)} gil after fees, {Ui.Gil(-loss)} less than you paid. None of it is bought until it is gone." +
+                (lowest > 1 ? $" It still never goes below the {lowest:N0} gil you set." : string.Empty), () => TakeTheLoss(line, name, true))
             : Cell.Unknown(line.Gain is null ? "Its cost is not on record, so no cost holds its price up." : "It sells for more than it cost.");
     }
 
