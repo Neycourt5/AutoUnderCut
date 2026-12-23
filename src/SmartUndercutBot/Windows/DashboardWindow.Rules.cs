@@ -286,8 +286,9 @@ public sealed partial class DashboardWindow
     {
         Ui.Wrapped(rule.LiquidateOnly
             ? "Found as a steady seller, and no longer one. What you hold of it is sold, and no more is bought."
-            : $"Found as a steady seller. One listing of it is planned to sell for {Ui.Gil(rule.PlanPrice)} gil a unit, and about " +
-              $"{rule.LastObservedSalesPerDay:0.#} a day sell at home. The daily look keeps this up to date.", Ui.Muted);
+            : $"Found as a steady seller. It is listed {(rule.ListingStackSize > 1 ? $"{rule.ListingStackSize:N0} at a time" : "one at a time")} and " +
+              $"planned to sell for {Ui.Gil(rule.PlanPrice)} gil a unit. About {rule.LastObservedSalesPerDay:0.#} a day sell at home. The daily look " +
+              "keeps this up to date.", Ui.Muted);
         if (ImGui.Button("Make it a line of your own"))
         {
             itemMessage = marketDiscovery.Trade(new(rule.ItemId, rule.ItemName, rule.IsHighQualityOnly(), string.Empty, rule.LastObservedSalesPerDay, 0, 0,

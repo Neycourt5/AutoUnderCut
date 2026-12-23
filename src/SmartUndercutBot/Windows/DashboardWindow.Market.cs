@@ -33,14 +33,16 @@ public sealed partial class DashboardWindow
         new("Trend", 72),
         new("Yours", 70, false, "Whether you trade it. Trade adds it with the usual limits; you can remove it again under Settings > Items."));
 
-    private readonly DataTable steadyTable = new("steady", 6, true,
+    private readonly DataTable steadyTable = new("steady", 7, true,
         new("Item"),
         new("Kind", 96),
         new("Sells for", 78, true, "What it is planned to sell for: a price it has held for weeks, never its best day. No more is counted on when one is bought."),
         new("Sold / day", 66, true, "Units your home world bought a day over the last two weeks."),
         new("Buyers", 52, true, "Different buyers in the last two weeks."),
+        new("Listed in", 58, true, "Units in one listing, going by how many its buyers take at a time."),
         new("Cheapest elsewhere", 132, false, "From Universalis, asked for every hour. Only the board on that world counts when it is bought."),
-        new("Earns / day", 76, true, "What one listing of it should earn a day, after both fees, if a fifth of the sales go to you. An estimate."),
+        new("Earns / day", 76, true, "What one listing of it should earn a day, after both fees. It counts on a fifth of the sales for goods listed one " +
+            "at a time, and on your expected share for the rest. An estimate."),
         new("State", 74));
 
     private static readonly string[] CandidateFilters = ["Worth buying now", "Everything not traded", "All"];
@@ -152,6 +154,7 @@ public sealed partial class DashboardWindow
         Cell.Gil(good.Market.PlanPrice, $"Sold at about that or more in {good.Market.WeeksHeld} of the last four weeks."),
         new($"{good.Market.UnitsPerDay:0.#}", good.Market.UnitsPerDay, null, $"{good.Market.Sales:N0} sales in the last two weeks."),
         new($"{good.Market.Buyers:N0}", good.Market.Buyers, null, $"The largest took {good.Market.LargestBuyerPercent:N0}% of the units."),
+        new($"{good.Market.ListingUnits:N0}", good.Market.ListingUnits),
         offer is null ? Cell.Unknown("Nowhere cheap enough at the last look.") : new($"{offer.CheapestPrice:N0} {offer.World}", offer.CheapestPrice),
         offer is null ? Cell.Unknown() : Cell.Gil((long)offer.GilPerDay),
         rule switch
