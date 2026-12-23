@@ -244,7 +244,11 @@ public sealed partial class ProcurementController : IDisposable
     public bool RequiresManualRestart => (State is ProcurementState.Halted or ProcurementState.Faulted) &&
         resumeStoppedRouteAt == DateTimeOffset.MaxValue;
     public bool IsWaitingToReturnHome => retryReturnHome && !RequiresManualRestart;
-    public int ResaleBagSlots => CollectBagStock().Sum(x => x.SaleSlots);
+    /// <summary>
+    /// Listings' worth of stock in the bags that can follow whatever sells. Slow goods are no
+    /// part of it: they only ever follow their own one listing.
+    /// </summary>
+    public int ResaleBagSlots => CollectBagStock().Where(x => !IsSteady(x.ItemId)).Sum(x => x.SaleSlots);
     /// <summary>
     /// Bag stock that could fill an open sale slot now. An item already on its most
     /// listings cannot, however much of it waits in the bags.
@@ -254,9 +258,11 @@ public sealed partial class ProcurementController : IDisposable
     private int ListableSlots(IEnumerable<StockExposure> bags)
     {
         var listed = repricing.ListedStock.GroupBy(x => x.ItemId).ToDictionary(x => x.Key, x => x.Sum(y => y.SaleSlots));
-        return bags.GroupBy(x => x.ItemId).Sum(x => Math.Min(x.Sum(y => y.SaleSlots),
-            Math.Max(0, configuration.Current.ProcurementEmergencyMaximumSlotsPerItem - listed.GetValueOrDefault(x.Key))));
+        return bags.GroupBy(x => x.ItemId).Sum(x => Math.Min(x.Sum(y => y.SaleSlots), Math.Max(0,
+            (IsSteady(x.Key) ? 1 : configuration.Current.ProcurementEmergencyMaximumSlotsPerItem) - listed.GetValueOrDefault(x.Key))));
     }
+
+    private bool IsSteady(uint itemId) => configuration.Current.ProcurementRules.Any(x => x.Steady && x.ItemId == itemId);
 
     public int MarketableBagSlots => retainerListings.ReadBagListingCandidates().Count;
     public int ComfortableStockTarget => ResaleStockPolicy.ComfortableBagTarget(
@@ -1888,7 +1894,7 @@ public sealed partial class ProcurementController : IDisposable
             x.IsHighQuality == live.IsHighQuality).Sum(x => (long)x.Quantity);
         var economics = Economics;
         if (!InventoryCoveragePolicy.CanAdd(ownedUnits, live.Quantity, currentOrder.SalesPerDay,
-                currentOrder.CaptureShare, economics.CoverageDaysFor(currentOrder.Tier), economics.CoverageOvershootDays))
+                currentOrder.CaptureShare, economics.CoverageDaysFor(currentOrder.Tier), economics.OvershootDaysFor(currentOrder.Tier)))
         {
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: current demand coverage does not permit more stock.");
             return;
@@ -2954,7 +2960,8 @@ public sealed partial class ProcurementController : IDisposable
             return available;
 
         var wallet = ResaleStockPolicy.SpendableGil(market.Gil, config.ProcurementTravelReserve, true, 0);
-        var bufferCost = bags.Aggregate(0UL, (cost, item) => cost +
+        // Slow goods are paid out of an allowance of their own.
+        var bufferCost = bags.Where(x => !IsSteady(x.ItemId)).Aggregate(0UL, (cost, item) => cost +
             (ulong)item.Quantity * config.GetEffectiveRule(item.ItemId).CostBasis);
         return Math.Min(available, ResaleStockPolicy.BufferSpendableGil(wallet, bufferCost, config.ProcurementBufferGilPercent));
     }
@@ -3129,6 +3136,10 @@ public sealed partial class ProcurementController : IDisposable
     {
         var rule = configuration.Current.ProcurementRules
             .FirstOrDefault(x => x.ItemId == stock.ItemId && x.ItemId != 0);
+        // These have listings of their own. Counted by how fast they sell they would use up the
+        // few meant for other slow stock, and never their own.
+        if (rule?.Steady == true)
+            return stock with { Tier = PortfolioTier.Steady };
         var slots = Math.Max(1, stock.SaleSlots);
         var unitPrice = homePrices.TryGetValue(stock.ItemId, out var listings)
             ? HomePriceReference.Summarize(stock.ItemId, string.Empty, stock.IsHighQuality, listings).Reference
@@ -3285,8 +3296,11 @@ public sealed partial class ProcurementController : IDisposable
 
     private int OrdinaryPurchaseSlots(int? freeSaleSlots = null)
     {
-        var free = Math.Min(freeSaleSlots ?? FreeSaleSlots, TargetSaleSlots);
-        var bags = CollectBagStock();
+        // A slow line puts up one listing and keeps the rest for after that one. It takes its
+        // open slot, and is no spare stock for any other.
+        var stock = CollectBagStock().ToLookup(x => IsSteady(x.ItemId));
+        var bags = stock[false].ToArray();
+        var free = Math.Max(0, Math.Min(freeSaleSlots ?? FreeSaleSlots, TargetSaleSlots) - ListableSlots(stock[true]));
         // Fill real vacancies first. Buffer shopping gets a separate, smaller
         // budget once bags can cover those vacancies. A deep pile of one item that is
         // already on its most listings covers none of them.

@@ -59,6 +59,51 @@ public sealed class SteadyGoodsTripTests
         Assert.Contains(run.Game.Bought, x => x.Item == 1);
     }
 
+    [Theory]
+    [InlineData(14, 1)]
+    [InlineData(15, 0)]
+    public void WhatIsHeldCountsTowardsTheListingsOfSteadyGoods(int alreadyListed, int bought)
+    {
+        using var run = Trading();
+        run.Config.Current.MatchSaleSlotsToRetainers = false;
+        run.Config.Current.ProcurementTargetSaleSlots = 60;
+        var held = Enumerable.Range(200, alreadyListed).Select(x => (uint)x).ToArray();
+        foreach (var item in held)
+            run.Config.Current.ProcurementRules.Add(new() { ItemId = item, ItemName = $"Held {item}", Steady = true, LiquidateOnly = true, TargetStackSize = 1 });
+        run.Repricing.ListedStock = held.Select(x => new StockExposure(x, false, 1, 1)).ToArray();
+
+        var summary = run.Controller.PortfolioSummary;
+        Assert.Equal((alreadyListed, 15, 0), (summary.SteadySlots, summary.SteadyCap, summary.OpportunisticSlots));
+        Complete(run);
+        Assert.Equal(bought, run.Game.Bought.Count(x => x.Item == Mount));
+        Assert.Contains(run.Game.Bought, x => x.Item == 1);
+    }
+
+    [Fact]
+    public void SlowStockWaitingInTheBagsLeavesTheOtherGoodsTheirRoom()
+    {
+        const uint stone = 8;
+        using var run = Trading();
+        run.Config.Current.ContinueShoppingWhenStocked = true;
+        run.Config.Current.ProcurementRules.Add(new()
+        {
+            ItemId = stone, ItemName = "Steady Stone", Steady = true, PlanPrice = 70_000, PlanPriceAt = run.Now, TargetStackSize = 99,
+            ListingStackSize = 20, MaximumSaleSlots = 1, MinimumWeeklyUnitsSold = 0, ListByValue = true, ListFromBags = true,
+        });
+        run.Config.Current.PerItemRules[stone] = new() { CostBasis = 50_000, CostBasisUnits = 60 };
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, stone, "Steady Stone", 40, false, 99));
+        // One listing of it is up and two more wait: two million gil in the bags, and full retainers.
+        run.Repricing.LastKnownFreeSaleSlots = 0;
+        run.Repricing.ListedStock = [new(stone, false, 20, 1), new(99, false, 19, 19)];
+        Assert.Equal((0, 0), (run.Controller.ResaleBagSlots, run.Controller.ListableBagSlots));
+
+        Complete(run);
+        Assert.Contains(run.Game.Bought, x => x.Item == 1);
+        // Once the listed one is sold it takes one of the open slots, not two.
+        run.Repricing.ListedStock = [];
+        Assert.Equal(1, run.Controller.ListableBagSlots - run.Controller.ResaleBagSlots);
+    }
+
     [Fact]
     public void ADearerBoardAtHomeDoesNotRaiseWhatIsPaid()
     {

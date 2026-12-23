@@ -65,7 +65,7 @@ public sealed partial class ProcurementController
         var units = (ulong)owned.Where(x => x.ItemId == order.ItemId && x.IsHighQuality == order.IsHighQuality)
             .Sum(x => (long)x.Quantity);
         return InventoryCoveragePolicy.CanAdd(units, 1, order.SalesPerDay, order.CaptureShare,
-            policy.CoverageDaysFor(order.Tier), policy.CoverageOvershootDays)
+            policy.CoverageDaysFor(order.Tier), policy.OvershootDaysFor(order.Tier))
             ? null : "current demand coverage does not permit more stock.";
     }
 
