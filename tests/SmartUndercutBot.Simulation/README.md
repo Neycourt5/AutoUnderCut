@@ -161,6 +161,24 @@ at a time. Most settings hardly matter near their usual value.
 Two ideas were tried and dropped: leaving small undercutters alone for a while (+1% for two
 hours, -2% for four, -18% for sixteen) and asking a higher margin of slow sellers (-1 to -5%).
 
+### More or fewer sale slots
+
+Everything above has 60 sale slots, three retainers' worth. `--set SaleSlots=40` changes that. Ten
+of the situations with 8 seeds each, compared with 40 slots and the usual 9 listings of one item:
+
+| Sale slots | Listings of one item | Profit a day | Change | Slots used |
+|--:|--:|--:|--:|--:|
+| 20 | 9 | 456,400 | -20% | 89% |
+| 40 | 5 | 562,029 | -2% | 62% |
+| 40 | 6 | 566,097 | -1% | 64% |
+| 40 | 9 | 571,310 | | 67% |
+| 40 | 12 | 572,258 | 0% | 68% |
+| 60 | 9 | 610,592 | +7% | 51% |
+| 80 | 9 | 626,040 | +10% | 39% |
+
+Listings sell twice as fast here as in the game, so in reality slots fill up sooner and one more
+retainer is worth more than this shows.
+
 ## Running it
 
 ```powershell

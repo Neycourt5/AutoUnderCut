@@ -1,4 +1,4 @@
-# In progress: full worlds, walks to the aetheryte, and retainers that are closed (v1.0.0.82)
+# Completed: full worlds, walks to the aetheryte, and retainers that are closed (v1.0.0.82)
 
 Started 2026-12-22, during the first live session of v1.0.0.81. The user saw a trip stand still in front of a full world, saw the character teleport to an aetheryte ten steps away, and pointed out that the dashboard counted the sale slots of a retainer that cannot be opened. The log of that session showed a fourth thing.
 
@@ -40,10 +40,23 @@ No setting was added and settings stay at version 49. No margin, price or tier r
 
 ## Forty sale slots instead of sixty
 
-Every setting that depends on the number of slots follows the last full check, so none has to be changed by hand. The simulator now takes `--set SaleSlots=40`. Ten situations with 8 seeds each:
+Every setting that depends on the number of slots follows the last full check, so none has to be changed by hand. The simulator now takes `--set SaleSlots=40`. Ten situations with 8 seeds each, in full in its [README](tests/SmartUndercutBot.Simulation/README.md):
 
-- The most listings of one item hardly matter with 40 slots: 6 made 1% less than the usual 9, and 12 made the same.
-- 60 slots made 7% more than 40. Listings sell about twice as fast in the simulator as in the game, so slots are scarcer in reality than there.
+- The most listings of one item hardly matter with 40 slots: 5 made 2% less than the usual 9, 6 made 1% less, and 12 made the same.
+- 60 slots made 7% more than 40, 80 made 10% more and 20 made 20% less. Listings sell about twice as fast in the simulator as in the game, so slots are scarcer in reality than there.
+
+## Seen in that session, not changed
+
+- **The ten-day limit refused the best offer of the trip**, by half a day (`InventoryCoveragePolicy.FirstLotMaximumDays`, added in v1.0.0.80 for lines that are not preferred). The lot cost about a twentieth of what it would bring at home, so a day of sales would have paid for it. Proposal: let a lot through when the part that sells within ten days already pays for all of it, with the required margin and the minimum profit on top. The user was asked on 2026-12-22.
+- **A wrong explanation.** When a listing lies under its own floor and the market is lower still, `RaiseTowardFront` says "Already first in line." The price is right, only the text is not. It shows up when the city raises its seller fee on stock listed at break-even. To be fixed with the next update.
+- **Stock that cost twice today's price** is best left alone. In the simulator, where a fallen price stays down, selling it off or taking it off the board was clearly better. The public history says otherwise: the price of Strength gemdraughts at Siren went from about 2,000 to 4,000 on 1 December and again on 8 December, and came back down each time. So the limit of 5% under cost stays. The simulator's prices swing too little to answer that question.
+
+## Publication
+
+- [x] Released on 2026-12-22 and verified from the public download URLs. Commit 74d16ae pushed to origin/main, annotated tag v1.0.0.82 on it. Release workflow 51215922238 and Build 51215916492 both succeeded on that commit.
+- The latest release is v1.0.0.82, published 2026-12-23 01:13 UTC, not a draft or prerelease. The public latest `repo.json` and the ZIP manifest report 1.0.0.82 / API 15, with the install and update URLs unchanged.
+- Both DLLs and the manifest are at the ZIP root. The ZIP is 1,223,403 bytes, and its SHA-256 matches GitHub's digest: A3C5C5C2DDF959DF0271DB462386FE884630134773CB37152F01D9ECCFF7B8EE.
+- Ready through the Dalamud installer. Nothing new in this version has run in the game yet.
 
 # Completed: travel as patch 7.58 left it (v1.0.0.81)
 
