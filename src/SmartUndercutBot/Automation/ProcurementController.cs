@@ -116,6 +116,10 @@ public sealed partial class ProcurementController : IDisposable
     private int consecutiveFailedWorlds;
     private int consecutiveUnreachableWorlds;
     private const int MaximumOpenAttempts = 4;
+    // On 2026-12-23 the game ignored all three clicks on a board from 4.1 yalms and answered all
+    // five from 3.3 or less. They came in the middle of the walk, which was stopped for them.
+    private const float ClickFrom = 3.5f;
+    private const float ClickReach = 4.5f;
     private int openAttempts;
     private DateTimeOffset openAgainAt;
     private bool homeRefreshRetried;
@@ -2671,16 +2675,18 @@ public sealed partial class ProcurementController : IDisposable
                 CheckTimeout($"Could not find a {objectName} before the timeout.");
             return;
         }
-        if (market.DistanceTo(position.Value) <= 4.5f)
+        nextActionAt = timeProvider.GetUtcNow().AddMilliseconds(1_000);
+        var distance = market.DistanceTo(position.Value);
+        if (distance <= ClickFrom)
         {
-            nextActionAt = timeProvider.GetUtcNow().AddMilliseconds(1_000);
             OpenNearby(objectName, openedState);
             return;
         }
-        nextActionAt = timeProvider.GetUtcNow().AddMilliseconds(1_000);
         if (!vnavmesh.IsReady || !vnavmesh.MoveTo(position.Value, 3f))
         {
-            if (stockHuntScanning && timeProvider.GetUtcNow() >= deadline)
+            if (distance <= ClickReach)
+                OpenNearby(objectName, openedState);
+            else if (stockHuntScanning && timeProvider.GetUtcNow() >= deadline)
                 SkipStockHuntWorld($"LIVE TOUR could not path to {WorldName}'s {objectName}; skipping that world.");
             else
                 CheckTimeout("vnavmesh was unavailable or could not create a path.");
@@ -2696,7 +2702,8 @@ public sealed partial class ProcurementController : IDisposable
             return;
         nextActionAt = timeProvider.GetUtcNow().AddMilliseconds(1_000);
         var position = market.FindNearest(objectName);
-        if (position.HasValue && market.DistanceTo(position.Value) <= 4.5f)
+        // A walk is only cut short close by. Where it has ended by itself no way leads closer.
+        if (position.HasValue && market.DistanceTo(position.Value) <= (vnavmesh.IsRunning ? ClickFrom : ClickReach))
         {
             vnavmesh.Stop();
             OpenNearby(objectName, openedState);
@@ -2720,9 +2727,9 @@ public sealed partial class ProcurementController : IDisposable
     }
 
     /// <summary>
-    /// The game can take a click on a board or a bell and then do nothing with it: right after a
-    /// login, or when it was clicked from the edge of its reach. One such click used to cost a
-    /// world, and at home every find of the trip. So step closer and click again before giving up.
+    /// The game can take a click on a board or a bell and then do nothing with it. One such click
+    /// used to cost a world, and at home every find of the trip. So step closer and click again
+    /// before giving up.
     /// </summary>
     private void OpenAgainWhenDue(string objectName)
     {

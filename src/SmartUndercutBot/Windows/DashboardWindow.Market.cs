@@ -35,7 +35,7 @@ public sealed partial class DashboardWindow
 
     private readonly DataTable steadyTable = new("steady", 7, true,
         new("Item"),
-        new("Kind", 96),
+        new("Kind", 124),
         new("Sells for", 78, true, "What it is planned to sell for: a price it has held for weeks, never its best day. No more is counted on when one is bought."),
         new("Sold / day", 66, true, "Units your home world bought a day over the last two weeks."),
         new("Buyers", 52, true, "Different buyers in the last two weeks."),

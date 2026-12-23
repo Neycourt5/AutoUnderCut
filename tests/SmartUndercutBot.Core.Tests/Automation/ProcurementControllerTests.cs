@@ -126,6 +126,42 @@ public sealed class ProcurementControllerTests
     }
 
     [Fact]
+    public void AWalkToTheBoardIsNotCutShortOutOfItsReach()
+    {
+        using var run = new Route();
+        run.Game.OpenBoardOnLocalTravel = false;
+        run.Game.ObjectDistance = 30;
+        run.Game.Walk = () => run.Game.IsRunning = true;
+        run.ReachApproach();
+        run.Tick();
+        // From here the game ignored every click, so it walks on.
+        foreach (var distance in new[] { 12f, 4.4f, 4.1f, 3.6f })
+        {
+            run.Game.ObjectDistance = distance;
+            run.Tick(1);
+            Assert.Equal((ProcurementState.MovingToMarketBoard, 0, true), (run.Controller.State, run.Game.Clicks, run.Game.IsRunning));
+        }
+        run.Game.ObjectDistance = 3.3f;
+        run.Tick(1);
+        Assert.Equal((ProcurementState.WaitingForMarketBoard, 1, false), (run.Controller.State, run.Game.Clicks, run.Game.IsRunning));
+        Assert.Equal([3f], run.Game.Walks);
+    }
+
+    [Theory]
+    [InlineData(4.2f, 1)]
+    [InlineData(4.6f, 0)]
+    public void WithoutAWayABoardIsClickedFromAsFarAsItMayAnswer(float distance, int clicks)
+    {
+        using var run = new Route();
+        run.Game.OpenBoardOnLocalTravel = false;
+        run.Game.ObjectDistance = distance;
+        run.Game.Walk = () => false;
+        run.ReachApproach();
+        run.Tick();
+        Assert.Equal(clicks, run.Game.Clicks);
+    }
+
+    [Fact]
     public void ABoardClickedFromTooFarIsWalkedUpToBeforeTheNextClick()
     {
         using var run = new Route();
@@ -134,11 +170,14 @@ public sealed class ProcurementControllerTests
         run.Game.IgnoredClicks = 1;
         run.ReachApproach();
         run.Tick();
+        // First the usual walk. It ends where it is, so the click has to come from there.
+        Assert.Equal((ProcurementState.MovingToMarketBoard, 0), (run.Controller.State, run.Game.Clicks));
+        run.Tick(1);
         Assert.Equal((ProcurementState.WaitingForMarketBoard, 1), (run.Controller.State, run.Game.Clicks));
         run.Tick(3);
-        Assert.Empty(run.Game.Walks);
+        Assert.Equal([3f], run.Game.Walks);
         run.Tick(1);
-        Assert.Equal([2f], run.Game.Walks);
+        Assert.Equal([3f, 2f], run.Game.Walks);
         Assert.Equal(1, run.Game.Clicks);
         run.Game.ObjectDistance = 2;
         run.Tick(4);
