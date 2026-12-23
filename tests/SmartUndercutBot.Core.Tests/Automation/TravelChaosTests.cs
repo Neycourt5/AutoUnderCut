@@ -47,7 +47,7 @@ public sealed class TravelChaosTests
         private readonly HashSet<ulong> bought = [];
         private DateTimeOffset checkEnds = DateTimeOffset.MinValue;
         private DateTimeOffset nextReports = DateTimeOffset.MinValue;
-        private int journey;
+        private int journey, walk;
         private bool trouble;
         private bool stopped;
         private bool playerIsComing;
@@ -115,7 +115,7 @@ public sealed class TravelChaosTests
 
         public void ExpectItGoesOn(TimeSpan time)
         {
-            run.Game.AutomaticPurchaseConfirmation = true;
+            (run.Game.AutomaticPurchaseConfirmation, run.Game.IgnoredClicks) = (true, 0);
             var (purchases, requests) = (run.Game.Purchases, run.Game.GatewayRequests.Count);
             Live(time, trouble: false);
             Require(run.Game.Purchases > purchases, "never bought again");
@@ -189,8 +189,16 @@ public sealed class TravelChaosTests
         private bool Walk()
         {
             if (!run.Game.IsReady) return false;
-            var world = run.Game.World;
-            plans.Add((run.Now.AddSeconds(5), 0, () => { if (run.Game.World == world) run.Game.ObjectDistance = 1; }));
+            run.Game.IsRunning = true;
+            var (world, thisWalk) = (run.Game.World, ++walk);
+            // Some walks to a board or a bell end out of its reach, and the first click does nothing.
+            var tooFar = trouble && random.Next(5) == 0;
+            plans.Add((run.Now.AddSeconds(5), 0, () =>
+            {
+                if (run.Game.World != world || !run.Game.IsRunning || walk != thisWalk) return;
+                (run.Game.ObjectDistance, run.Game.IsRunning) = (tooFar ? 4.2f : 1, false);
+                if (tooFar) run.Game.IgnoredClicks = Math.Max(run.Game.IgnoredClicks, 1);
+            }));
             return true;
         }
 
@@ -199,11 +207,12 @@ public sealed class TravelChaosTests
             var chance = trouble ? random.Next(100) : 50;
             if (!run.Game.IsReady || chance < 5) return false;
             run.Game.IsRunning = true;
+            walk++;
             if (chance < 15) return true; // Stuck behind something.
-            var world = run.Game.World;
+            var (world, thisWalk) = (run.Game.World, walk);
             plans.Add((run.Now.AddSeconds(5), 0, () =>
             {
-                if (run.Game.World == world && run.Game.IsRunning) (run.Game.CrystalDistance, run.Game.IsRunning) = (8, false);
+                if (run.Game.World == world && run.Game.IsRunning && walk == thisWalk) (run.Game.CrystalDistance, run.Game.IsRunning) = (8, false);
             }));
             return true;
         }
@@ -231,6 +240,7 @@ public sealed class TravelChaosTests
         private void Disturb()
         {
             run.Game.AutomaticPurchaseConfirmation = random.Next(8) != 0;
+            if (random.Next(150) == 0) run.Game.IgnoredClicks = random.Next(1, 9); // Boards and bells that stay shut.
             if (random.Next(1_500) == 0) // Unloaded, for an update or for good while the player is away.
             {
                 (run.Game.IsAvailable, run.Game.IsBusy) = (false, false);
