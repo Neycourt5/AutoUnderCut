@@ -318,6 +318,7 @@ public sealed partial class ProcurementController
                 return;
             }
             priorityHomeRefreshAttempted = priorityRefreshingHome = true;
+            homeRefreshRetried = false;
             priorityComparisonReason = reason;
             stockHuntRules = refreshRules;
             foreach (var rule in refreshRules)

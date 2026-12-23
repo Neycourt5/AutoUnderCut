@@ -47,6 +47,72 @@ public sealed class ProcurementControllerTests
         Assert.Contains(run.Log.Messages, x => x.Contains("Refreshing 1 home resale price"));
     }
 
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(3, 1)]
+    // All four clicks of the first visit, and one of the second.
+    [InlineData(5, 1)]
+    // Neither visit opens it: nothing is bought at prices nobody could check.
+    [InlineData(8, 0)]
+    public void AHomeBoardThatIgnoresClicksDoesNotCostTheTrip(int ignored, int expectedBuys)
+    {
+        using var run = new Route(priority: true);
+        run.Config.Current.ProcurementRules[0].PreferredStock = true;
+        run.Config.Current.PriorityWorldsPerTrip = 31;
+        run.Game.AutomaticWorldArrival = run.Game.AutomaticPurchaseConfirmation = true;
+        run.Game.LiveProvider = (world, item) => world switch
+        {
+            "Siren" => [new(0, item, 11, 21, 2000, 99, true, 0)],
+            "Cactuar" => [new(0, item, 10, 20, 1000, 99, true, 4950)],
+            _ => [],
+        };
+        var (aged, refreshing) = (false, false);
+        run.Controller.RunNow();
+        for (var i = 0; i < 1500 && run.Controller.IsActive; i++)
+        {
+            if (!aged && run.Controller.RecentPrices.Any(x => x.World == "Cactuar"))
+            {
+                aged = true;
+                run.Tick(1860);
+                continue;
+            }
+            if (!refreshing && run.Log.Messages.Any(x => x.Contains("Refreshing 1 home resale price")))
+            {
+                refreshing = true;
+                run.Game.IgnoredClicks = ignored;
+            }
+            run.Tick(1);
+        }
+        Assert.True(refreshing);
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+        Assert.Equal(0, run.Game.IgnoredClicks);
+        Assert.Equal(expectedBuys, run.Game.Purchases);
+        Assert.Equal(ignored >= 4 ? 1 : 0, run.Log.Messages.Count(x => x.Contains("Siren's board is tried once more")));
+        Assert.Equal(ignored >= 8, run.Log.Messages.Any(x => x.Contains("Home resale refresh failed; no purchases authorized")));
+    }
+
+    [Fact]
+    public void ABoardClickedFromTooFarIsWalkedUpToBeforeTheNextClick()
+    {
+        using var run = new Route();
+        run.Game.OpenBoardOnLocalTravel = false;
+        run.Game.ObjectDistance = 4.2f;
+        run.Game.IgnoredClicks = 1;
+        run.ReachApproach();
+        run.Tick();
+        Assert.Equal((ProcurementState.WaitingForMarketBoard, 1), (run.Controller.State, run.Game.Clicks));
+        run.Tick(3);
+        Assert.Empty(run.Game.Walks);
+        run.Tick(1);
+        Assert.Equal([2f], run.Game.Walks);
+        Assert.Equal(1, run.Game.Clicks);
+        run.Game.ObjectDistance = 2;
+        run.Tick(4);
+        Assert.Equal(2, run.Game.Clicks);
+        run.Tick();
+        Assert.Equal(ProcurementState.WaitingAfterMarketBoardOpen, run.Controller.State);
+    }
+
     [Fact]
     public void FailedHomeRefreshCannotBuyAgainstTheOldAnchor()
     {
@@ -2116,6 +2182,9 @@ public sealed class ProcurementControllerTests
         public bool BoardOpen { get; set; }
         public bool OpenBoardOnLocalTravel { get; set; } = true;
         public bool InteractionSucceeds { get; set; } = true;
+        // Clicks the game takes and then does nothing with.
+        public int IgnoredClicks { get; set; }
+        public int Clicks { get; private set; }
         public bool AutomaticWorldArrival { get; set; }
         // A congested world refuses the visit: travel ends with the character still
         // standing where it started, which is what the plugin has to recognise.
@@ -2274,6 +2343,8 @@ public sealed class ProcurementControllerTests
         public bool InteractNearest(string objectName, float maximumDistance = 5)
         {
             if (!InteractionSucceeds) return false;
+            Clicks++;
+            if (IgnoredClicks > 0) { IgnoredClicks--; return true; }
             if (objectName == "Summoning Bell") BellOpen = true;
             else if (!BrokenBoardWorlds.Contains(World)) BoardOpen = true;
             return true;
@@ -2365,9 +2436,15 @@ public sealed class ProcurementControllerTests
         public int CrystalWalks { get; private set; }
         public float CrystalTolerance { get; private set; }
         public int Stops { get; private set; }
+        // How near each walk to a board or a bell was to end.
+        public List<float> Walks { get; } = [];
         public bool MoveTo(Vector3 destination, float tolerance = 3)
         {
-            if (destination != Crystal) return Walk?.Invoke() ?? true;
+            if (destination != Crystal)
+            {
+                Walks.Add(tolerance);
+                return Walk?.Invoke() ?? true;
+            }
             (CrystalWalks, CrystalTolerance) = (CrystalWalks + 1, tolerance);
             return WalkToCrystal?.Invoke() ?? true;
         }

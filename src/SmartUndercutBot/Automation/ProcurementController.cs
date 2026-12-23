@@ -115,6 +115,10 @@ public sealed partial class ProcurementController : IDisposable
     private string routeOutcome = string.Empty;
     private int consecutiveFailedWorlds;
     private int consecutiveUnreachableWorlds;
+    private const int MaximumOpenAttempts = 4;
+    private int openAttempts;
+    private DateTimeOffset openAgainAt;
+    private bool homeRefreshRetried;
     private DateTimeOffset travelAbandonedAt = DateTimeOffset.MaxValue;
     private int homeTravelAttempts;
     // Failures in a row while the character was away from home, for spacing the retries.
@@ -687,9 +691,14 @@ public sealed partial class ProcurementController : IDisposable
                 break;
             case ProcurementState.WaitingForMarketBoard:
                 if (market.IsMarketBoardOpen)
+                {
+                    vnavmesh.Stop();
                     Delay(ProcurementState.WaitingAfterMarketBoardOpen,
                         "Market Board opened; allowing item-search services to settle.", 3_000);
-                else if (stockHuntScanning && timeProvider.GetUtcNow() >= deadline)
+                    break;
+                }
+                OpenAgainWhenDue("Market Board");
+                if (stockHuntScanning && timeProvider.GetUtcNow() >= deadline)
                     SkipStockHuntWorld($"LIVE TOUR could not open {WorldName}'s Market Board; skipping that world.");
                 else
                     CheckTimeout("Timed out opening the Market Board.");
@@ -765,7 +774,10 @@ public sealed partial class ProcurementController : IDisposable
                         repricing.StartNow();
                 }
                 else
+                {
+                    OpenAgainWhenDue("Summoning Bell");
                     CheckTimeout("Timed out opening the summoning-bell retainer list.");
+                }
                 break;
         }
     }
@@ -1433,6 +1445,21 @@ public sealed partial class ProcurementController : IDisposable
     {
         if (priorityShopping && priorityRefreshingHome)
         {
+            // Everything the trip found hangs on this one board, so it gets a second visit.
+            if (!homeRefreshRetried)
+            {
+                homeRefreshRetried = true;
+                log.Add(AutomationLogLevel.Warning,
+                    $"{reason} Without it nothing found on the trip can be bought, so {homeWorld}'s board is tried once more.");
+                lifestream.Abort();
+                vnavmesh.Stop();
+                market.CloseMarketBoard();
+                market.ResetListingRequest();
+                stockHuntRuleIndex = worldSuccessfulScans = 0;
+                currentStockHuntRule = null;
+                Delay(ProcurementState.WaitingAfterWorldArrival, $"Trying {homeWorld}'s Market Board once more.", 5_000);
+                return;
+            }
             FinishShopping("Home resale refresh failed; no purchases authorized. " + reason);
             return;
         }
@@ -2636,8 +2663,7 @@ public sealed partial class ProcurementController : IDisposable
         if (market.DistanceTo(position.Value) <= 4.5f)
         {
             nextActionAt = timeProvider.GetUtcNow().AddMilliseconds(1_000);
-            if (market.InteractNearest(objectName))
-                Wait(openedState, $"Opening {objectName}.", 15);
+            OpenNearby(objectName, openedState);
             return;
         }
         nextActionAt = timeProvider.GetUtcNow().AddMilliseconds(1_000);
@@ -2662,8 +2688,7 @@ public sealed partial class ProcurementController : IDisposable
         if (position.HasValue && market.DistanceTo(position.Value) <= 4.5f)
         {
             vnavmesh.Stop();
-            if (market.InteractNearest(objectName))
-                Wait(openedState, $"Opening {objectName}.", 15);
+            OpenNearby(objectName, openedState);
             return;
         }
         if (!vnavmesh.IsRunning && position.HasValue)
@@ -2672,6 +2697,35 @@ public sealed partial class ProcurementController : IDisposable
             SkipStockHuntWorld($"LIVE TOUR timed out walking to {WorldName}'s {objectName}; skipping that world.");
         else
             CheckTimeout($"Timed out walking to {objectName}.");
+    }
+
+    private void OpenNearby(string objectName, ProcurementState openedState)
+    {
+        if (!market.InteractNearest(objectName))
+            return;
+        openAttempts = 1;
+        openAgainAt = timeProvider.GetUtcNow().AddSeconds(4);
+        Wait(openedState, $"Opening {objectName}.", 20);
+    }
+
+    /// <summary>
+    /// The game can take a click on a board or a bell and then do nothing with it: right after a
+    /// login, or when it was clicked from the edge of its reach. One such click used to cost a
+    /// world, and at home every find of the trip. So step closer and click again before giving up.
+    /// </summary>
+    private void OpenAgainWhenDue(string objectName)
+    {
+        var now = timeProvider.GetUtcNow();
+        if (now < openAgainAt || now >= deadline || openAttempts >= MaximumOpenAttempts)
+            return;
+        openAttempts++;
+        openAgainAt = now.AddSeconds(4);
+        log.Add(AutomationLogLevel.Information, $"The {objectName} has not opened yet; trying again ({openAttempts}/{MaximumOpenAttempts}).");
+        if (openAttempts == 2 && market.FindNearest(objectName) is { } position && market.DistanceTo(position) > 3f &&
+            vnavmesh.IsReady && vnavmesh.MoveTo(position, 2f))
+            return;
+        vnavmesh.Stop();
+        market.InteractNearest(objectName);
     }
 
     private void TryAutomaticStart()
