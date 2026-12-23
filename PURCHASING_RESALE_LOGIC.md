@@ -1,6 +1,6 @@
 # How it buys and sells
 
-The rules as of version 1.0.0.81, settings version 49. The code is the authority; the file
+The rules as of version 1.0.0.82, settings version 49. The code is the authority; the file
 names are given so each rule can be checked there. Earlier versions of this document are in the
 Git history.
 
@@ -103,8 +103,12 @@ listings** sell: units sold at home a day, times your share of that market.
 | Opportunistic | Everything else | 0.6 | At most 10%† of slots and gil |
 
 Once every sale slot is covered, at most 20%† of the gil goes into spare stock that is not
-preferred. There are 20 sale slots for each retainer the last full check visited, unless you set
-a number yourself†.
+preferred. The comparison holds all purchases of a trip to that at once, at the prices it saw.
+
+There are 20 sale slots for each retainer the last full check visited, unless you set a number
+yourself†. A retainer that cannot be opened any more, because it was dismissed or the paid service
+for it has ended, stops counting with that check, and so do its listings. One that the game shows
+with goods on sale keeps counting.
 
 **End of the season** (`ConsumableSeasonPolicy`). If a date is set, food and potions are only held
 for the days that are left, and none are bought in the last three.
@@ -158,7 +162,28 @@ trips that bought nothing the pause grows to three, six and twelve times that.
 again with those prices. The log says `STAYING HOME` or `ROUTE CHANGED`.
 
 **On the way**, worlds are compared first and bought from afterwards, data center by data center,
-the home one last. A world that cannot be reached or read is left alone for an hour.
+the home one last. Before each hop of the buying part the plan is looked at again:
+
+- A world is skipped once none of its purchases can still be made, because its home prices have
+  expired or enough of the item is held by now.
+- The trip turns for home once the gil is spent or the bags are down to the slots kept open.
+
+**A world that is full** (`WorldVisitRefusal`, `ProcurementController.Visits.cs`). The game says so a
+few seconds after the world was picked. Lifestream would ask again every half minute for five
+minutes. The trip leaves instead, after three seconds. While worlds are compared, that is all, and
+the deals remembered there do not count in the comparison. While buying, the world gets one more try
+behind the others, if there are any. Trips leave it out for an hour, and it does not count as a sign
+that travel itself is broken. The same goes for a world that is closed to visitors for another reason.
+
+**Any other world** that cannot be reached is given up after a minute if Lifestream has stopped, and
+after four minutes if it has not. It is tried once more behind the others and then left out for an
+hour, like one whose board cannot be read. The Shopping tab lists the worlds that are left out.
+
+**To the aetheryte.** Lifestream starts a visit from where the character stands if the crystal is
+within 11 yalms, walks there from 30, and teleports from anywhere else. Limsa's market boards are
+about 40 yalms away. So the character is walked to the crystal with vnavmesh from up to 75 yalms. If
+it is not there after 20 seconds, Lifestream teleports, and after two such walks in a row the rest of
+the trip does without them.
 
 **The other region** (`WorldDirectory`, `ProcurementController.Regions.cs`). Worlds of North America
 and Europe can visit each other, so both are read, planned and bought on like any others†. A trip
@@ -208,6 +233,10 @@ Right before each purchase all of this is checked on the live listing:
 
 Several lots from one read of the board are bought in a row, for 90 seconds or 25 lots at most. A
 trip that buys nothing for 20 minutes goes home.
+
+**More than planned.** On a board of a preferred line that sells fast, everything that still passes
+the rules is bought, up to the dearest price planned for that world. It only gets the gil and the bag
+slots that the other purchases of the trip leave over, unless those are not wanted any more.
 
 ## 9. Listing sizes
 

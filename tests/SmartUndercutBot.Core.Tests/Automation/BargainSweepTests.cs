@@ -55,6 +55,120 @@ public sealed class BargainSweepTests
         Assert.Equal(100, run.Game.Inventory);
     }
 
+    [Theory]
+    [InlineData(4)]
+    [InlineData(0)]
+    public void ASweepLeavesRoomForWhatElseTheTripWasMadeFor(int openSlots)
+    {
+        using var run = PotionsAndMateria(potions: 40, openSlots);
+        Complete(run);
+        // The sweep fills every open slot and every spare one, and then some.
+        Assert.True(run.Game.Bought.Count(x => x.Item == Popcorn) > openSlots + 12, Bought(run));
+        // The one lot of materia that was chosen along with the potions is still bought after it.
+        Assert.Equal(("Gilgamesh", Materia, 13u), run.Game.Bought[^1]);
+        Assert.Single(run.Game.Bought, x => x.Item == Materia);
+        Assert.DoesNotContain(run.Log.Messages, x => x.Contains("allowance is full"));
+    }
+
+    [Fact]
+    public void ASweepLeavesTheGilForWhatElseTheTripWasMadeFor()
+    {
+        using var run = PotionsAndMateria(potions: 40, openSlots: 4, materiaPrice: 9_000);
+        // Enough for thirteen stacks of potions, or for twelve and the materia.
+        run.Game.Gil = 2_500_000;
+        Complete(run);
+        Assert.Equal(12, run.Game.Bought.Count(x => x.Item == Popcorn));
+        Assert.Equal(("Gilgamesh", Materia, 13u), run.Game.Bought[^1]);
+        Assert.Contains(run.Log.Messages, x => x.Contains("BARGAIN SWEEP COMPLETE") &&
+            x.Contains("122,850 of it for 1 other planned purchase(s). What is left costs more than the gil it may use"));
+        Assert.True(run.Game.Gil >= run.Config.Current.ProcurementTravelReserve);
+    }
+
+    [Fact]
+    public void StockThatIsNoLongerWantedHoldsNoGilBack()
+    {
+        using var run = PotionsAndMateria(potions: 40, openSlots: 4, materiaPrice: 9_000);
+        run.Game.Gil = 2_500_000;
+        run.Controller.RunNow();
+        for (var i = 0; i < 3000 && run.Controller.IsActive; i++)
+        {
+            // Its line is switched off while the trip is buying.
+            if (run.Game.Bought.Count == 3)
+                run.Config.Current.ProcurementRules.Single(x => x.ItemId == Materia).Enabled = false;
+            run.Tick(2);
+        }
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+        Assert.Equal(13, run.Game.Bought.Count(x => x.Item == Popcorn));
+        Assert.Equal(13, run.Game.Bought.Count);
+        // Nor is it worth the way there.
+        Assert.Single(run.Game.Commands, x => x == "/li Gilgamesh");
+    }
+
+    [Fact]
+    public void ASweepLeavesTheBagSpaceForWhatElseTheTripWasMadeFor()
+    {
+        using var run = PotionsAndMateria(potions: 40, openSlots: 4);
+        var reserve = (uint)run.Config.Current.ProcurementInventoryReserve;
+        run.Controller.RunNow();
+        for (var i = 0; i < 3000 && run.Controller.IsActive; i++)
+        {
+            run.Game.FreeInventorySlots = (uint)Math.Max(0, reserve + 12 - run.Game.Bought.Count);
+            run.Tick(2);
+        }
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+        // Twelve places above the reserve: eleven for potions, and one kept for the materia.
+        Assert.Equal(11, run.Game.Bought.Count(x => x.Item == Popcorn));
+        Assert.Equal(("Gilgamesh", Materia, 13u), run.Game.Bought[^1]);
+        Assert.Equal(reserve, run.Game.FreeInventorySlots);
+    }
+
+    [Theory]
+    [InlineData(true, "inventory reserve was reached")]
+    [InlineData(false, "Out of spendable gil")]
+    public void TheTripTurnsForHomeOnceNothingElseFits(bool fullBags, string reason)
+    {
+        using var run = PotionsAndMateria(potions: 1, openSlots: 8);
+        run.Controller.RunNow();
+        for (var i = 0; i < 3000 && run.Controller.IsActive; i++)
+        {
+            if (run.Game.Bought.Count > 0 && fullBags)
+                run.Game.FreeInventorySlots = (uint)run.Config.Current.ProcurementInventoryReserve;
+            else if (run.Game.Bought.Count > 0)
+                run.Game.Gil = run.Config.Current.ProcurementTravelReserve;
+            run.Tick(2);
+        }
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+        Assert.Equal("Gilgamesh", Assert.Single(run.Game.Bought).World);
+        Assert.Contains(run.Log.Messages, x => x.Contains(reason));
+        // The other world was only seen while comparing.
+        Assert.Single(run.Game.Commands, x => x == "/li Cactuar");
+        Assert.Equal("Siren", run.Game.World);
+    }
+
+    [Fact]
+    public void AWorldIsNotVisitedForStockASweepHasAlreadyCovered()
+    {
+        // The potions are cheapest on Cactuar, but the comparison only counts on what it saw
+        // there. By the time the trip comes back to buy, enough has been put up for a week.
+        using var run = PotionsAndMateria(potions: 3, openSlots: 8, materia: false);
+        var board = run.Game.LiveProvider!;
+        var scouted = false;
+        run.Game.LiveProvider = (world, item) =>
+        {
+            if (item != Popcorn) return board(world, item);
+            if (world == "Gilgamesh") return [.. Lots(item, 3, 1_810, 99, firstId: 500)];
+            if (world != "Cactuar") return board(world, item);
+            scouted |= run.Game.Bought.Count > 0;
+            return [.. Lots(item, scouted ? 60 : 3, 1_799, 99)];
+        };
+        Complete(run);
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("SKIPPED WORLD Gilgamesh: none of its 3 planned purchase(s) can still be made. " +
+            "Popcorn: current demand coverage does not permit more stock."));
+        Assert.DoesNotContain(run.Game.Bought, x => x.World == "Gilgamesh");
+        // Seen once while comparing, and not again.
+        Assert.Single(run.Game.Commands, x => x == "/li Gilgamesh");
+    }
+
     [Fact]
     public void NewlyAppearingCheapListingsAreSweptButTheHigherPriceTierIsLeftAlone()
     {
@@ -206,6 +320,43 @@ public sealed class BargainSweepTests
         Assert.Equal(2, config.RepeatMinimumMinutes);
         Assert.Equal(2, config.RepeatMaximumMinutes);
     }
+
+    private const uint Popcorn = 1, Materia = 300;
+
+    /// <summary>
+    /// A trip that found far more potions than it has slots for on Cactuar, and on Gilgamesh
+    /// a single lot of materia at a fraction of its price at home.
+    /// </summary>
+    private static Route PotionsAndMateria(int potions, int openSlots, bool materia = true, uint materiaPrice = 700)
+    {
+        var run = BulkRoute(potions, 99);
+        run.Config.Current.ProcurementRules.Add(new()
+        {
+            ItemId = Materia, ItemName = "Test Materia", AllowHighQuality = true, RequireHighQuality = true,
+        });
+        run.Repricing.LastKnownFreeSaleSlots = openSlots;
+        run.Repricing.ListedStock = [new(999, false, (uint)(60 - openSlots), 60 - openSlots)];
+        run.Game.FreeInventorySlots = 90;
+        run.Game.DemandMarkets = [.. run.Game.DemandMarkets!, new(Materia, "Test Materia", [], Enumerable.Range(1, 3)
+            .Select(i => new ProcurementSale(15_000, 100, true, DateTimeOffset.UtcNow.AddDays(-i))).ToArray(),
+            HqSalesPerDay: 100m)];
+        var board = run.Game.LiveProvider!;
+        run.Game.LiveProvider = (world, item) => (world, item) switch
+        {
+            ("Siren", Materia) => [new(0, item, 9998, 9998, 15_000, 13, true, 0)],
+            ("Gilgamesh", Materia) when materia => [.. Lots(item, 1, materiaPrice, 13, firstId: 900)],
+            (_, Materia) => [],
+            _ => board(world, item),
+        };
+        return run;
+    }
+
+    private static IEnumerable<LivePurchaseListing> Lots(uint item, int count, uint price, uint quantity, ulong firstId = 1) =>
+        Enumerable.Range(0, count).Select(i => new LivePurchaseListing(i, item, firstId + (ulong)i, firstId + (ulong)i,
+            price, quantity, true, (uint)decimal.Floor(price * quantity * 0.05m)));
+
+    private static string Bought(Route run) => string.Join(", ", run.Game.Bought.GroupBy(x => (x.World, x.Item))
+        .Select(x => $"{x.Count()} x {x.Key.Item} on {x.Key.World}"));
 
     private static Route BulkRoute(int listings, uint quantity)
     {

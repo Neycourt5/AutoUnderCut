@@ -12,11 +12,20 @@ using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
 using SmartUndercutBot.Core.Models;
 using SmartUndercutBot.Core.Services;
+using ObjectKind = Dalamud.Game.ClientState.Objects.Enums.ObjectKind;
 
 namespace SmartUndercutBot.Services;
 
 public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisposable
 {
+    // Worlds are visited from the crystals of the three starting cities.
+    private static readonly uint[] WorldVisitAetherytes = [2, 8, 9];
+    // Every trip shops in Limsa, whose market boards are forty yalms from the crystal. That
+    // may be too far for the game to have it loaded, but it never moves.
+    private const uint LimsaLowerDecks = 129;
+    private static readonly Vector3 LimsaAetheryte = new(-84.03f, 20.78f, 0.03f);
+
+    private readonly IClientState clientState;
     private readonly IObjectTable objectTable;
     private readonly IGameGui gameGui;
     private readonly IDataManager dataManager;
@@ -39,11 +48,13 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
     public string? SearchStatus => $"{search.Status} ({response.Summary})";
 
     public MarketPurchaseService(
+        IClientState clientState,
         IObjectTable objectTable,
         IGameGui gameGui,
         IDataManager dataManager,
         AutomationLog log, IMarketBoard marketBoard, IGameInteropProvider interop)
     {
+        this.clientState = clientState;
         this.objectTable = objectTable;
         this.gameGui = gameGui;
         this.dataManager = dataManager;
@@ -146,6 +157,11 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
     public float DistanceTo(Vector3 position) => objectTable.LocalPlayer is { } player
         ? Vector3.Distance(player.Position, position)
         : float.MaxValue;
+
+    public Vector3? FindWorldVisitAetheryte() => objectTable
+        .Where(x => x.ObjectKind == ObjectKind.Aetheryte && WorldVisitAetherytes.Contains(x.BaseId))
+        .Select(x => (Vector3?)x.Position)
+        .FirstOrDefault() ?? (clientState.TerritoryType == LimsaLowerDecks ? LimsaAetheryte : null);
 
     public bool InteractNearest(string objectName, float maximumDistance = 5f)
     {
@@ -550,6 +566,15 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
     }
 
     public void CloseRetainerList() => CloseAddon("RetainerList");
+
+    public void CloseWorldList()
+    {
+        // Its own Close button, as Lifestream presses it: that ends the talk with the
+        // aetheryte as well.
+        var addon = gameGui.GetAddonByName<AtkUnitBase>("WorldTravelSelect");
+        if (addon != null && addon->IsVisible)
+            addon->FireCallbackInt(-1);
+    }
 
     private bool IsAddonVisible(string name)
     {

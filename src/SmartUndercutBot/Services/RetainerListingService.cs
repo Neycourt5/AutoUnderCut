@@ -112,6 +112,24 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
         }
     }
 
+    public IReadOnlySet<ulong> LockedRetainerIds
+    {
+        get
+        {
+            var result = new HashSet<ulong>();
+            var manager = RetainerManager.Instance();
+            if (manager == null || !manager->IsReady)
+                return result;
+            for (uint i = 0; i < manager->GetRetainerCount(); i++)
+            {
+                var retainer = manager->GetRetainerBySortedIndex(i);
+                if (retainer != null && retainer->RetainerId != 0 && !retainer->Available && retainer->MarketItemCount == 0)
+                    result.Add(retainer->RetainerId);
+            }
+            return result;
+        }
+    }
+
     public string ActiveRetainerName
     {
         get

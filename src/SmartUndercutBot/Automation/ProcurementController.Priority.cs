@@ -341,11 +341,15 @@ public sealed partial class ProcurementController
     /// <summary>
     /// What was seen on the boards that may still be bought from. On a trip aimed at
     /// known stock only recent sightings count: a visit for a listing seen this morning
-    /// mostly finds it gone.
+    /// mostly finds it gone. A world that has just turned the character away does not count
+    /// at all: its deals would take the gil and the sale slots of others that can be bought.
     /// </summary>
-    private ProcurementMarketListing[] ComparableListings() => !aimedTrip ? scoutListings.ToArray() : scoutListings
-        .Where(x => scoutObservedAt.TryGetValue((x.WorldName, x.ItemId), out var at) &&
-                    timeProvider.GetUtcNow() - at <= OfferLife).ToArray();
+    private ProcurementMarketListing[] ComparableListings()
+    {
+        var now = timeProvider.GetUtcNow();
+        return scoutListings.Where(x => !IsFull(x.WorldName, now) && (!aimedTrip ||
+            scoutObservedAt.TryGetValue((x.WorldName, x.ItemId), out var at) && now - at <= OfferLife)).ToArray();
+    }
 
     /// <summary>
     /// The lines whose home price has to be read again before anything is bought: those

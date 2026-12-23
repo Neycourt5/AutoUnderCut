@@ -24,6 +24,16 @@ public interface IMarketPurchaseService
     Vector3? FindNearest(string objectName);
     float DistanceTo(Vector3 position);
     bool InteractNearest(string objectName, float maximumDistance = 5f);
+
+    /// <summary>The crystal that visits to other worlds start from, or null in a place without one.</summary>
+    Vector3? FindWorldVisitAetheryte() => null;
+
+    /// <summary>
+    /// Put the game's list of worlds away. A refused visit can leave it open, and the
+    /// character can neither walk nor log out behind it.
+    /// </summary>
+    void CloseWorldList() { }
+
     bool RequestListings(uint itemId);
     bool AreListingsReady(uint itemId);
     void ResetListingRequest();

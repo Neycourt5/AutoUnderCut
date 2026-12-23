@@ -6,6 +6,8 @@ namespace SmartUndercutBot.Simulation;
 /// </summary>
 internal sealed record Settings
 {
+    /// <summary>Twenty for every retainer.</summary>
+    public int SaleSlots { get; init; } = 60;
     public decimal CoverageDays { get; init; } = 7m;
     public decimal SecondaryCoverageDays { get; init; } = 1.5m;
     public decimal FoodRoiPercent { get; init; } = 20m;

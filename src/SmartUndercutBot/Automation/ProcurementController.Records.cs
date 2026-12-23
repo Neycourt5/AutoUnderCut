@@ -36,6 +36,7 @@ public sealed partial class ProcurementController
     private void BeginTripRecord(TripKind kind, IEnumerable<string> worlds, decimal forecastProfit)
     {
         tripWorlds.Clear();
+        failedWalks = 0;
         tripStartGil = market.Gil;
         TripStartedAt = timeProvider.GetUtcNow();
         TripForecastProfit = Math.Max(0m, forecastProfit);
@@ -44,6 +45,7 @@ public sealed partial class ProcurementController
 
     private void NoteWorldReached(string world)
     {
+        NoteWorldHasRoom(world);
         if (TripStartedAt is not null && !world.Equals(homeWorld, StringComparison.OrdinalIgnoreCase) &&
             !tripWorlds.Contains(world, StringComparer.OrdinalIgnoreCase))
             tripWorlds.Add(world);

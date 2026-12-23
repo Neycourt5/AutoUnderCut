@@ -162,7 +162,7 @@ internal sealed class Decisions
             var value = 0m;
             for (var i = 0; i < rules.Length; i++)
                 value += (decimal)KnownPrice(i) * trader.Positions[i].Units;
-            return ListingSizePolicy.TargetValue(value, Trader.SaleSlots);
+            return ListingSizePolicy.TargetValue(value, Settings.SaleSlots);
         }
     }
 
@@ -211,12 +211,12 @@ internal sealed class Decisions
     private IEnumerable<StockExposure> Listed() => trader.Listings.Select(x =>
         new StockExposure(rules[x.Line].ItemId, World.Lines[x.Line].HighQuality, x.Units, 1));
 
-    private static int Spares => ResaleStockPolicy.ComfortableBagTarget(Trader.SaleSlots);
+    private int Spares => ResaleStockPolicy.ComfortableBagTarget(Settings.SaleSlots);
 
     private int PinnedWanted(IReadOnlyList<StockExposure> bags)
     {
         bool Pinned(uint item) => rules.First(x => x.ItemId == item).PreferredStock;
-        return AdaptiveShoppingPolicy.PreferredRestockSlots(Trader.SaleSlots,
+        return AdaptiveShoppingPolicy.PreferredRestockSlots(Settings.SaleSlots,
             Listed().Count(x => Pinned(x.ItemId)), bags.Where(x => Pinned(x.ItemId)).Sum(x => x.SaleSlots), 75m);
     }
 
@@ -279,7 +279,7 @@ internal sealed class Decisions
             Math.Min(Math.Max(ordinary, Spares), Math.Max(0, trader.FreeInventorySlots - 5)), Math.Max(0, trader.FreeInventorySlots - 5),
             Settings.RoiPercent, 100, Fees.MarketTaxPercent, Fees.BuyerFeePercent, World.Home, Trader.OwnRetainers,
             Listed().Concat(bags).Select(x => x with { Tier = TierOf(x) }).ToArray(), 25m, true, home, Gates with { MinimumProfitPerSaleSlot = Settings.LotProfit },
-            Trader.SaleSlots, Economics, OrdinaryGil(bags), ordinary)
+            Settings.SaleSlots, Economics, OrdinaryGil(bags), ordinary)
 #if !V77
             { Now = Moment(World.Now) }
 #endif

@@ -2069,7 +2069,7 @@ public sealed class ProcurementControllerTests
             Controller = new(Game, Game, Game, Game, Game, new ProcurementPlannerService(),
                 Game, Game, Game, Game, Ledger, Repricing, Config, Log, clock, Discovery,
                 memory is null ? null : () => memory, characterId: () => Game.IsLoaded ? Character : 0, tradeLedger: Books,
-                worlds: worlds);
+                worlds: worlds, visitRefusals: Game);
         }
         public void Tick(int seconds = 0) { clock.Advance(seconds); Game.Tick(); }
         public void Begin()
@@ -2101,7 +2101,8 @@ public sealed class ProcurementControllerTests
     }
 
     internal sealed class Game : FakeRetainerService, IFramework, IPlayerState, ICommandManager, IRetainerListingService,
-        IUniversalisService, IMarketPurchaseService, IVnavmeshService, ILifestreamService, ITaskbarAttentionService
+        IUniversalisService, IMarketPurchaseService, IVnavmeshService, ILifestreamService, ITaskbarAttentionService,
+        IWorldVisitRefusals
     {
         public event Action<IFramework>? Update;
         public void Tick() => Update?.Invoke(this);
@@ -2150,8 +2151,15 @@ public sealed class ProcurementControllerTests
         public bool IsAvailable { get; set; } = true;
         public Version? InstalledVersion { get; set; }
         public bool IsReady { get; set; } = true;
-        public bool IsRunning => false;
+        public bool IsRunning { get; set; }
         public bool IsMarketBoardOpen => BoardOpen;
+        // The game turning a visit down, as it announces it on the screen.
+        public int Count { get; private set; }
+        public uint LastMessageId { get; private set; }
+        public void RefuseVisit(uint message = 9427) { Count++; LastMessageId = message; }
+        // Lifestream closes the list of worlds after some refusals and forgets about others.
+        public bool WorldListOpen { get; set; }
+        public void CloseWorldList() => WorldListOpen = false;
         public bool ProcessCommand(string command)
         {
             Commands.Add(command);
@@ -2240,11 +2248,29 @@ public sealed class ProcurementControllerTests
                             .Select(i => new ProcurementMarketListing(1, (ulong)(10 + i), (ulong)(20 + i), BuyingWorld, 1, 1_000, 99, true)).ToArray(),
                     Enumerable.Range(1, 3).Select(i => new ProcurementSale(2_000, WeeklySalesQuantity / 3, true, DateTimeOffset.UtcNow.AddDays(-i))).ToArray())]);
         }
-        public int GetInventoryCount(uint itemId, bool highQuality) => itemId == 1 && highQuality ? Inventory : 0;
-        public override IReadOnlyList<BagListingCandidate> ReadBagListingCandidates() => Inventory <= 0 ? OtherBagItems :
-            [..OtherBagItems, new(FFXIVClientStructs.FFXIV.Client.Game.InventoryType.Inventory1, 10, 1, "Popcorn", (uint)Inventory, true, 999)];
+        // What was bought of any line but the popcorn, which is the Inventory above.
+        public Dictionary<(uint Item, bool Hq), int> OtherGoods { get; } = [];
+        private void Receive(LivePurchaseListing bought)
+        {
+            if (bought.ItemId == 1) Inventory += (int)bought.Quantity;
+            else OtherGoods[(bought.ItemId, bought.IsHighQuality)] =
+                OtherGoods.GetValueOrDefault((bought.ItemId, bought.IsHighQuality)) + (int)bought.Quantity;
+            Gil -= bought.PricePerUnit * bought.Quantity + bought.TotalTax;
+        }
+        public int GetInventoryCount(uint itemId, bool highQuality) =>
+            itemId == 1 && highQuality ? Inventory : OtherGoods.GetValueOrDefault((itemId, highQuality));
+        public override IReadOnlyList<BagListingCandidate> ReadBagListingCandidates() =>
+            [..OtherBagItems,
+             ..OtherGoods.Select((x, i) => new BagListingCandidate(FFXIVClientStructs.FFXIV.Client.Game.InventoryType.Inventory1,
+                 (ushort)(11 + i), x.Key.Item, $"Item {x.Key.Item}", (uint)x.Value, x.Key.Hq, 999)),
+             ..Inventory <= 0 ? [] : new BagListingCandidate[]
+                 { new(FFXIVClientStructs.FFXIV.Client.Game.InventoryType.Inventory1, 10, 1, "Popcorn", (uint)Inventory, true, 999) }];
         public Vector3? FindNearest(string objectName) => Vector3.Zero;
-        public float DistanceTo(Vector3 position) => ObjectDistance;
+        // The crystal a visit starts from. Unknown unless a test is about the way there.
+        public static readonly Vector3 Crystal = new(-84, 21, 0);
+        public float? CrystalDistance { get; set; }
+        public Vector3? FindWorldVisitAetheryte() => CrystalDistance is null ? null : Crystal;
+        public float DistanceTo(Vector3 position) => position == Crystal ? CrystalDistance ?? float.MaxValue : ObjectDistance;
         public bool InteractNearest(string objectName, float maximumDistance = 5)
         {
             if (!InteractionSucceeds) return false;
@@ -2321,27 +2347,31 @@ public sealed class ProcurementControllerTests
             if (ThrowAfterPurchaseSubmission) throw new InvalidOperationException("Submission response lost.");
             // The real board takes nothing until the yes/no prompt is answered.
             if (NeedsPurchaseDialog) { awaitingConfirmation = listing; return true; }
-            if (AutomaticPurchaseConfirmation)
-            {
-                Inventory += (int)listing.Quantity;
-                Gil -= listing.PricePerUnit * listing.Quantity + listing.TotalTax;
-            }
+            if (AutomaticPurchaseConfirmation) Receive(listing);
             return true;
         }
         public bool TryConfirmPurchase(string itemName)
         {
             if (awaitingConfirmation is not { } pending) return false;
             DialogsConfirmed++;
-            Inventory += (int)pending.Quantity;
-            Gil -= pending.PricePerUnit * pending.Quantity + pending.TotalTax;
+            Receive(pending);
             awaitingConfirmation = null;
             return true;
         }
         public void CloseMarketBoard() => BoardOpen = false;
         public override void CloseRetainerList() => BellOpen = false;
         public Func<bool>? Walk { get; set; }
-        public bool MoveTo(Vector3 destination, float tolerance = 3) => Walk?.Invoke() ?? true;
-        public void Stop() { }
+        public Func<bool>? WalkToCrystal { get; set; }
+        public int CrystalWalks { get; private set; }
+        public float CrystalTolerance { get; private set; }
+        public int Stops { get; private set; }
+        public bool MoveTo(Vector3 destination, float tolerance = 3)
+        {
+            if (destination != Crystal) return Walk?.Invoke() ?? true;
+            (CrystalWalks, CrystalTolerance) = (CrystalWalks + 1, tolerance);
+            return WalkToCrystal?.Invoke() ?? true;
+        }
+        public void Stop() { Stops++; IsRunning = false; }
         public void StopFlashing() { }
         public void FlashUntilForeground() { }
     }

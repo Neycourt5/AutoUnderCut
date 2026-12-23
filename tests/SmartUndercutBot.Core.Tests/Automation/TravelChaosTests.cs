@@ -8,10 +8,11 @@ using Route = SmartUndercutBot.Core.Tests.Automation.ProcurementControllerTests.
 namespace SmartUndercutBot.Core.Tests.Automation;
 
 /// <summary>
-/// Half a day of shopping in which travel goes wrong at random: visits that stall, end in
-/// the wrong world or never end, lost connections, purchases without an answer, plugins that
-/// vanish, and a player who presses Stop or comes back after hours. Whatever happens, some
-/// promises hold on every tick, and once the trouble is over everything goes on by itself.
+/// Half a day of shopping in which travel goes wrong at random: full worlds, visits that
+/// stall, end in the wrong world or never end, walks that get stuck, lost connections,
+/// purchases without an answer, plugins that vanish, and a player who presses Stop or comes
+/// back after hours. Whatever happens, some promises hold on every tick, and once the trouble
+/// is over everything goes on by itself.
 /// </summary>
 public sealed class TravelChaosTests
 {
@@ -74,6 +75,8 @@ public sealed class TravelChaosTests
             run.Game.OrdinaryVisit = world => { MayTravel(world, false); FromTheAetheryte(world); };
             run.Game.BringHome = BringHome;
             run.Game.Walk = Walk;
+            run.Game.WalkToCrystal = WalkToTheCrystal;
+            run.Game.CrystalDistance = 45; // The bell at home.
         }
 
         public void Dispose() => run.Dispose();
@@ -132,6 +135,8 @@ public sealed class TravelChaosTests
         {
             Require(run.Game.IsLoaded, "travelled while logged out");
             Require(!stopped, "travelled after Stop");
+            Require(!run.Game.IsRunning, "travelled while still walking");
+            Require(!run.Game.WorldListOpen, "travelled with the list of worlds still open from the last visit");
             Require(logsOut == Worlds.IsCrossRegion(run.Game.World, world), $"{run.Game.World} to {world}: logs out {logsOut}");
         }
 
@@ -156,13 +161,25 @@ public sealed class TravelChaosTests
             var chance = trouble ? random.Next(100) : 0;
             journey++;
             run.Game.IsBusy = true;
-            if (chance < 88) Later(Seconds(20, 60), () => Arrive(world, 0));
-            else if (chance < 94) Later(20, () => run.Game.IsBusy = false); // Refused.
+            if (chance < 80) Later(Seconds(20, 60), () => Arrive(world, 0));
+            else if (chance < 88 && world != Home) Later(Seconds(5, 12), () => TurnAway(world, 8));
+            else if (chance < 94) Later(20, () => run.Game.IsBusy = false); // It gave up without a word.
             else if (chance < 97) Later(15, () => (run.Game.IsLoaded, run.Game.IsBusy) = (false, false)); // Connection lost.
+        }
+
+        // A full world. The game says so, and Lifestream asks again every half minute.
+        private void TurnAway(string world, int again)
+        {
+            run.Game.RefuseVisit();
+            run.Game.WorldListOpen = random.Next(2) == 0;
+            Later(20, () => Require(false, $"went on waiting for {world}, which had turned the character away"));
+            if (again > 0) Later(35, () => TurnAway(world, again - 1));
+            else Later(35, () => run.Game.IsBusy = false);
         }
 
         private void Arrive(string world, int settle)
         {
+            run.Game.CrystalDistance = 41; // The nearest board in Limsa.
             (run.Game.World, run.Game.IsLoaded) = (world, true);
             // Lifestream may end its way to the market right at the board, or some steps away.
             (run.Game.ObjectDistance, run.Game.OpenBoardOnLocalTravel) = (30, random.Next(2) == 0);
@@ -174,6 +191,20 @@ public sealed class TravelChaosTests
             if (!run.Game.IsReady) return false;
             var world = run.Game.World;
             plans.Add((run.Now.AddSeconds(5), 0, () => { if (run.Game.World == world) run.Game.ObjectDistance = 1; }));
+            return true;
+        }
+
+        private bool WalkToTheCrystal()
+        {
+            var chance = trouble ? random.Next(100) : 50;
+            if (!run.Game.IsReady || chance < 5) return false;
+            run.Game.IsRunning = true;
+            if (chance < 15) return true; // Stuck behind something.
+            var world = run.Game.World;
+            plans.Add((run.Now.AddSeconds(5), 0, () =>
+            {
+                if (run.Game.World == world && run.Game.IsRunning) (run.Game.CrystalDistance, run.Game.IsRunning) = (8, false);
+            }));
             return true;
         }
 
@@ -208,12 +239,12 @@ public sealed class TravelChaosTests
             }
             if (random.Next(1_500) == 0)
             {
-                run.Game.IsReady = false;
+                (run.Game.IsReady, run.Game.IsRunning) = (false, false);
                 plans.Add((run.Now.AddSeconds(Seconds(30, 1_800)), 0, () => run.Game.IsReady = true));
             }
             if (random.Next(4_000) == 0)
             {
-                (run.Game.IsLoaded, run.Game.IsBusy) = (false, false);
+                (run.Game.IsLoaded, run.Game.IsBusy, run.Game.IsRunning, run.Game.WorldListOpen) = (false, false, false, false);
                 journey++;
             }
             if (!stopped && random.Next(4_000) == 0)
@@ -262,7 +293,8 @@ public sealed class TravelChaosTests
                 if (!run.Game.IsLoaded) (run.Game.IsLoaded, run.Game.IsBusy) = (true, false);
                 if (!stopped && !run.Controller.RequiresManualRestart) return;
                 // Start is pressed at the bell, where Go home takes the character first.
-                (run.Game.World, run.Game.BellOpen, run.Game.BoardOpen) = (Home, true, false);
+                (run.Game.World, run.Game.BellOpen, run.Game.BoardOpen, run.Game.WorldListOpen) = (Home, true, false, false);
+                run.Game.CrystalDistance = 45;
                 stopped = false;
                 run.Config.Current.EnableStockAutomation();
                 run.Controller.ResumeAutomatic();

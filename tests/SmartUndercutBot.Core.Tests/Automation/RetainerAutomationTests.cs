@@ -485,6 +485,106 @@ public sealed class RetainerAutomationTests
         run.Bot.StartNow();
         run.CompletePass();
         Assert.Equal((9, 2), (run.Bot.PortfolioSnapshot().Listings, run.Bot.PortfolioSnapshot().ExpectedRetainers));
+        // Only the slots of the one that opens can be filled.
+        Assert.Equal((0, 20), run.Bot.SaleSlots);
+    }
+
+    [Fact]
+    public void APaidRetainerThatRanOutIsNoLongerCounted()
+    {
+        using var run = new Session();
+        run.Config.Current.AllowAutomaticWrites = false;
+        run.Game.LiveRepricing = true;
+        run.Game.RetainerIds.Add(2);
+        run.Game.Listings.Add(new(1, "Test Retainer", 0, 100, "Test Potage", 99, 5_000, true));
+        for (short slot = 0; slot < 9; slot++)
+            run.Game.Listings.Add(new(2, "Second Retainer", slot, 300, "Test Stew", 50, 2_000, false));
+        run.Bot.StartNow();
+        run.CompletePass(200);
+        Assert.Equal((10, 40), run.Bot.SaleSlots);
+
+        // The service that paid for the second one ends. The game still lists it, greyed out
+        // and with nothing for sale: its stacks are back in its own bags, out of reach.
+        run.Game.Listings.RemoveAll(x => x.RetainerId == 2);
+        run.Game.UnavailableRetainers.Add(2);
+        run.Game.LockedRetainers.Add(2);
+        run.Tick(400);
+        run.Bot.StartNow();
+        run.CompletePass(200);
+        var seen = run.Bot.PortfolioSnapshot();
+        Assert.Equal((1, 20), run.Bot.SaleSlots);
+        Assert.Equal((1, 1, 1), (seen.Listings, seen.ExpectedRetainers, seen.Retainers.Count));
+        Assert.DoesNotContain(run.Bot.KnownListings, x => x.RetainerId == 2);
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("RETAINERS: 1 that can no longer be opened, with 9 old listing(s)"));
+
+        // Its nine old stacks no longer use up the most listings the item may have.
+        run.Game.QueuedListingItem = 300;
+        run.Tick(400);
+        run.Bot.StartNow();
+        run.CompletePass(200);
+        Assert.NotEmpty(run.Game.ListingCapAnswers);
+        Assert.All(run.Game.ListingCapAnswers, Assert.True);
+        // Said once, not at every check from then on.
+        Assert.Single(run.Log.Messages, x => x.StartsWith("RETAINERS:"));
+
+        // Paid for again, it counts again.
+        run.Game.UnavailableRetainers.Clear();
+        run.Game.LockedRetainers.Clear();
+        run.Tick(400);
+        run.Bot.StartNow();
+        run.CompletePass(200);
+        Assert.Equal((1, 40), run.Bot.SaleSlots);
+    }
+
+    [Fact]
+    public void AnotherCharacterIsNotShownTheSaleSlotsOfTheLastOne()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "SmartUndercutBot-SaleSlots-" + Guid.NewGuid());
+        try
+        {
+            using var run = new Session(directory);
+            PrepareValuedStock(run);
+            run.Game.RetainerIds.Add(2);
+            run.Bot.StartNow();
+            run.CompletePass(200);
+            Assert.Equal((1, 40), run.Bot.SaleSlots);
+
+            run.Game.CharacterId = 456;
+            run.Game.InventoryReady = false;
+            Assert.Equal(0, run.Bot.PortfolioSnapshot().Listings);
+            Assert.Equal((0, 0), run.Bot.SaleSlots);
+
+            // Back on the first one, what its last check left behind counts until the next.
+            run.Game.CharacterId = 123;
+            Assert.Equal(1, run.Bot.PortfolioSnapshot().Listings);
+            Assert.Equal((1, 40), run.Bot.SaleSlots);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ALockedRetainerIsOnlyForgottenOnceEveryOtherWasSeen()
+    {
+        using var run = new Session();
+        run.Config.Current.AllowAutomaticWrites = false;
+        run.Game.LiveRepricing = true;
+        run.Game.RetainerIds.Add(2);
+        for (short slot = 0; slot < 9; slot++)
+            run.Game.Listings.Add(new(2, "Second Retainer", slot, 300, "Test Stew", 50, 2_000, false));
+        run.Bot.StartNow();
+        run.CompletePass();
+
+        // One retainer at a time says nothing about the others.
+        run.Config.Current.ProcessAllRetainers = false;
+        run.Game.UnavailableRetainers.Add(2);
+        run.Game.LockedRetainers.Add(2);
+        run.Tick(400);
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Equal(9, run.Bot.PortfolioSnapshot().Listings);
     }
 
     [Fact]
@@ -1047,9 +1147,9 @@ public sealed class RetainerAutomationTests
                 Books);
         }
         public void Tick(int seconds = 2) { clock.Advance(seconds); Game.Tick(); }
-        public void CompletePass()
+        public void CompletePass(int ticks = 100)
         {
-            for (var i = 0; i < 100 && Bot.State != AutomationState.WaitingForScheduledRun; i++) Tick();
+            for (var i = 0; i < ticks && Bot.State != AutomationState.WaitingForScheduledRun; i++) Tick();
             Assert.Equal(AutomationState.WaitingForScheduledRun, Bot.State);
         }
         public void Dispose() => Bot.Dispose();
@@ -1102,6 +1202,9 @@ public sealed class RetainerAutomationTests
         public override bool IsSellListOpen => sellOpen;
         // Still the player's, but the game does not let anyone open them at the bell.
         public HashSet<ulong> UnavailableRetainers = [];
+        // Of those, the ones the game shows with nothing for sale.
+        public HashSet<ulong> LockedRetainers = [];
+        public override IReadOnlySet<ulong> LockedRetainerIds => LockedRetainers;
         public override IReadOnlyList<int> AvailableRetainerIndices => RetainerDataReady
             ? Enumerable.Range(0, RetainerIds.Count).Where(x => !UnavailableRetainers.Contains(RetainerIds[x])).ToArray() : [];
         public override IReadOnlySet<ulong> OwnedRetainerIds => RetainerIds.ToHashSet();

@@ -31,7 +31,7 @@ internal sealed class Position
 /// </summary>
 internal sealed class Trader
 {
-    public const int SaleSlots = 60;
+    public int SaleSlots => Settings.SaleSlots;
     private const int BagSlots = 110;
     private const uint TravelReserve = 5_000;
     private const double ReadMinutes = 0.1;

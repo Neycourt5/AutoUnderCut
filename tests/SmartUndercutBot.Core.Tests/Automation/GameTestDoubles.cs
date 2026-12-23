@@ -7,8 +7,30 @@ namespace Dalamud.Configuration
     public interface IPluginConfiguration { int Version { get; set; } }
 }
 
+namespace Dalamud.Game.Chat
+{
+    public interface ILogMessage { uint LogMessageId { get; } }
+}
+
+namespace Dalamud.Game.Text.SeStringHandling
+{
+    public sealed record SeString(string TextValue);
+}
+
 namespace Dalamud.Plugin.Services
 {
+    using Dalamud.Game.Chat;
+    using Dalamud.Game.Text.SeStringHandling;
+    public interface IChatGui
+    {
+        delegate void OnLogMessageDelegate(ILogMessage message);
+        event OnLogMessageDelegate LogMessage;
+    }
+    public interface IToastGui
+    {
+        delegate void OnErrorToastDelegate(ref SeString message, ref bool isHandled);
+        event OnErrorToastDelegate ErrorToast;
+    }
     public interface IFramework { event Action<IFramework>? Update; }
     public interface ICommandManager { bool ProcessCommand(string command); }
     public interface IPlayerState

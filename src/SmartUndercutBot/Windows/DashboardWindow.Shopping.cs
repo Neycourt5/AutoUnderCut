@@ -149,6 +149,12 @@ public sealed partial class DashboardWindow
             if (configuration.Current.LastFullCircuitAt is { } circuit)
                 ImGui.TextColored(Ui.Muted, $"Worlds nobody reports prices for were last read {Ui.Ago(circuit, now)}.");
         }
+        if (procurement.WorldsLeftOut is { Count: > 0 } leftOut)
+        {
+            Ui.Wrapped("Left out for now: " + string.Join(", ", leftOut.Select(x =>
+                $"{x.World} until {x.Until.LocalDateTime:t} ({(x.Full ? "full" : "not reached or read")})")) + ".", Ui.Muted);
+            Ui.Tip("A world that takes no visitors, or whose market board could not be read, is left out of trips for an hour. Then it counts again.");
+        }
 
         var plan = procurement.Plan;
         Ui.Heading("Purchase plan");

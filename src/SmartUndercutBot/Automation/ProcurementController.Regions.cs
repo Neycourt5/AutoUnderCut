@@ -222,8 +222,9 @@ public sealed partial class ProcurementController
         }
         // Once the character is back in the world, the rest of the way gets the time of an
         // ordinary visit, and an idle Lifestream a moment before it counts as a refusal.
+        // Only the way home may take what was left for the whole journey as well.
         var arrival = now.AddMinutes(4);
-        if (deadline < arrival) deadline = arrival;
+        if (deadline < arrival || State == ProcurementState.WaitingForWorld) deadline = arrival;
         if (travelAbandonedAt < now.AddSeconds(10)) travelAbandonedAt = now.AddSeconds(10);
         var busy = lifestream.IsBusy;
         if (busy && now < transferPatienceEnds)

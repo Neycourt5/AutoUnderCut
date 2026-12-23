@@ -4,6 +4,7 @@ using Dalamud.Interface.Windowing;
 using Dalamud.IoC;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
+using Lumina.Excel.Sheets;
 using SmartUndercutBot.Automation;
 using SmartUndercutBot.Core.Models;
 using SmartUndercutBot.Core.Services;
@@ -28,6 +29,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] private static IGameInteropProvider Interop { get; set; } = null!;
     [PluginService] private static IPluginLog PluginLog { get; set; } = null!;
     [PluginService] private static IChatGui ChatGui { get; set; } = null!;
+    [PluginService] private static IToastGui ToastGui { get; set; } = null!;
 
     private readonly WindowSystem windowSystem = new("SmartUndercutBot");
     // Every finished start-up step registers how to undo itself. A constructor that
@@ -99,7 +101,10 @@ public sealed class Plugin : IDalamudPlugin
             SeedRules();
             taskbarAttention = cleanup.Track(new TaskbarAttentionService());
             marketPurchase = cleanup.Track(new MarketPurchaseService(
-                ObjectTable, GameGui, DataManager, automationLog, MarketBoard, Interop));
+                ClientState, ObjectTable, GameGui, DataManager, automationLog, MarketBoard, Interop));
+            var visitRefusals = cleanup.Track(new WorldVisitRefusalService(ChatGui, ToastGui,
+                id => DataManager.GetExcelSheet<LogMessage>().GetRowOrDefault(id)?.Text.ExtractText() ?? string.Empty,
+                automationLog));
             var worldDirectory = universalis.BuildWorldDirectory();
             procurement = cleanup.Track(new ProcurementController(
                 Framework,
@@ -120,7 +125,8 @@ public sealed class Plugin : IDalamudPlugin
                 priceMemory: () => priceMemory.Memory,
                 characterId: () => PlayerState.IsLoaded ? PlayerState.ContentId : 0,
                 tradeLedger: tradeLedger,
-                worlds: worldDirectory));
+                worlds: worldDirectory,
+                visitRefusals: visitRefusals));
             bagListing = cleanup.Track(new BagListingController(
                 Framework,
                 CommandManager,

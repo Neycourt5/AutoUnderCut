@@ -38,6 +38,9 @@ public interface IRetainerListingService
     int RetainerCount { get; }
     IReadOnlyList<int> AvailableRetainerIndices { get; }
     IReadOnlySet<ulong> OwnedRetainerIds { get; }
+    // Still the player's, but closed and with nothing for sale: a paid retainer whose service
+    // has ended. The game lists it greyed out and keeps its stock until it is paid for again.
+    IReadOnlySet<ulong> LockedRetainerIds => new HashSet<ulong>();
     ulong ActiveRetainerId { get; }
     string ActiveRetainerName { get; }
     uint PlayerGil { get; }

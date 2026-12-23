@@ -22,10 +22,73 @@ public sealed partial class ProcurementController
                 s.SoldAt >= timeProvider.GetUtcNow().AddDays(-7) && s.SoldAt <= timeProvider.GetUtcNow()) ?? 0) >= 3;
     }
 
+    /// <summary>
+    /// Why an order of the plan is turned down before its board is even read, or null. The
+    /// bags are only read when the answer depends on them: this runs while a board loads.
+    /// </summary>
+    private string? RuledOut(ProcurementOrder order, IReadOnlyList<StockExposure>? owned = null)
+    {
+        if (priorityShopping && !HomePriceIsFresh(order.ItemId))
+            return "home reference expired; refresh it next retainer pass.";
+        if (order.IsFillOrder && ListableBagSlots >= Math.Min(repricing.LastKnownFreeSaleSlots ?? 0, TargetSaleSlots))
+            return "empty retainer slots are already covered; the lower fill margin no longer applies.";
+        // The lower fill margin exists to keep good stock flowing, not to occupy a
+        // slot. Opportunistic stock never reaches it, even through a stale plan.
+        if (order.IsFillOrder && order.Tier == PortfolioTier.Opportunistic)
+            return "opportunistic stock cannot use the lower fill margin.";
+        // An opportunistic buy planned before other stock was listed must not push
+        // the portfolio past its cap.
+        if (order.Tier == PortfolioTier.Opportunistic && PortfolioSummary is { OpportunisticHeadroom: <= 0 } portfolio)
+            return $"{portfolio}. The opportunistic cap is reached.";
+        var rule = RuleFor(order);
+        return rule is null || !rule.Enabled || rule.LiquidateOnly || rule.ReserveHeldUnits ||
+            !ResaleStockPolicy.BuyableQuality(rule, order.IsHighQuality, configuration.Current.BuyHighQualityOnly) ||
+            !CanSweepBargains(order) &&
+                (owned ?? CollectOwnedStock()).Where(x => x.ItemId == order.ItemId).Sum(x => x.SaleSlots) >=
+                    ProcurementPlannerService.EffectiveMaximumSlots(Economics, rule, order)
+            ? "its current rule no longer permits this order." : null;
+    }
+
+    private ProcurementRule? RuleFor(ProcurementOrder order) => ShoppingRules(configuration.Current.ProcurementRules
+        .Where(x => x.ItemId == order.ItemId).Take(1).ToArray()).FirstOrDefault();
+
+    /// <summary>
+    /// Why an order would be refused whatever its board shows, or null while it can still be
+    /// bought. Asked before travelling: a world used to be visited for stock that a sweep on
+    /// an earlier one had already covered.
+    /// </summary>
+    private string? NoLongerWanted(ProcurementOrder order, IReadOnlyList<StockExposure> owned)
+    {
+        if (RuledOut(order, owned) is { } reason)
+            return reason;
+        var policy = Economics;
+        var units = (ulong)owned.Where(x => x.ItemId == order.ItemId && x.IsHighQuality == order.IsHighQuality)
+            .Sum(x => (long)x.Quantity);
+        return InventoryCoveragePolicy.CanAdd(units, 1, order.SalesPerDay, order.CaptureShare,
+            policy.CoverageDaysFor(order.Tier), policy.CoverageOvershootDays)
+            ? null : "current demand coverage does not permit more stock.";
+    }
+
+    /// <summary>
+    /// The other purchases of the plan that are still to come. A sweep buys more than the
+    /// plan asked for, so it only gets what these leave over: materia a trip was also made
+    /// for was refused at its board because nineteen stacks of potions had taken its place.
+    /// </summary>
+    private ProcurementOrder[] StillPlannedBesides(ProcurementOrder swept)
+    {
+        var owned = CollectOwnedStock();
+        return worldGroups.Skip(worldIndex).SelectMany((orders, i) => i == 0 ? orders.Skip(orderIndex) : orders)
+            .Where(x => (x.ItemId, x.IsHighQuality) != (swept.ItemId, swept.IsHighQuality) && NoLongerWanted(x, owned) is null)
+            .ToArray();
+    }
+
     private bool RefreshBargainOrder(ProcurementRule sourceRule)
     {
         var template = currentOrder!;
         var config = configuration.Current;
+        var others = StillPlannedBesides(template);
+        var kept = others.Aggregate(0UL, (sum, x) => sum + x.CapitalAtRisk);
+        var budget = (uint)Math.Max(0m, (decimal)SpendableGil() - kept);
         // The comparison chose each lot on this board on its own merits and allows it at the
         // price it was seen at, so the sweep goes up to the dearest of them. It used to stop
         // at the price of the first, which dropped the rest of the plan and still counted
@@ -45,7 +108,7 @@ public sealed partial class ProcurementController
             x.IsHighQuality == template.IsHighQuality &&
             !goneListingIds.Contains((WorldName, x.ListingId)) &&
             !excludedListingIds.Contains(x.ListingId) &&
-            GetPurchaseCost(x) <= SpendableGil() &&
+            GetPurchaseCost(x) <= budget &&
             config.Fees.NetProceeds(template.TargetSalePrice, x.Quantity) >=
                 GetPurchaseCost(x) * (1m + RequiredPurchaseRoi(template) / 100m) &&
             (decimal)config.Fees.NetProceeds(template.TargetSalePrice, x.Quantity) - GetPurchaseCost(x) >=
@@ -53,8 +116,8 @@ public sealed partial class ProcurementController
             .Select(x => new ProcurementMarketListing(x.ItemId, x.ListingId, x.RetainerId,
                 WorldName, 0, x.PricePerUnit, x.Quantity, x.IsHighQuality)).ToArray();
         var refreshed = planner.BuildPlan(new(
-            [demand with { Listings = live }], [rule], SpendableGil(), 1,
-            Math.Max(0, (int)market.FreeInventorySlots - config.ProcurementInventoryReserve),
+            [demand with { Listings = live }], [rule], budget, 1,
+            Math.Max(0, (int)market.FreeInventorySlots - config.ProcurementInventoryReserve - others.Length),
             config.ProcurementMinimumRoiPercent, config.ProcurementMinimumProfitPerUnit,
             HomeWorld: homeWorld, OwnedRetainerIds: retainerListings.OwnedRetainerIds,
             OwnedStock: CollectOwnedStock(), HighQualityOnly: config.BuyHighQualityOnly,
@@ -89,7 +152,7 @@ public sealed partial class ProcurementController
             // Stock is still on the board at our price and we stopped anyway. Record
             // which limit bound, so the next trip knows how hard to try to get back.
             MarkBargainStop(template.ItemId, template.IsHighQuality,
-                remaining.Min(GetPurchaseCost) > SpendableGil()
+                remaining.Min(GetPurchaseCost) > budget
                     ? BargainStopReason.OutOfGil
                     : BargainStopReason.OutOfSpace);
         var units = CollectOwnedStock().Where(x => x.ItemId == template.ItemId &&
@@ -98,10 +161,11 @@ public sealed partial class ProcurementController
         log.Add(AutomationLogLevel.Information,
             $"BARGAIN SWEEP COMPLETE for {template.ItemName} on {WorldName}: no further live listing at or below " +
             $"{maximumPrice:N0} gil meets the current profit, budget, demand and bag-space checks. " +
-            $"Holding {units:N0} resale units; {SpendableGil():N0} spendable gil remains. " +
+            $"Holding {units:N0} resale units; {SpendableGil():N0} spendable gil remains" +
+            (others.Length > 0 ? $", {kept:N0} of it for {others.Length} other planned purchase(s). " : ". ") +
             (reasons.Length > 0 ? string.Join("; ", reasons)
                 : remaining.Length == 0 ? "Nothing is left at that price."
-                : live.Length == 0 ? "What is left costs more than the gil at hand or no longer leaves the margin."
+                : live.Length == 0 ? "What is left costs more than the gil it may use or no longer leaves the margin."
                 : "What is left does not fit the plan."));
         AdvanceOrder();
         return false;

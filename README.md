@@ -23,8 +23,9 @@ Start repeats this until you stop it:
 
 1. **Check prices.** Every listing is compared with the live market board, about every two
    minutes. Your own retainers never count as competition.
-2. **List stock.** Open slots are filled from your bags, on every retainer you have. A sale is
-   noticed from the game's own message, and its slot is refilled within about a minute.
+2. **List stock.** Open slots are filled from your bags, on every retainer you can open. A sale is
+   noticed from the game's own message, and its slot is refilled within about a minute. A paid
+   retainer whose service has ended does not count any more, and what it holds stays with it.
 3. **Collect gil** from the retainers, so it can be spent again.
 4. **Decide about a trip.** If the prices it remembers promise enough profit, it reads the home
    prices again, leaves, compares the worlds it planned, buys the best lots and returns.
@@ -55,6 +56,10 @@ Start repeats this until you stop it:
   promise at least 25,000 gil, and should be back within 40 minutes.
 - If there is nothing worth a trip, it stays at the bell and keeps your prices up to date.
 - A longer circuit only visits worlds without a recent price report, at most every six hours.
+- If a world is full, the trip goes on within seconds of the game saying so. Trips then leave that
+  world out for an hour. The Shopping tab shows which ones are left out and until when.
+- Between two worlds the character walks to the aetheryte when it is close, as it is from the market
+  boards in Limsa, instead of teleporting there. If something is in the way, it teleports after all.
 - North America and Europe can visit each other, so both are searched and shopped. The way there
   logs the character out for a few minutes. If it gets stuck at the character screen, Lifestream is
   asked to bring the character home. After that, or after two visits in a row that did not start,

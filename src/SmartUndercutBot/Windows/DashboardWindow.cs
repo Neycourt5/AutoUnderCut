@@ -267,8 +267,7 @@ public sealed partial class DashboardWindow : Window
             (item, quality) => SoldAtHomePerDay(item, quality) * procurement.CaptureShareFor(item, quality), now);
         var week = books.Totals(now, 7);
         var fees = SellerCities.Advise(books.RetainersInUse(now), CityFees(), week.Revenue);
-        var slots = Math.Max(automation.Status.TotalRetainers, portfolio.ExpectedRetainers) * 20;
-        var used = automation.LastKnownFreeSaleSlots is { } free ? Math.Max(0, slots - free) : portfolio.Listings;
+        var (used, slots) = automation.SaleSlots;
         var ready = procurement.ListableBagSlots;
         var (retainers, trip) = (RetainerText(), TripText());
         figuresAt = now;

@@ -59,11 +59,13 @@ public sealed class SimulationTests
         }
     }
 
-    [Fact]
-    public void TheRetainersNeverHoldMoreThanTheyCan()
+    [Theory]
+    [InlineData(60)]
+    [InlineData(40)]
+    public void TheRetainersNeverHoldMoreThanTheyCan(int saleSlots)
     {
-        var results = Run(Named("full-retainers", 2)).Results;
-        Assert.InRange(results.MostListings, 1, Trader.SaleSlots);
+        var results = Run(Named("full-retainers", 2), settings: new() { SaleSlots = saleSlots }).Results;
+        Assert.Equal(saleSlots, results.MostListings);
         Assert.InRange(results.MostOfOneItem, 1, new Settings().MostListingsPerItem);
     }
 

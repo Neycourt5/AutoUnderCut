@@ -230,6 +230,22 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     public IReadOnlyDictionary<uint, (DateTimeOffset At, IReadOnlyList<MarketListing> Listings)> ObservedHomePrices =>
         observedHomePrices;
     public IReadOnlyList<StockExposure> ListedStock { get; private set; } = [];
+
+    /// <summary>
+    /// The sale slots of the retainers that can be opened, and how many of them hold a
+    /// listing. From the last check of every retainer, or until there is one from what the
+    /// last session left behind. Zero slots when neither is known.
+    /// </summary>
+    public (int InUse, int Total) SaleSlots
+    {
+        get
+        {
+            if (LastKnownSaleSlotCapacity is { } counted && LastKnownFreeSaleSlots is { } free)
+                return (Math.Clamp(counted - free, 0, counted), counted);
+            var total = LastKnownSaleSlotCapacity ?? portfolioExpectedRetainers * 20;
+            return (Math.Min(portfolioListings.Count, total), total);
+        }
+    }
     public bool IsWaitingForNextCheck => State == AutomationState.WaitingForScheduledRun;
     public bool IsActive => State is not (AutomationState.Idle or AutomationState.Completed or AutomationState.Halted or AutomationState.Faulted or AutomationState.WaitingForScheduledRun);
 
@@ -328,6 +344,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         knownSafeListingPrices.Clear();
         ListedStock = [];
         LastKnownFreeSaleSlots = null;
+        LastKnownSaleSlotCapacity = null;
         if (saved is not null)
         {
             foreach (var row in saved.Listings) portfolioListings[(row.RetainerId, row.Slot)] = row;
@@ -821,21 +838,29 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     }
 
     /// <summary>
-    /// A pass that has seen every retainer on the bell also shows which ones are gone. The
-    /// stacks of a dismissed one would otherwise count towards the most an item may hold,
-    /// and towards the wealth shown, for good.
+    /// A pass that has seen every retainer on the bell also shows which ones are gone:
+    /// dismissed, or locked because the service that paid for them has ended. Their stacks
+    /// would otherwise count towards the most an item may hold, and towards the wealth and
+    /// the sale slots shown, for good.
     /// </summary>
     private void ForgetDismissedRetainers()
     {
         if (!configuration.Current.ProcessAllRetainers || scannedStock.Count < retainerCount || scannedStock.ContainsKey(0))
             return;
-        // One the game still lists but will not open has not been dismissed. It keeps its stock.
+        // One the game will not open keeps its stock as long as the game shows it selling.
         var owned = retainerListings.OwnedRetainerIds;
-        bool Dismissed(ulong id) => !scannedStock.ContainsKey(id) && !owned.Contains(id);
-        foreach (var id in portfolioRetainers.Keys.Where(Dismissed).ToArray())
+        var locked = retainerListings.LockedRetainerIds;
+        bool IsGone(ulong id) => !scannedStock.ContainsKey(id) && (!owned.Contains(id) || locked.Contains(id));
+        var gone = portfolioRetainers.Keys.Where(IsGone).ToArray();
+        foreach (var id in gone)
             portfolioRetainers.Remove(id);
-        foreach (var key in portfolioListings.Keys.Where(x => Dismissed(x.RetainerId)).ToArray())
+        var stacks = portfolioListings.Keys.Where(x => IsGone(x.RetainerId)).ToArray();
+        foreach (var key in stacks)
             portfolioListings.Remove(key);
+        if (gone.Length > 0)
+            log.Add(AutomationLogLevel.Information,
+                $"RETAINERS: {gone.Length} that can no longer be opened, with {stacks.Length} old listing(s), " +
+                "stopped counting towards the sale slots, the listings and the stock shown.");
         portfolioExpectedRetainers = Math.Max(retainerCount, portfolioRetainers.Count);
     }
 

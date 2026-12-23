@@ -55,8 +55,9 @@ public sealed partial class ProcurementController
     private List<ProcurementRule> tripRules = [];
     // What the home board is read for before leaving.
     private readonly HashSet<uint> homeLegItems = [];
-    // Worlds that could not be reached or read, and when to try them again.
-    private readonly Dictionary<string, DateTimeOffset> avoidedWorlds = new(StringComparer.OrdinalIgnoreCase);
+    // Worlds that could not be reached or read, when to try them again, and whether it was
+    // the game that turned the character away.
+    private readonly Dictionary<string, (DateTimeOffset Until, bool Full)> avoidedWorlds = new(StringComparer.OrdinalIgnoreCase);
     private int tripsWithoutPurchase;
 
     /// <summary>Whether the current or last trip went straight to known stock.</summary>
@@ -249,7 +250,7 @@ public sealed partial class ProcurementController
         var home = TryGetHomeWorld(out var resolved) ? resolved : homeWorld;
         return !world.Equals(home, StringComparison.OrdinalIgnoreCase) &&
             IsShoppingWorld(world, home) && ProcurementTravelPolicy.CanShopOnWorld(world) &&
-            !(avoidedWorlds.TryGetValue(world, out var until) && until > now);
+            !(avoidedWorlds.TryGetValue(world, out var left) && left.Until > now);
     }
 
     private string CanonicalWorld(string world) => worlds.Canonical(world) ?? world;

@@ -26,6 +26,7 @@ namespace SmartUndercutBot.Core.Tests.Automation
         public int RetainerCount => AvailableRetainerIndices.Count;
         public virtual IReadOnlyList<int> AvailableRetainerIndices => [0];
         public virtual IReadOnlySet<ulong> OwnedRetainerIds => new HashSet<ulong> { 1 };
+        public virtual IReadOnlySet<ulong> LockedRetainerIds => new HashSet<ulong>();
         public virtual ulong ActiveRetainerId => 1;
         public virtual string ActiveRetainerName => "Test Retainer";
         public virtual uint PlayerGil => 0;

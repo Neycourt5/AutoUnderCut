@@ -156,7 +156,7 @@ internal sealed class Results(World world, Scenario scenario)
             ["Gain in wealth"] = closingWealth - openingWealth,
             ["Revenue"] = revenue,
             ["Profit per slot-day"] = profit / Math.Max(1, listedMinutes / (24 * 60)),
-            ["Slots in use"] = listedMinutes / (Trader.SaleSlots * days * 24 * 60),
+            ["Slots in use"] = listedMinutes / (trader.SaleSlots * days * 24 * 60),
             ["Sales"] = sales,
             ["Hours to sell"] = hoursListedOfSales / Math.Max(1, sales),
             ["Days to turn stock over"] = stockCost / hours / Math.Max(1, costOfSales / days),

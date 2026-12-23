@@ -1,3 +1,50 @@
+# In progress: full worlds, walks to the aetheryte, and retainers that are closed (v1.0.0.82)
+
+Started 2026-12-22, during the first live session of v1.0.0.81. The user saw a trip stand still in front of a full world, saw the character teleport to an aetheryte ten steps away, and pointed out that the dashboard counted the sale slots of a retainer that cannot be opened. The log of that session showed a fourth thing.
+
+## What the log showed
+
+- **Balmung was full.** The game says so a few seconds after the world is picked, as message 9427 and in red on the screen. Lifestream closes the list and asks again every half minute, for five minutes, and all that time it only reports that it is busy. So the trip waited for its own limit: 4 minutes the first time. The second try followed a journey back from Europe and inherited what was left of the time for that journey, so it lasted 10 minutes.
+- **Every hop began with a teleport.** Lifestream starts a visit from where the character stands within 11 yalms of the crystal and walks there from 30. Limsa's nearest market board is 41 yalms away, the bell 45. By the length of the path that is a walk of about six seconds.
+- **A paid retainer whose service has ended** is still listed by the game, greyed out and with nothing on sale. The plugin took it for one that is closed for the moment, so its old listings and its 20 sale slots kept counting.
+- **Planned purchases of materia were refused at their boards**, two of them on worlds visited for nothing else: "non-preferred spare-stock allowance is full". A sweep of potions on an earlier world had bought far more than planned, and what it had spent and filled was counted against them.
+
+## What was done
+
+- [x] A. The plugin hears the refusal itself, by its number and by the red text, whichever comes first (`WorldVisitRefusal`, `WorldVisitRefusalService`). After three seconds the trip goes on. Eight messages count: the ones that say a world is full or closed to visitors. Errors in passing, a cancelled visit and one about the account do not.
+- [x] B. A full world is left out of trips for an hour. Its remembered deals do not take part in the comparison, so they do not hold gil and slots that other deals could use. While buying it gets one more try behind the other worlds. It counts neither towards the six unreachable worlds that end a trip nor as a failed journey to Europe.
+- [x] C. A visit after the way back from Europe gets the four minutes of any other visit, also when the game says nothing.
+- [x] D. The character is walked to the crystal with vnavmesh from up to 75 yalms, for 20 seconds at most. After that Lifestream teleports as before, and after two such walks in a row the rest of the trip does without them.
+- [x] E. Once every retainer has been checked, one that is locked and has nothing on sale stops counting, like a dismissed one. The slot figure on the dashboard comes from that same check.
+- [x] F. The spare-stock limit is applied once, in the comparison, to all purchases of the trip together. It is not asked again at the board. A sweep leaves the gil and the bag slots for the other purchases that are still wanted.
+- [x] G. Before each hop of the buying part, a world is skipped if none of its purchases can still be made, and the trip turns for home once the gil or the bag space is used up.
+- [x] H. The Shopping tab lists the worlds that are left out, why, and until when.
+
+No setting was added and settings stay at version 49. No margin, price or tier rule changed. F changes where a limit is applied, not how high it is.
+
+## Proven in the game by that session (v1.0.0.81)
+
+- The settings upgrade, repricing, gil collection, and refilling the slots after a trip.
+- 87 market reads, every one of them complete at the first try. That confirms the rewrite of v1.0.0.74, which had only been inferred from logs.
+- A targeted trip with the way to Europe and back twice, two to two and a half minutes for each crossing. The home prices were read again before the comparison.
+- Purchases, each confirmed by the server and recorded at the price paid.
+- The first sale message. Its layout is the expected one, and the seller fee was worked out from it.
+
+## Validation
+
+- [x] 1,137 tests pass, 72 more than for v1.0.0.81. The Release build has no warnings.
+- [x] The new code was broken on purpose in 44 ways, one at a time. Those that went unnoticed at first got tests of their own. Now at least one test fails for each.
+- [x] `TravelChaosTests` ran 3,000 random half days with full worlds, a world list left open, and walks that get stuck or are turned down: 440,480 visits, 5,176 full worlds, 280,274 walks that arrived and 8,799 that were given up. Nothing was bought twice or after Stop, no journey began while the character was still walking or behind an open list, and no world that refused cost more than 20 seconds.
+- [x] The Shopping tab was drawn without the game, with two worlds left out.
+- [ ] Not run in the game. What to look for is under "To look at in the first live session" below.
+
+## Forty sale slots instead of sixty
+
+Every setting that depends on the number of slots follows the last full check, so none has to be changed by hand. The simulator now takes `--set SaleSlots=40`. Ten situations with 8 seeds each:
+
+- The most listings of one item hardly matter with 40 slots: 6 made 1% less than the usual 9, and 12 made the same.
+- 60 slots made 7% more than 40. Listings sell about twice as fast in the simulator as in the game, so slots are scarcer in reality than there.
+
 # Completed: travel as patch 7.58 left it (v1.0.0.81)
 
 Started 2026-12-22. The user asked to check the first session log of v1.0.0.80. There is none yet, so what its first run will meet was checked instead: the current game, the plugins it travels with, and what happens when the longest journey goes wrong.
@@ -164,15 +211,13 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 
 ## To look at in the first live session
 
-The game ran v1.0.0.73 last, so this list covers everything since. All of it is in the session log unless noted.
+The first live session since v1.0.0.73 was on 2026-12-22 with v1.0.0.81. What it proved is listed under v1.0.0.82 above. Still open, all of it in the session log unless noted:
 
-- `MARKET READ` lines: whether price reads complete at the first try (the rewrite of v1.0.0.74 was inferred from logs).
-- Results > Items: whether the learned seller fee equals the one the retainer vocate shows, and whether booked sales match the retainers' sale history.
-- The first purchase: that it is on record at the price paid, and that the plan lists it in the sizes given on the Stock page.
-- `Travelling with Lifestream` at the start of a trip: which version it is. `NO TRIP YET`: whether the reason is right, and that it is not repeated.
-- The first visit to another data center of the region: since patch 7.58 it should not log the character out.
-- The first trip to Europe: how long each way takes, arrival, the way back, and that the trip is still this character's. If `STUCK AT THE CHARACTER SCREEN` appears, whether Lifestream brings the character home.
-- `RETAINER SALE raw` lines: whether the game's sale message has the layout the parser expects.
+- `WORLD VISIT REFUSED` and `WORLD FULL`: that the game's refusal is heard at a full world, by number, on the screen or both, and that the trip goes on within seconds.
+- `Walked to the aetheryte in ... seconds`: that it gets there from the board of each city used, and that no teleport follows.
+- `RETAINERS: ... can no longer be opened`: once, after the first full check. From then on the dashboard counts only the sale slots of the others.
+- Results > Items: whether booked sales match the retainers' sale history.
+- If `STUCK AT THE CHARACTER SCREEN` appears, whether Lifestream brings the character home.
 - An unattended night: whether recovery gets back to the bell, and how often (`UNATTENDED RECOVERY`).
 - `GIL WITHOUT A PURCHASE` should never appear; if it does, a stack arrived later than the plugin waits.
 
