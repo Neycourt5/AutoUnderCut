@@ -63,7 +63,8 @@ public sealed partial class ProcurementController
     private IReadOnlyList<ProcurementRule> ShoppingRules(IReadOnlyList<ProcurementRule> source)
     {
         var buysConsumables = ConsumableSeasonPolicy.IsBuying(configuration.Current.ConsumableSeasonEnds, timeProvider.GetUtcNow());
-        return source.Where(x => buysConsumables || !(x.PreferredStock || x.Consumable)).Select(Sized).ToArray();
+        return source.Where(x => (buysConsumables || !(x.PreferredStock || x.Consumable)) &&
+            !configuration.Current.IsTakingTheLoss(x.ItemId) && (!x.Steady || MayBuy(x))).Select(Sized).ToArray();
     }
 
     private ProcurementRule Sized(ProcurementRule rule)
@@ -80,6 +81,7 @@ public sealed partial class ProcurementController
     }
 
     private DateTimeOffset nextHeldStockCheck = DateTimeOffset.MinValue;
+    private DateTimeOffset? slowGoodsSettledAt;
 
     /// <summary>
     /// A line the plugin added is not a permission to sell what the player already had of
@@ -92,21 +94,47 @@ public sealed partial class ProcurementController
         if (now < nextHeldStockCheck)
             return;
         nextHeldStockCheck = now.AddSeconds(1);
-        if (!configuration.Current.ProcurementRules.Any(x => x.ReserveHeldUnits) || !playerState.IsLoaded ||
+        if (!configuration.Current.ProcurementRules.Any(x => x.ReserveHeldUnits || x.Steady) || !playerState.IsLoaded ||
             !retainerListings.IsPlayerInventoryReady)
             return;
         var held = retainerListings.ReadBagListingCandidates().GroupBy(x => x.ItemId)
             .ToDictionary(x => x.Key, x => x.Sum(y => (long)y.Quantity));
+        var changed = false;
         foreach (var rule in configuration.Current.ProcurementRules.Where(x => x.ReserveHeldUnits))
         {
             rule.ReserveHeldUnits = false;
+            changed = true;
             if (held.GetValueOrDefault(rule.ItemId) is not (> 0 and var units))
                 continue;
             rule.BagReserveQuantity = Math.Max(rule.BagReserveQuantity ?? 0, (uint)Math.Min(units, uint.MaxValue));
+            changed = true;
             log.Add(AutomationLogLevel.Information,
                 $"KEPT FOR YOU: the {units:N0} {rule.ItemName} already in your bags stay there. " +
                 "Lower the amount kept under Stock > In your bags to sell them too.");
         }
-        configuration.Save();
+        // Slow goods are things a player also comes by while playing: a mount, a hairstyle.
+        // One more in the bags than the plugin bought is the player's own.
+        if (!IsActive && (!repricing.IsActive || repricing.IsWaitingForNextCheck) && repricing.LastKnownFreeSaleSlots.HasValue)
+        {
+            // Every retainer was just read. What sold is settled first, or a piece the player
+            // finds would pass for the one that is gone.
+            if (slowGoodsSettledAt != repricing.LastFullCheckAt)
+            {
+                slowGoodsSettledAt = repricing.LastFullCheckAt;
+                ReconcilePositionCosts(slowGoodsOnly: true);
+            }
+            foreach (var rule in configuration.Current.ProcurementRules.Where(x => x.Steady))
+            {
+                var own = held.GetValueOrDefault(rule.ItemId) - BoughtUnitsNotListed(rule.ItemId);
+                if (own <= (rule.BagReserveQuantity ?? 0))
+                    continue;
+                rule.BagReserveQuantity = (uint)Math.Min(own, uint.MaxValue);
+                changed = true;
+                log.Add(AutomationLogLevel.Information,
+                    $"KEPT FOR YOU: {own:N0} {rule.ItemName} in your bags were not bought by the plugin and stay there.");
+            }
+        }
+        if (changed)
+            configuration.Save();
     }
 }

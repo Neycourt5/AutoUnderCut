@@ -203,6 +203,7 @@ public sealed class MarketScanService : IDisposable
             .Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly)
             .DistinctBy(x => x.ItemId)
             .OrderByDescending(x => x.PreferredStock || x.AlwaysScout)
+            .ThenBy(x => x.Steady)
             .ThenBy(x => x.TourPriority)
             .SelectMany(rule => new[] { true, false }
                 .Where(q => ResaleStockPolicy.BuyableQuality(rule, q, config.BuyHighQualityOnly))

@@ -1,3 +1,5 @@
+using SmartUndercutBot.Core.Services;
+
 namespace SmartUndercutBot.Core.Models;
 
 /// <summary>
@@ -123,13 +125,18 @@ public sealed record ProcurementEconomicPolicy(
     {
         PortfolioTier.Core => PreferredCoverageDays,
         PortfolioTier.Secondary => SecondaryCoverageDays,
+        PortfolioTier.Steady => InventoryCoveragePolicy.FirstLotMaximumDays,
         _ => OpportunisticCoverageDays,
     };
+
+    /// <summary>Slow goods are never bought past their days: a lot too many takes weeks to clear.</summary>
+    public decimal OvershootDaysFor(PortfolioTier tier) => tier == PortfolioTier.Steady ? 0m : CoverageOvershootDays;
 
     public decimal ScoreWeightFor(PortfolioTier tier) => tier switch
     {
         PortfolioTier.Core => PreferredScoreWeight,
         PortfolioTier.Secondary => SecondaryScoreWeight,
+        PortfolioTier.Steady => 1m,
         _ => OpportunisticScoreWeight,
     };
 }

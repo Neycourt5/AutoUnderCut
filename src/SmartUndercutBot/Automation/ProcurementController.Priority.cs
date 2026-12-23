@@ -173,7 +173,7 @@ public sealed partial class ProcurementController
         // world; only the secondary lines rotate. Rotating the whole list is what
         // let the window walk past the gemdraughts by the third stop of a circuit.
         var preferredItems = stockHuntRules.Where(IsScoutBlock).Select(r => r.ItemId).ToArray();
-        var secondaryItems = stockHuntRules.Where(r => !IsScoutBlock(r)).Select(r => r.ItemId).ToArray();
+        var secondaryItems = stockHuntRules.Where(r => !IsScoutBlock(r) && !r.Steady).Select(r => r.ItemId).ToArray();
         // Keep the route stable across retainer checkpoints; repricing the hints
         // on each trip must not reorder worlds behind the saved cursor forever. A
         // new remembered market is the one thing that does justify reordering.
@@ -517,7 +517,7 @@ public sealed partial class ProcurementController
         priorityDemand = markets;
         priorityDemandAt = timeProvider.GetUtcNow();
         var config = configuration.Current;
-        stockHuntRules = config.ProcurementRules.Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly)
+        stockHuntRules = config.ProcurementRules.Where(MayBuy)
             .DistinctBy(x => x.ItemId)
             // The snipe block is never dropped for a thin sales week - a rare dye
             // barely trades at home yet is exactly what a far world underprices.

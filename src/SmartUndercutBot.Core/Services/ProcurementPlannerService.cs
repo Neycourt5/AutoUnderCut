@@ -224,6 +224,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         uint targetSalePrice, decimal salesPerDay, ulong ownedUnits, uint minimumProfitPerUnit,
         IReadOnlySet<ulong>? ownedRetainerIds)
     {
+        // A slow market is counted on for what its worse weeks paid, not for what it asks today.
+        if (rule.Steady)
+            targetSalePrice = Math.Min(targetSalePrice, rule.PlanPrice);
         var stackSize = (uint)Math.Max(1, rule.TargetStackSize);
         var captureShare = context.Policy.CaptureShareFor(itemId, quality);
 
@@ -294,9 +297,14 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
 
     // Food and potions share one bar whether pinned as core stock or not.
     private static decimal UsualBar(
-        ProcurementEconomicPolicy policy, ProcurementRule rule, decimal salesPerDay, uint salePrice, uint quantity) =>
-        PortfolioPolicy.RequiredRoiPercent(policy, rule.PreferredStock || rule.Consumable, salesPerDay,
+        ProcurementEconomicPolicy policy, ProcurementRule rule, decimal salesPerDay, uint salePrice, uint quantity)
+    {
+        var bar = PortfolioPolicy.RequiredRoiPercent(policy, rule.PreferredStock || rule.Consumable, salesPerDay,
             (ulong)salePrice * PortfolioPolicy.UnitsJudgedByBar(rule, quantity));
+        // The stricter bar for low-value stock is there because such prices prove little. A
+        // steady line has proved its price, so it is held to the standard one.
+        return rule.Steady ? Math.Min(bar, Math.Max(policy.StandardRoiPercent, policy.AbsoluteMinimumRoiPercent)) : bar;
+    }
 
     /// <summary>
     /// Tier the candidate, apply the per-slot value gate, and score it. ROI is already
@@ -305,7 +313,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     /// </summary>
     private static void AddCandidate(PlanningContext context, ProcurementRule rule, ProcurementOrder candidate)
     {
-        var tier = PortfolioPolicy.ClassifyCandidate(rule.PreferredStock, candidate.SalesPerDay,
+        var tier = rule.Steady ? PortfolioTier.Steady : PortfolioPolicy.ClassifyCandidate(rule.PreferredStock, candidate.SalesPerDay,
             candidate.ResaleValuePerSaleSlot, candidate.ExpectedProfitPerSaleSlot, context.Gates, context.Policy);
         var tiered = candidate with
         {
@@ -420,7 +428,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         var orders = new List<ProcurementOrder>();
         var notes = new List<PortfolioDecision>();
         ulong spent = 0, profit = 0, opportunisticSpent = 0;
-        ulong nonPreferredSpent = 0;
+        ulong nonPreferredSpent = 0, steadySpent = 0;
+        var steadySlots = tierSlots.GetValueOrDefault(PortfolioTier.Steady);
+        var steadyCapital = budget * Math.Clamp(context.Gates.SteadyMaximumPercent, 0m, 100m) / 100m;
         var nonPreferredSlots = 0;
         // Two different limits. A lot takes a bag slot, and it fills as many retainer
         // listings as its units make: a 99-lot of popcorn sold in fifties fills two,
@@ -471,6 +481,25 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     if (opportunisticSpent + lot.Cost > opportunisticCapital)
                     {
                         if (explain) notes.Add(Describe(lot.AsScored(), false, "opportunistic capital cap reached"));
+                        continue;
+                    }
+                }
+                // Slow goods have listings and gil of their own: they neither take what the busy
+                // lines need nor wait for the bags to run out of those.
+                if (lot.Tier == PortfolioTier.Steady)
+                {
+                    if (steadySlots + lot.ConcentrationSlots > opening.SteadyCap)
+                    {
+                        if (explain)
+                            notes.Add(Describe(lot.AsScored(), false,
+                                $"steady goods already take {steadySlots} of their {opening.SteadyCap} listings"));
+                        continue;
+                    }
+                    if (steadySpent + lot.Cost > steadyCapital)
+                    {
+                        if (explain)
+                            notes.Add(Describe(lot.AsScored(), false,
+                                $"steady goods may take {steadyCapital:N0} gil on this trip, and {steadySpent:N0} is planned"));
                         continue;
                     }
                 }
@@ -527,7 +556,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                         continue;
                     }
                 }
-                if (!lot.Rule.PreferredStock &&
+                if (!lot.Rule.PreferredStock && lot.Tier != PortfolioTier.Steady &&
                     ((context.NonPreferredGilBudget is { } otherBudget && nonPreferredSpent + lot.Cost > otherBudget) ||
                      (context.NonPreferredSaleSlots is { } otherSlots && nonPreferredSlots >= otherSlots)))
                 {
@@ -571,7 +600,12 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             tierSlots[best.Tier] = tierSlots.GetValueOrDefault(best.Tier) + best.ConcentrationSlots;
             listingsAdded += filled;
             spent += best.Cost;
-            if (!best.Rule.PreferredStock)
+            if (best.Tier == PortfolioTier.Steady)
+            {
+                steadySpent += best.Cost;
+                steadySlots += best.ConcentrationSlots;
+            }
+            else if (!best.Rule.PreferredStock)
             {
                 nonPreferredSpent += best.Cost;
                 nonPreferredSlots += Math.Max(1, filled);
@@ -807,7 +841,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         public readonly decimal OwnSalesPerDay = order.OwnSalesPerDay;
         public readonly decimal CoverageDays = policy.CoverageDaysFor(order.Tier);
         public readonly CoverageRoom Room = InventoryCoveragePolicy.RoomFor(order.SalesPerDay, order.CaptureShare,
-            policy.CoverageDaysFor(order.Tier), policy.CoverageOvershootDays);
+            policy.CoverageDaysFor(order.Tier), policy.OvershootDaysFor(order.Tier));
         public readonly int MaximumSlots = EffectiveMaximumSlots(policy, rule, order);
         private readonly decimal weight = policy.ScoreWeightFor(order.Tier);
         private readonly int listingSize = ResaleStockPolicy.ListingQuantity(rule, rule.ItemName, order.TargetSalePrice);
@@ -909,6 +943,8 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     public static int EffectiveMaximumSlots(
         ProcurementEconomicPolicy policy, ProcurementRule rule, ProcurementOrder candidate)
     {
+        if (rule.Steady)
+            return SteadyGoodsPolicy.MaximumLots(rule.TargetStackSize, candidate.SalesPerDay);
         if (policy.UsesBulkStockTarget(rule.PreferredStock, candidate.SalesPerDay,
                 (ulong)candidate.TargetSalePrice * (uint)Math.Max(1, rule.TargetStackSize)))
             return int.MaxValue;
@@ -931,6 +967,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         {
             PortfolioTier.Core => "preferred high-volume stock",
             PortfolioTier.Secondary => "high-liquidity secondary stock",
+            PortfolioTier.Steady => "slow stock whose price has held for weeks",
             _ => "opportunistic capacity available",
         };
         return coverageDays > 0

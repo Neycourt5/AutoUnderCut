@@ -515,7 +515,7 @@ public sealed partial class ProcurementController : IDisposable
         // the request enormous. Hundreds of seeded dye and materia rules are what
         // turned this scan into a 504.
         var buyRules = configuration.Current.ProcurementRules
-            .Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly)
+            .Where(MayBuy)
             .DistinctBy(x => x.ItemId)
             .ToArray();
         if (buyRules.Length == 0)
@@ -2935,7 +2935,7 @@ public sealed partial class ProcurementController : IDisposable
     /// Only run against a complete, verified picture of the retainers: a partial
     /// pass would look like stock that had sold and would drop a live floor.
     /// </summary>
-    private void ReconcilePositionCosts()
+    private void ReconcilePositionCosts(bool slowGoodsOnly = false)
     {
         var config = configuration.Current;
         // Bags that have not loaded, or another character's, look like sold stock.
@@ -2948,7 +2948,7 @@ public sealed partial class ProcurementController : IDisposable
         foreach (var (itemId, rule) in config.PerItemRules)
         {
             var tracked = rule.CostBasisUnits;
-            if (tracked == 0)
+            if (tracked == 0 || slowGoodsOnly && !config.ProcurementRules.Any(x => x.ItemId == itemId && x.Steady))
                 continue;
             var units = (ulong)held.GetValueOrDefault(itemId);
             if (units >= tracked)
@@ -2965,8 +2965,29 @@ public sealed partial class ProcurementController : IDisposable
                     "sets a fresh basis instead of inheriting the old one.");
             }
         }
+        foreach (var key in config.TakingTheLoss.Keys.Where(x => held.GetValueOrDefault(Configuration.ItemOf(x)) == 0).ToArray())
+        {
+            config.TakingTheLoss.Remove(key);
+            changed = true;
+            log.Add(AutomationLogLevel.Information,
+                $"LOSS TAKEN on item {Configuration.ItemOf(key)}: none of it is left, so it may be bought again when it pays.");
+        }
         if (changed)
             configuration.Save();
+    }
+
+    private bool MayBuy(ProcurementRule rule) => configuration.Current.MayBuy(rule, timeProvider.GetUtcNow());
+
+    /// <summary>
+    /// Units of an item the plugin bought that are in the bags. What the player came by on
+    /// another way is theirs, and another character's costs say nothing about these bags.
+    /// </summary>
+    internal uint BoughtUnitsNotListed(uint itemId)
+    {
+        if (!OwnsPositionCosts || !configuration.Current.PerItemRules.TryGetValue(itemId, out var rule) || rule is null)
+            return 0;
+        var listed = repricing.ListedStock.Where(x => x.ItemId == itemId).Sum(x => (long)x.Quantity);
+        return (uint)Math.Max(0L, rule.CostBasisUnits - listed);
     }
 
     /// <summary>
@@ -3145,6 +3166,8 @@ public sealed partial class ProcurementController : IDisposable
             var reserve = ResaleStockPolicy.BagReserve(rule, rule?.ItemName ?? entry?.ItemName ?? string.Empty,
                 (uint)config.BagListingReservePerItem);
             var held = (uint)Math.Clamp(holdings.GetValueOrDefault(key) - reserve, 0L, uint.MaxValue);
+            if (rule?.Steady == true)
+                held = Math.Min(held, BoughtUnitsNotListed(key.ItemId));
             // The ledger describes the same inventory, not another pile of stock.
             var quantity = Math.Max(held, entry?.PendingQuantity ?? 0);
             // Counted in retainer listings, which is what this stock can refill, at the
@@ -3191,7 +3214,7 @@ public sealed partial class ProcurementController : IDisposable
     private int PreferredDealSlots => configuration.Current.ContinueShoppingWhenStocked &&
         configuration.Current.ProcessAllRetainers && repricing.LastKnownFreeSaleSlots is not null &&
         FreeSaleSlots + repricing.ListedStock.Sum(x => x.SaleSlots) > 0 &&
-        configuration.Current.ProcurementRules.Any(x => x.Enabled && x.ItemId != 0 && x.PreferredStock && !x.LiquidateOnly)
+        configuration.Current.ProcurementRules.Any(x => (x.PreferredStock || x.Steady) && MayBuy(x))
             ? ComfortableStockTarget : 0;
 
     private int OrdinaryPurchaseSlots(int? freeSaleSlots = null)

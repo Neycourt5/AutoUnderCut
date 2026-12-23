@@ -94,6 +94,16 @@ public static class PositionCostPolicy
     }
 
     /// <summary>
+    /// The least stock may be listed for once the player has chosen to take the loss on it:
+    /// only a minimum set by hand still counts.
+    /// </summary>
+    public static uint ClearancePrice(PricingRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        return rule.CostBasisUnits > 0 && !rule.ApplyMinimumPriceToPurchasedStock ? 1u : Math.Max(1u, rule.MinimumPrice);
+    }
+
+    /// <summary>
     /// Retire cost information for units that have left the position. Once the
     /// tracked units reach zero the basis is cleared with them, so the next
     /// purchase rebases the item instead of inheriting an old, higher price.

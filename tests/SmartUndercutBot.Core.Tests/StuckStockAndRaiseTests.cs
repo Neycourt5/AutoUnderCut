@@ -240,10 +240,50 @@ public sealed class StuckStockAndRaiseTests
         Assert.Equal(2_256u, decision.TargetPrice);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StockThePlayerGaveUpOnFollowsTheMarketAtOnceWhateverItCost(bool stuck)
+    {
+        // 1,900 is 11% under cost: twice the loss that waiting a day would have allowed.
+        var decision = Evaluate(Listing(2_400), Board(Competitor(1_900)), Popcorn(), stuck: stuck, clearing: true);
+
+        Assert.Equal((PriceDecisionKind.Update, 1_899u), (decision.Kind, decision.TargetPrice));
+        Assert.True(decision.MarketBelowCost);
+        Assert.Contains("as you chose", decision.Reason);
+    }
+
+    [Fact]
+    public void StockThePlayerGaveUpOnIsStillNotSoldIntoACollapse()
+    {
+        // Under 40% of what it recently sold for: one odd listing, or a crash.
+        var decision = Evaluate(Listing(2_400), Board(Competitor(900)), Popcorn(), clearing: true);
+
+        Assert.Equal(PriceDecisionKind.PriceWar, decision.Kind);
+        Assert.False(decision.ShouldUpdate);
+    }
+
+    [Fact]
+    public void AMinimumSetByHandHoldsForStockThePlayerGaveUpOn()
+    {
+        var rule = new PricingRule { CostBasis = 2_142, CostBasisUnits = 2_929, MinimumPrice = 2_000, ApplyMinimumPriceToPurchasedStock = true };
+
+        Assert.Equal(2_000u, Evaluate(Listing(2_400), Board(Competitor(1_900)), rule, clearing: true).TargetPrice);
+    }
+
+    [Fact]
+    public void GivingUpOnStockChangesNothingWhileTheMarketPaysMoreThanItCost()
+    {
+        var chosen = Evaluate(Listing(2_600), Board(Competitor(2_500)), Popcorn(), clearing: true);
+
+        Assert.Equal(Evaluate(Listing(2_600), Board(Competitor(2_500)), Popcorn()), chosen);
+        Assert.Equal(2_499u, chosen.TargetPrice);
+    }
+
     private PriceDecision Evaluate(RetainerListing listing, MarketSnapshot board, PricingRule rule,
-        DateTimeOffset? since = null, bool stuck = true, bool raise = true) =>
+        DateTimeOffset? since = null, bool stuck = true, bool raise = true, bool clearing = false) =>
         service.Evaluate(new(listing, board, rule, new HashSet<ulong> { 10 }, Fees,
-            stuck ? StuckStockPolicy.Default : null, since, Now, raise ? PriceRaisePolicy.Default : null));
+            stuck ? StuckStockPolicy.Default : null, since, Now, raise ? PriceRaisePolicy.Default : null, clearing));
 
     private static RetainerListing Listing(uint price) => new(10, "Mine", 0, 1, "Caramel Popcorn", 50, price, true);
 

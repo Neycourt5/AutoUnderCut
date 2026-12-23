@@ -151,6 +151,19 @@ public sealed class Configuration : IPluginConfiguration
     /// Kept across restarts because the relaxation period is longer than a session.
     /// </summary>
     public Dictionary<string, DateTimeOffset> BelowCostSince { get; set; } = [];
+    /// <summary>
+    /// Stock the player chose to be rid of, per "itemId:H|N", and since when. It is sold for what
+    /// the market pays, whatever it cost, and not bought again until none of it is left.
+    /// </summary>
+    public Dictionary<string, DateTimeOffset> TakingTheLoss { get; set; } = [];
+    // Goods that sell only a few times a week, at a price that has held for eight weeks and
+    // for several buyers. They are looked up once a day among everything that sells at home.
+    // One listing each; together at most this part of a trip's gil and of all listings.
+    public bool SteadyGoodsEnabled { get; set; } = true;
+    public decimal SteadyGoodsMaximumPercent { get; set; } = 25m;
+    // Patch 8.0 arrives on 23 February 2027, and eight weeks of old prices say nothing about
+    // the time after it. Nothing slow is bought from this day on. Null buys on.
+    public DateTime? SteadyGoodsBuyUntil { get; set; } = new DateTime(2027, 2, 2);
     // Listings cheaper than they need to be move up to just under the cheapest
     // competitor, capped at this premium over the same quality's recent median sale.
     public bool RaisePricesToMarket { get; set; } = true;
@@ -306,14 +319,33 @@ public sealed class Configuration : IPluginConfiguration
 
     public static string QualityKey(uint itemId, bool highQuality) => $"{itemId}:{(highQuality ? 'H' : 'N')}";
 
+    public static uint ItemOf(string qualityKey) => uint.TryParse(qualityKey.Split(':')[0], out var itemId) ? itemId : 0;
+
     // Methods rather than properties: computed properties end up in the saved file.
     public StuckStockPolicy? CurrentStuckStockPolicy() => ListStuckStockAtBreakEven
         ? new(TimeSpan.FromHours(StuckStockRelaxAfterHours), StuckStockMaximumLossPercent)
         : null;
 
+    /// <summary>The same for one item: goods that sell slowly are given longer before a loss is taken.</summary>
+    public StuckStockPolicy? StuckStockPolicyFor(uint itemId) => CurrentStuckStockPolicy() is not { } policy ? null
+        : !ProcurementRules.Any(x => x.ItemId == itemId && x.Steady) ? policy
+        : policy with { RelaxAfter = TimeSpan.FromHours(Math.Max(StuckStockRelaxAfterHours, SteadyGoodsPolicy.HoursBeforeALoss)) };
+
     public PriceRaisePolicy? CurrentRaisePolicy() => RaisePricesToMarket
         ? PriceRaisePolicy.Default with { MedianCapPercent = RaiseMedianCapPercent }
         : null;
+
+    public bool IsTakingTheLoss(uint itemId, bool highQuality) => TakingTheLoss.ContainsKey(QualityKey(itemId, highQuality));
+
+    public bool IsTakingTheLoss(uint itemId) => IsTakingTheLoss(itemId, true) || IsTakingTheLoss(itemId, false);
+
+    /// <summary>Whether a line may be bought at all now. Price, demand and room are judged later.</summary>
+    public bool MayBuy(ProcurementRule rule, DateTimeOffset now) => rule is { Enabled: true, LiquidateOnly: false } &&
+        rule.ItemId != 0 && !IsTakingTheLoss(rule.ItemId) && (!rule.Steady || MayBuySteadyGoods(now));
+
+    /// <summary>Whether slow goods may be bought now: the switch is on and their last day has not come.</summary>
+    public bool MayBuySteadyGoods(DateTimeOffset now) => SteadyGoodsEnabled && SteadyGoodsMaximumPercent > 0 &&
+        (SteadyGoodsBuyUntil is not { } last || now.LocalDateTime.Date < last.Date);
 
     public DateTimeOffset? BelowCostSinceFor(uint itemId, bool highQuality) =>
         BelowCostSince.TryGetValue(QualityKey(itemId, highQuality), out var since) ? since : null;
@@ -349,7 +381,8 @@ public sealed class Configuration : IPluginConfiguration
 
     [IgnoreDataMember]
     public PortfolioGates PortfolioGates => new(
-        PreferredPortfolioTargetPercent, OpportunisticPortfolioMaximumPercent, ProcurementMinimumProfitPerSaleSlot);
+        PreferredPortfolioTargetPercent, OpportunisticPortfolioMaximumPercent, ProcurementMinimumProfitPerSaleSlot,
+        SteadyGoodsEnabled ? SteadyGoodsMaximumPercent : 0m);
 
     [IgnoreDataMember]
     public bool KeepsRetainersStocked => AutomationEnabled && ProcessAllRetainers && RepeatBellRuns &&
@@ -972,6 +1005,8 @@ public sealed class Configuration : IPluginConfiguration
         StuckStockMaximumLossPercent = Math.Clamp(StuckStockMaximumLossPercent, 0m, 50m);
         RaiseMedianCapPercent = Math.Clamp(RaiseMedianCapPercent, 100m, 300m);
         BelowCostSince ??= [];
+        TakingTheLoss ??= [];
+        SteadyGoodsMaximumPercent = Math.Clamp(SteadyGoodsMaximumPercent, 0m, 100m);
         MarketScanIntervalMinutes = Math.Clamp(MarketScanIntervalMinutes, 10, 240);
         MarketDiscoveryScanHours = Math.Clamp(MarketDiscoveryScanHours, 6, 168);
         ScoutKnowledgeMaxAgeHours = Math.Clamp(ScoutKnowledgeMaxAgeHours, 1, 168);

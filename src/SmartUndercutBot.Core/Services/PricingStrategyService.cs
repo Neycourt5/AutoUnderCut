@@ -89,7 +89,9 @@ public sealed class PricingStrategyService : IPricingStrategyService
         // Below cost, the stuck-stock policy lists at break-even straight away, and
         // once the market has stayed there long enough, down to the accepted loss.
         var effectiveFloor = floor;
-        if (belowCost && context.StuckStock is { } stuck && RelaxationDue(context, stuck))
+        if (belowCost && context.TakeTheLoss)
+            effectiveFloor = PositionCostPolicy.ClearancePrice(rule);
+        else if (belowCost && context.StuckStock is { } stuck && RelaxationDue(context, stuck))
             effectiveFloor = PositionCostPolicy.RelaxedListingPrice(
                 rule, context.Fees, listing.AcquisitionCost, stuck.MaximumLossPercent);
         // Where this listing belongs: just under the competition, never under its floor.
@@ -119,13 +121,14 @@ public sealed class PricingStrategyService : IPricingStrategyService
 
         if (belowCost)
         {
-            if (context.StuckStock is null || desired >= listing.CurrentPrice)
+            if (context.StuckStock is null && !context.TakeTheLoss || desired >= listing.CurrentPrice)
                 return Decision(PriceDecisionKind.BelowFloor, listing, lowest, effectiveFloor,
                     $"The cheapest rival asks less than this may be sold for ({effectiveFloor:N0}).", true);
             return new PriceDecision(PriceDecisionKind.Update, listing.CurrentPrice, desired, lowest, effectiveFloor,
-                effectiveFloor < floor
+                context.TakeTheLoss ? "Taking the loss, as you chose: just under the cheapest rival."
+                    : effectiveFloor < floor
                     ? $"The market has stayed below what this cost for {HoursBelowCost(context):N0} h. Following it down, " +
-                      $"at most {context.StuckStock.MaximumLossPercent:N0}% under cost."
+                      $"at most {context.StuckStock!.MaximumLossPercent:N0}% under cost."
                     : "The market is below what this cost. Down to break-even.",
                 true);
         }
@@ -170,7 +173,9 @@ public sealed class PricingStrategyService : IPricingStrategyService
         var goal = belowCost ? desired : Math.Max(floor, RoundDown(front, rule.Rounding));
         return RaiseTo(context, goal, cheapest, floor, raise, belowCost) ??
                Decision(PriceDecisionKind.NoChange, context.Listing, cheapest, floor,
-                   "Already first in line.", belowCost);
+                   context.Listing.CurrentPrice >= cheapest
+                       ? "It asks less than it cost, but its recent sales do not allow a higher price."
+                       : "Already first in line.", belowCost);
     }
 
     /// <summary>

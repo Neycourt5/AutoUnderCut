@@ -126,6 +126,8 @@ public static class ListingSizePolicy
         ProcurementRule rule, IReadOnlyCollection<PurchaseSize>? purchases, int listingUnits, decimal assumed)
     {
         ArgumentNullException.ThrowIfNull(rule);
+        if (rule.Steady)
+            assumed = SteadyGoodsPolicy.ExpectedShare(rule.TargetStackSize, assumed);
         return rule.PreferredStock || rule.Consumable ? assumed : Math.Clamp(
             assumed * DemandShare(purchases, listingUnits), Math.Min(assumed, CaptureShareEstimator.MinimumShare), assumed);
     }

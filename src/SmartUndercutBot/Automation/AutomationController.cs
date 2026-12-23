@@ -212,6 +212,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     public Func<bool>? CanRefreshPortfolioInventory { get; set; }
     public AutomationState State { get; private set; } = AutomationState.Idle;
     public int? LastKnownFreeSaleSlots { get; private set; }
+    /// <summary>When the last check of every retainer ended.</summary>
+    public DateTimeOffset? LastFullCheckAt => portfolioCompletedAt;
     /// <summary>
     /// Sale slots across the retainers the last complete all-retainer pass visited:
     /// twenty each, however many there are. Null until such a pass has finished.
@@ -1047,6 +1049,10 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         var listed = here.Where(x => x.ItemId == entry.ItemId && x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity) +
             portfolioListings.Values.Where(x => x.RetainerId != activeId && x.ItemId == entry.ItemId &&
                 x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity);
+        // One piece of a slow line earns more than another listing of a busy one, and there is
+        // never more than one of it up. The limit on how many such lines there are is kept when buying.
+        if (listed == 0 && configuration.Current.ProcurementRules.Any(x => x.ItemId == entry.ItemId && x.Steady))
+            return decimal.MaxValue;
         return SaleSlotPolicy.GilPerDay(entry.TargetSalePrice, quantity, (ulong)listed, entry.OwnUnitsPerDay);
     }
 
@@ -1572,10 +1578,11 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             rule,
             retainerListings.OwnedRetainerIds,
             Fees: config.Fees,
-            StuckStock: config.CurrentStuckStockPolicy(),
+            StuckStock: config.StuckStockPolicyFor(entry.Listing.ItemId),
             BelowCostSince: config.BelowCostSinceFor(entry.Listing.ItemId, entry.Listing.IsHighQuality),
             Now: now,
-            Raise: config.CurrentRaisePolicy()));
+            Raise: config.CurrentRaisePolicy(),
+            TakeTheLoss: config.IsTakingTheLoss(entry.Listing.ItemId, entry.Listing.IsHighQuality)));
         TrackBelowCost(entry.Listing, currentDecision, now);
 
         if (IsUnresolvedCuratedPrice(entry.Listing) &&
@@ -1676,7 +1683,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             log.Add(AutomationLogLevel.Information,
                 $"BELOW COST {listing.ItemName}: the market is under this stock's cost" +
                 (config.ListStuckStockAtBreakEven
-                    ? $", so it is listed at break-even; after {config.StuckStockRelaxAfterHours}h it may follow the " +
+                    ? $", so it is listed at break-even; after {config.StuckStockPolicyFor(listing.ItemId)!.RelaxAfter.TotalHours:N0} h it may follow the " +
                       $"market to at most {config.StuckStockMaximumLossPercent:N0}% under cost."
                     : "; stuck-stock pricing is off, so the old ask is held."));
         }

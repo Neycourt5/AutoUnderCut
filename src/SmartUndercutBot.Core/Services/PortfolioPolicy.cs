@@ -99,7 +99,8 @@ public static class PortfolioPolicy
     {
         PortfolioTier.Core => 0,
         PortfolioTier.Secondary => 1,
-        _ => 2,
+        PortfolioTier.Steady => 2,
+        _ => 3,
     };
 
     /// <summary>
@@ -201,13 +202,16 @@ public static class PortfolioPolicy
         var core = ownedSlots.GetValueOrDefault(PortfolioTier.Core);
         var secondary = ownedSlots.GetValueOrDefault(PortfolioTier.Secondary);
         var opportunistic = ownedSlots.GetValueOrDefault(PortfolioTier.Opportunistic);
-        var capacity = Math.Max(capacitySlots, core + secondary + opportunistic + Math.Max(0, addedSlots));
+        var steady = ownedSlots.GetValueOrDefault(PortfolioTier.Steady);
+        var capacity = Math.Max(capacitySlots, core + secondary + opportunistic + steady + Math.Max(0, addedSlots));
         return new(
             core,
             (int)decimal.Ceiling(capacity * Math.Clamp(gates.PreferredTargetPercent, 0m, 100m) / 100m),
             secondary,
             opportunistic,
             (int)decimal.Floor(capacity * Math.Clamp(gates.OpportunisticMaximumPercent, 0m, 100m) / 100m),
-            capacity);
+            capacity,
+            steady,
+            (int)decimal.Floor(capacity * Math.Clamp(gates.SteadyMaximumPercent, 0m, 100m) / 100m));
     }
 }

@@ -355,9 +355,10 @@ public sealed class BagListingController : IDisposable
                 rule,
                 retainerListings.OwnedRetainerIds,
                 Fees: config.Fees,
-                StuckStock: config.CurrentStuckStockPolicy(),
+                StuckStock: config.StuckStockPolicyFor(stock.ItemId),
                 BelowCostSince: config.BelowCostSinceFor(stock.ItemId, stock.IsHighQuality),
-                Now: this.timeProvider.GetUtcNow()));
+                Now: this.timeProvider.GetUtcNow(),
+                TakeTheLoss: config.IsTakingTheLoss(stock.ItemId, stock.IsHighQuality)));
             uint? target = decision.ShouldUpdate && decision.TargetPrice is { } marketTarget &&
                            MarketPriceSafety.IsSafeAutomaticUnitPrice(stock.ItemName, marketTarget, (uint)stock.TargetStackSize)
                 ? marketTarget
@@ -475,8 +476,11 @@ public sealed class BagListingController : IDisposable
                         : procurement.KnownUnitPrice(group.Key.ItemId, group.Key.IsHighQuality));
                 var listedStock = automation.ListedStock.Where(x => x.ItemId == group.Key.ItemId).ToArray();
                 var ownedSlots = listedStock.Sum(x => x.SaleSlots);
-                var slotLimit = Math.Max(0, (buyRule?.LiquidateOnly == true ? buyRule.MaximumSaleSlots : configuration.Current.ProcurementEmergencyMaximumSlotsPerItem) - ownedSlots);
+                var slotLimit = Math.Max(0, (buyRule is { LiquidateOnly: true } or { Steady: true } ? buyRule.MaximumSaleSlots : configuration.Current.ProcurementEmergencyMaximumSlotsPerItem) - ownedSlots);
                 var surplus = total > reserve ? total - reserve : 0;
+                // Of slow goods only what the plugin bought itself is ever sold.
+                if (buyRule?.Steady == true)
+                    surplus = Math.Min(surplus, procurement.BoughtUnitsNotListed(group.Key.ItemId));
                 var listable = eligible ? Math.Min(surplus, (uint)(slotLimit * stackSize)) : 0;
                 if (fullStacks)
                     listable = Math.Min(listable / (uint)stackSize,

@@ -13,6 +13,8 @@ public enum PortfolioTier
     Core,
     Secondary,
     Opportunistic,
+    /// <summary>Sells a few times a week at a price that has held for weeks. Has gil and listings of its own.</summary>
+    Steady,
 }
 
 /// <summary>
@@ -22,7 +24,9 @@ public enum PortfolioTier
 public sealed record PortfolioGates(
     decimal PreferredTargetPercent = 75m,
     decimal OpportunisticMaximumPercent = 10m,
-    uint MinimumProfitPerSaleSlot = 0)
+    uint MinimumProfitPerSaleSlot = 0,
+    // The part of the gil of a trip, and of all listings, that slow but steady goods may take.
+    decimal SteadyMaximumPercent = 0m)
 {
     /// <summary>The shipped portfolio shape. Configuration supplies the live values.</summary>
     public static PortfolioGates Default { get; } = new();
@@ -41,14 +45,17 @@ public sealed record PortfolioAllocationSummary(
     int SecondarySlots,
     int OpportunisticSlots,
     int OpportunisticCap,
-    int CapacitySlots)
+    int CapacitySlots,
+    int SteadySlots = 0,
+    int SteadyCap = 0)
 {
     public static PortfolioAllocationSummary Empty { get; } = new(0, 0, 0, 0, 0, 0);
     public int CoreDeficit => Math.Max(0, CoreTarget - CoreSlots);
     public int OpportunisticHeadroom => Math.Max(0, OpportunisticCap - OpportunisticSlots);
     public override string ToString() =>
         $"Preferred {CoreSlots}/{CoreTarget} target | Secondary {SecondarySlots} | " +
-        $"Opportunistic {OpportunisticSlots}/{OpportunisticCap} cap";
+        $"Opportunistic {OpportunisticSlots}/{OpportunisticCap} cap" +
+        (SteadyCap > 0 || SteadySlots > 0 ? $" | Steady {SteadySlots}/{SteadyCap} cap" : string.Empty);
 }
 
 /// <summary>One line of "why was this bought or skipped", for the log and the UI.</summary>
@@ -178,6 +185,12 @@ public sealed class ProcurementRule
     // dyes whose away-world listings are occasionally far below the home price.
     // Unlike PreferredStock this says nothing about portfolio tiering or budget.
     public bool AlwaysScout { get; set; }
+    // Found by the daily look at everything that sells: slow, but at a price that has held
+    // for weeks. One listing at a time, from an allowance of its own, and only units the
+    // plugin bought itself are ever sold.
+    public bool Steady { get; set; }
+    // The most a unit of a steady line is counted on to bring, however dear the board is.
+    public uint PlanPrice { get; set; }
     public ProcurementRule Clone() => (ProcurementRule)MemberwiseClone();
 }
 

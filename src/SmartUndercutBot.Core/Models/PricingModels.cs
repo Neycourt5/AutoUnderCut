@@ -171,7 +171,9 @@ public sealed record PricingContext(
     DateTimeOffset? BelowCostSince = null,
     DateTimeOffset? Now = null,
     // Null keeps the old behaviour: a listing is never raised.
-    PriceRaisePolicy? Raise = null);
+    PriceRaisePolicy? Raise = null,
+    // The player chose to be rid of this stock: it follows the market whatever it cost.
+    bool TakeTheLoss = false);
 
 public sealed record PriceDecision(
     PriceDecisionKind Kind,

@@ -221,7 +221,7 @@ public sealed class MarketDiscoveryService : IDisposable
             return $"{candidate.ItemName} cannot be stocked in this quality.";
         var rule = MarketReachPolicy.RuleFor(candidate, facts);
         var existing = configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == candidate.ItemId);
-        if (existing is { LiquidateOnly: false, Enabled: true })
+        if (existing is { LiquidateOnly: false, Enabled: true, Steady: false })
             return $"{rule.ItemName} is already traded.";
         if (existing is null)
             configuration.Current.ProcurementRules.Add(rule);
@@ -230,7 +230,7 @@ public sealed class MarketDiscoveryService : IDisposable
             // What was held back or put on sale from the bags stays as the player had it.
             existing.LiquidateOnly = false;
             existing.Enabled = true;
-            existing.DiscoveredAutomatically = false;
+            existing.DiscoveredAutomatically = existing.Steady = false;
             existing.TargetStackSize = rule.TargetStackSize;
             existing.ListingStackSize = rule.ListingStackSize;
             existing.ListByValue = rule.ListByValue;
@@ -250,7 +250,7 @@ public sealed class MarketDiscoveryService : IDisposable
     {
         ArgumentNullException.ThrowIfNull(rule);
         configuration.Current.ProcurementRules.Remove(rule);
-        if (rule.DiscoveredAutomatically && rule.ItemId != 0)
+        if ((rule.DiscoveredAutomatically || rule.Steady) && rule.ItemId != 0)
             configuration.Current.DismissedDiscoveries.Add(rule.ItemId);
     }
 

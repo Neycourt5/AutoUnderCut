@@ -1,0 +1,122 @@
+using SmartUndercutBot.Core.Models;
+
+namespace SmartUndercutBot.Core.Services;
+
+/// <summary>One sale on the home world.</summary>
+/// <param name="Buyer">Only tells one buyer from another while a market is judged. It is never kept.</param>
+public sealed record HomeSale(uint PricePerUnit, uint Quantity, DateTimeOffset SoldAt, string Buyer = "");
+
+/// <summary>What a slow market has shown over eight weeks.</summary>
+/// <param name="PlanPrice">What one unit may be counted on to bring, however high the market stands today.</param>
+/// <param name="UnitsPerDay">Units everybody together sells a day, over the last two weeks.</param>
+/// <param name="Sales">Sales in the last two weeks.</param>
+/// <param name="WeeksHeld">How many of the last four weeks sold at about the plan price or better.</param>
+public sealed record SteadyMarket(
+    uint PlanPrice, decimal UnitsPerDay, int Sales, int Buyers, decimal LargestBuyerPercent, int WeeksHeld,
+    DateTimeOffset LastSaleAt);
+
+/// <param name="Reason">Why it is not steady enough. Null when it is.</param>
+public sealed record SteadyVerdict(SteadyMarket? Market, string? Reason)
+{
+    public bool IsSteady => Market is not null && Reason is null;
+}
+
+/// <summary>
+/// Goods that sell a few times a week: hairstyles, mounts, furniture, crafting materials.
+///
+/// A week of such sales says little about the price. One buyer can take most of them, and a
+/// single good week looks like a trend. So a market has to have held its price for weeks, for
+/// several buyers, before any gil goes into it, and the plan counts on a price from its worse
+/// weeks. Replayed on 40 days of real sales in December 2026, goods chosen this way added about
+/// a third to what the busy lines earn; without these checks most of that was lost again.
+/// </summary>
+public static class SteadyGoodsPolicy
+{
+    /// <summary>Five sales a week, counted over two weeks.</summary>
+    public const int MinimumSales = 10;
+    public const int MinimumBuyers = 3;
+    public const decimal LargestBuyerMaximumPercent = 35m;
+    /// <summary>What a full stack, or one piece of what does not stack, must be worth.</summary>
+    public const ulong MinimumStackValue = 100_000;
+
+    private const int WeeksRemembered = 8;
+    private const int WeeksThatMustHold = 3;
+    private const decimal WeekHeldAt = 0.85m;
+    private const decimal LastSalesAt = 0.95m;
+
+    public static readonly TimeSpan Recent = TimeSpan.FromDays(14);
+    public static readonly TimeSpan History = TimeSpan.FromDays(7 * WeeksRemembered);
+
+    /// <summary>
+    /// The part of the sales one listing of ours is expected to win when goods are bought one
+    /// at a time. Other sellers' single listings won 15 to 30% of them.
+    /// </summary>
+    public const decimal SingleGoodsShare = 0.20m;
+
+    /// <summary>Above this many units a day a second piece may wait in the bags.</summary>
+    public const decimal SpareAboveUnitsPerDay = 2m;
+
+    /// <summary>
+    /// How long the market must stay under what a piece cost before it is sold at a loss. One
+    /// cheap listing in a slow market is usually bought within a day or two, and the price is back.
+    /// </summary>
+    public const int HoursBeforeALoss = 72;
+
+    /// <summary>Whether a market is steady, from the home sales of one item in one quality.</summary>
+    public static SteadyVerdict Judge(IReadOnlyCollection<HomeSale> history, int stackSize, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        var sales = history.Where(x => x.PricePerUnit > 0 && x.Quantity > 0 && x.SoldAt <= now && x.SoldAt >= now - History)
+            .OrderBy(x => x.SoldAt).ToArray();
+        var recent = sales.Where(x => x.SoldAt >= now - Recent).ToArray();
+        if (recent.Length < MinimumSales)
+            return new(null, $"{recent.Length} sale(s) in two weeks, {MinimumSales} needed");
+
+        var weeks = Enumerable.Range(0, WeeksRemembered).Select(week => UnitPriceAt(sales.Where(x =>
+            x.SoldAt >= now.AddDays(-7 * (week + 1)) && x.SoldAt < now.AddDays(-7 * week)), 0.5m)).ToArray();
+        // What the cheaper sales of late went for, or a poor week if that was lower still.
+        var ordered = weeks.Where(x => x > 0).Order().ToArray();
+        var plan = Math.Min(UnitPriceAt(recent, 0.3m), ordered[(ordered.Length - 1) / 4]);
+
+        var units = recent.Sum(x => (decimal)x.Quantity);
+        var buyers = recent.GroupBy(x => x.Buyer, StringComparer.Ordinal).Select(x => x.Sum(y => (decimal)y.Quantity)).ToArray();
+        var market = new SteadyMarket(plan, units / (decimal)Recent.TotalDays, recent.Length, buyers.Length,
+            buyers.Max() * 100m / units, weeks.Take(4).Count(x => x >= plan * WeekHeldAt), sales[^1].SoldAt);
+
+        if ((ulong)plan * (ulong)Math.Clamp(stackSize, 1, ListingSizePolicy.GameMaximum) < MinimumStackValue)
+            return new(market, $"worth under {MinimumStackValue:N0} gil a listing");
+        if (market.Buyers < MinimumBuyers)
+            return new(market, $"only {market.Buyers} buyer(s) in two weeks");
+        if (market.LargestBuyerPercent > LargestBuyerMaximumPercent)
+            return new(market, $"one buyer took {market.LargestBuyerPercent:N0}% of it");
+        if (market.WeeksHeld < WeeksThatMustHold)
+            return new(market, $"held its price in only {market.WeeksHeld} of the last four weeks");
+        var last = sales.TakeLast(5).Select(x => x.PricePerUnit).Order().ToArray();
+        return last[last.Length / 2] < plan * LastSalesAt
+            ? new(market, "its last sales were cheaper than the weeks before")
+            : new(market, null);
+    }
+
+    /// <summary>The share of the sales to count on before our own listings have shown one.</summary>
+    public static decimal ExpectedShare(int stackSize, decimal assumed) =>
+        stackSize <= 1 ? Math.Min(assumed, SingleGoodsShare) : assumed;
+
+    /// <summary>
+    /// Lots to hold at once, listed and in the bags: one on sale, and one to follow it where
+    /// buyers come often enough.
+    /// </summary>
+    public static int MaximumLots(int stackSize, decimal unitsPerDay) =>
+        stackSize > 1 || unitsPerDay > SpareAboveUnitsPerDay ? 2 : 1;
+
+    /// <summary>The price below which this part of the units was sold; zero without any.</summary>
+    private static uint UnitPriceAt(IEnumerable<HomeSale> sales, decimal part)
+    {
+        var ordered = sales.OrderBy(x => x.PricePerUnit).ToArray();
+        var wanted = ordered.Sum(x => (decimal)x.Quantity) * part;
+        decimal counted = 0;
+        foreach (var sale in ordered)
+            if ((counted += sale.Quantity) >= wanted)
+                return sale.PricePerUnit;
+        return 0;
+    }
+}

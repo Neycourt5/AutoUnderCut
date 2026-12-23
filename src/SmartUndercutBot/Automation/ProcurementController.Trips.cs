@@ -82,7 +82,7 @@ public sealed partial class ProcurementController
             if (nextTrip is null || !IsActive && now - nextTripAt >= TimeSpan.FromMinutes(1))
             {
                 nextTrip = DecideTrip(configuration.Current.ProcurementRules
-                    .Where(x => x.Enabled && x.ItemId != 0 && !x.LiquidateOnly).DistinctBy(x => x.ItemId).ToArray(), manual: false);
+                    .Where(MayBuy).DistinctBy(x => x.ItemId).ToArray(), manual: false);
                 nextTripAt = now;
             }
             return nextTrip;
@@ -267,7 +267,8 @@ public sealed partial class ProcurementController
             return open;
         var known = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var lines = 0;
-        foreach (var rule in rules)
+        // Slow goods are only ever looked for where one is known to be cheap.
+        foreach (var rule in rules.Where(x => !x.Steady))
             foreach (var quality in new[] { false, true })
             {
                 if (!ResaleStockPolicy.BuyableQuality(rule, quality, configuration.Current.BuyHighQualityOnly))
@@ -301,7 +302,7 @@ public sealed partial class ProcurementController
         var hints = RouteHints();
         var remembered = BargainMemoryPolicy.Fresh(config.RememberedBargains, timeProvider.GetUtcNow(), ScoutKnowledgeLife);
         var everywhere = tripRules.Where(IsScoutBlock).Select(x => x.ItemId).ToArray();
-        var others = surveyTrip ? tripRules.Where(x => !IsScoutBlock(x)).Select(x => x.ItemId).ToArray() : [];
+        var others = surveyTrip ? tripRules.Where(x => !IsScoutBlock(x) && !x.Steady).Select(x => x.ItemId).ToArray() : [];
         var limit = Math.Max(1, config.PriorityItemsPerWorld);
         scoutItems.Clear();
         for (var i = 0; i < ordered.Length; i++)

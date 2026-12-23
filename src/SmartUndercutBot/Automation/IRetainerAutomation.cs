@@ -8,6 +8,8 @@ public interface IRetainerAutomation
     // Twenty sale slots per retainer seen on the last complete pass. Null until one
     // has run, and for doubles that do not track it.
     int? LastKnownSaleSlotCapacity => null;
+    /// <summary>When the last check of every retainer ended. Null until one has.</summary>
+    DateTimeOffset? LastFullCheckAt => null;
     /// <summary>Restore the unattended-recovery attempts, for a Start the user pressed.</summary>
     void ResetRecoveryBudget() { }
     IReadOnlyList<StockExposure> ListedStock { get; }
