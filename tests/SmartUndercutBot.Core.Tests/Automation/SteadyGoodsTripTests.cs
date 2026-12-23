@@ -1,0 +1,217 @@
+using FFXIVClientStructs.FFXIV.Client.Game;
+using SmartUndercutBot.Automation;
+using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
+using SmartUndercutBot.Services;
+using Xunit;
+using Route = SmartUndercutBot.Core.Tests.Automation.ProcurementControllerTests.Route;
+
+namespace SmartUndercutBot.Core.Tests.Automation;
+
+/// <summary>Slow but steady goods on a real trip, and stock the player chose to be rid of.</summary>
+public sealed class SteadyGoodsTripTests
+{
+    private const uint Mount = 7;
+
+    [Fact]
+    public void ASteadyLineIsLookedForOnlyWhereItIsCheapAndOnePieceIsBought()
+    {
+        using var run = Trading();
+        Complete(run);
+
+        Assert.Equal(("Gilgamesh", Mount, 1u), Assert.Single(run.Game.Bought, x => x.Item == Mount));
+        // Home first, for the price it is judged on. Behemoth is visited for the popcorn alone.
+        Assert.Equal(["Gilgamesh", "Siren"], run.Game.Searches.Where(x => x.Item == Mount).Select(x => x.World).Distinct().Order());
+        Assert.Contains(("Behemoth", 1u), run.Game.Searches);
+        Assert.Equal(1u, run.Config.Current.PerItemRules[Mount].CostBasisUnits);
+        Assert.True(run.Controller.Holds(Mount));
+    }
+
+    [Fact]
+    public void BagsFullOfOtherStockDoNotKeepASteadyLineOut()
+    {
+        using var run = Trading();
+        run.Config.Current.ContinueShoppingWhenStocked = true;
+        run.Repricing.LastKnownFreeSaleSlots = 0;
+        run.Repricing.ListedStock = [new(1, true, 20 * 99, 20)];
+        run.Game.Inventory = 30 * 99;
+        Complete(run);
+
+        Assert.Single(run.Game.Bought, x => x.Item == Mount);
+    }
+
+    [Fact]
+    public void ADearerBoardAtHomeDoesNotRaiseWhatIsPaid()
+    {
+        // Siren asks 900,000 today, but the plan counts on 500,000: 420,000 is too much.
+        using var run = Trading(mountPrice: 420_000, homePrice: 900_000);
+        Complete(run);
+        Assert.DoesNotContain(run.Game.Bought, x => x.Item == Mount);
+        Assert.Contains(run.Game.Bought, x => x.Item == 1);
+    }
+
+    [Fact]
+    public void ABoardThatTurnsOutDearerThanRememberedIsLeftAlone()
+    {
+        using var run = Trading();
+        run.Game.LiveProvider = Boards(mountPrice: 450_000, homePrice: 500_000);
+        Complete(run);
+        Assert.Contains(("Gilgamesh", Mount), run.Game.Searches);
+        Assert.DoesNotContain(run.Game.Bought, x => x.Item == Mount);
+    }
+
+    [Fact]
+    public void ASecondPieceIsNotBoughtWhileOneIsListed()
+    {
+        using var run = Trading();
+        run.Repricing.ListedStock = [new(Mount, false, 1, 1, PortfolioTier.Steady)];
+        run.Config.Current.PerItemRules[Mount] = new() { CostBasis = 200_000, CostBasisUnits = 1 };
+        Complete(run);
+        Assert.DoesNotContain(run.Game.Bought, x => x.Item == Mount);
+    }
+
+    [Fact]
+    public void AfterTheLastDayNothingSlowIsBought()
+    {
+        using var run = Trading();
+        run.Config.Current.SteadyGoodsBuyUntil = run.Now.LocalDateTime.Date;
+        Complete(run);
+        Assert.DoesNotContain(run.Game.Searches, x => x.Item == Mount);
+        Assert.Contains(run.Game.Bought, x => x.Item == 1);
+    }
+
+    [Fact]
+    public void OnlyWhatThePluginBoughtIsEverForSale()
+    {
+        using var run = Trading();
+        run.Config.Current.PerItemRules[Mount] = new() { CostBasis = 200_000, CostBasisUnits = 1 };
+        run.Repricing.ListedStock = [new(Mount, false, 1, 1, PortfolioTier.Steady)];
+        Assert.Equal(0u, run.Controller.BoughtUnitsNotListed(Mount));
+        // The player comes by one while playing. It is not the one that is listed.
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 1, false, 1));
+        run.Tick(2);
+        var rule = run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount);
+        Assert.Equal(1u, rule.BagReserveQuantity);
+        Assert.Contains(run.Log.Messages, x => x.Contains("KEPT FOR YOU") && x.Contains("Steady Mount"));
+
+        // The listed one sells. The next full check settles it, and nothing is left to sell.
+        run.Repricing.ListedStock = [];
+        run.Repricing.LastFullCheckAt = run.Now;
+        run.Tick(2);
+        Assert.Equal(0u, run.Config.Current.PerItemRules[Mount].CostBasisUnits);
+        Assert.Equal(0u, run.Controller.BoughtUnitsNotListed(Mount));
+        Assert.Equal(1u, rule.BagReserveQuantity);
+    }
+
+    [Fact]
+    public void APieceFoundRightAfterASaleIsNotTakenForTheOneThatSold()
+    {
+        using var run = Trading();
+        run.Config.Current.PerItemRules[Mount] = new() { CostBasis = 200_000, CostBasisUnits = 1 };
+        run.Repricing.ListedStock = [new(Mount, false, 1, 1, PortfolioTier.Steady)];
+        run.Tick(2);
+        // Sold, seen by a full check, and only then does the player find one.
+        run.Repricing.ListedStock = [];
+        run.Repricing.LastFullCheckAt = run.Now;
+        run.Tick(2);
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, Mount, "Steady Mount", 1, false, 1));
+        run.Tick(2);
+        Assert.Equal(1u, run.Config.Current.ProcurementRules.Single(x => x.ItemId == Mount).BagReserveQuantity);
+        Assert.Equal(0u, run.Controller.BoughtUnitsNotListed(Mount));
+    }
+
+    [Fact]
+    public void AnotherCharactersPieceIsNeverForSale()
+    {
+        using var run = Trading();
+        run.Config.Current.PerItemRules[Mount] = new() { CostBasis = 200_000, CostBasisUnits = 1 };
+        run.Config.Current.PositionCostCharacter = 7;
+        Assert.Equal(1u, run.Controller.BoughtUnitsNotListed(Mount));
+        run.Character = 8;
+        Assert.Equal(0u, run.Controller.BoughtUnitsNotListed(Mount));
+    }
+
+    [Fact]
+    public void StockThePlayerGaveUpOnIsNotBoughtUntilNoneOfItIsLeft()
+    {
+        using var run = Trading();
+        run.Config.Current.PerItemRules[1] = new() { CostBasis = 2_500, CostBasisUnits = 99 };
+        run.Config.Current.TakingTheLoss[Configuration.QualityKey(1, true)] = run.Now;
+        run.Repricing.ListedStock = [new(1, true, 99, 1)];
+        Complete(run);
+        Assert.DoesNotContain(run.Game.Bought, x => x.Item == 1);
+        Assert.Contains(run.Game.Bought, x => x.Item == Mount);
+        Assert.True(run.Config.Current.IsTakingTheLoss(1));
+
+        // The last of it sold. It is an ordinary line again from the next trip on.
+        run.Repricing.ListedStock = [];
+        run.Tick(3_600);
+        Complete(run);
+        Assert.False(run.Config.Current.IsTakingTheLoss(1));
+        Assert.Contains(run.Log.Messages, x => x.Contains("LOSS TAKEN"));
+        Assert.Contains(run.Game.Bought, x => x.Item == 1);
+    }
+
+    [Fact]
+    public void SlowGoodsGetThreeDaysBeforeALossAndTheRestTheUsualTime()
+    {
+        var config = new Configuration { StuckStockRelaxAfterHours = 1, StuckStockMaximumLossPercent = 50m };
+        config.ProcurementRules.Add(new() { ItemId = Mount, Steady = true });
+        Assert.Equal(TimeSpan.FromHours(72), config.StuckStockPolicyFor(Mount)!.RelaxAfter);
+        Assert.Equal(TimeSpan.FromHours(1), config.StuckStockPolicyFor(1)!.RelaxAfter);
+        Assert.Equal(50m, config.StuckStockPolicyFor(Mount)!.MaximumLossPercent);
+        config.StuckStockRelaxAfterHours = 100;
+        Assert.Equal(TimeSpan.FromHours(100), config.StuckStockPolicyFor(Mount)!.RelaxAfter);
+        config.ListStuckStockAtBreakEven = false;
+        Assert.Null(config.StuckStockPolicyFor(Mount));
+    }
+
+    private static Func<string, uint, IReadOnlyList<LivePurchaseListing>> Boards(uint mountPrice, uint homePrice) => (world, item) =>
+        (world, item) switch
+        {
+            ("Siren", Mount) => [new(0, item, 71, 81, homePrice, 1, false, 0)],
+            ("Gilgamesh", Mount) => [new(0, item, 70, 80, mountPrice, 1, false, mountPrice / 20), new(1, item, 72, 82, mountPrice, 1, false, mountPrice / 20)],
+            ("Siren", 1) => [new(0, item, 11, 21, 2_000, 99, true, 0)],
+            ("Gilgamesh" or "Behemoth", 1) => [new(0, item, 10, 20, 1_000, 99, true, 4_950)],
+            _ => [],
+        };
+
+    private static Route Trading(uint mountPrice = 200_000, uint homePrice = 500_000)
+    {
+        var memory = new PriceMemory();
+        var run = new Route(priority: true, memory: memory);
+        var config = run.Config.Current;
+        config.TargetedTripsEnabled = true;
+        config.LastFullCircuitAt = run.Now.AddHours(-1);
+        config.SteadyGoodsBuyUntil = null;
+        config.ProcurementRules.Add(new()
+        {
+            ItemId = Mount, ItemName = "Steady Mount", Steady = true, PlanPrice = 500_000, PlanPriceAt = run.Now, TargetStackSize = 1,
+            MaximumSaleSlots = 1, MinimumWeeklyUnitsSold = 0, ListByValue = true, ListFromBags = true, TourPriority = 5,
+        });
+        run.Game.AutomaticWorldArrival = run.Game.AutomaticPurchaseConfirmation = true;
+        run.Game.Gil = 5_000_000;
+        run.Game.LiveProvider = Boards(mountPrice, homePrice);
+        run.Game.DemandMarkets =
+        [
+            new(1, "Popcorn", [new(1, 11, 21, "Siren", 2, 2_000, 99, true)],
+                Enumerable.Range(1, 3).Select(i => new ProcurementSale(2_000, 233, true, run.Now.AddDays(-i))).ToArray()),
+            new(Mount, "Steady Mount", [new(Mount, 71, 81, "Siren", 2, homePrice, 1, false)],
+                Enumerable.Range(1, 6).Select(i => new ProcurementSale(500_000, 1, false, run.Now.AddDays(-i))).ToArray()),
+        ];
+        foreach (var world in new[] { "Gilgamesh", "Behemoth" })
+            memory.RecordWorld(new WorldPriceSnapshot(world, 1, true, PriceSource.Universalis, run.Now, 1, 99, [new RememberedListing(1, 1, 1_000, 99)]));
+        memory.RecordHome(new HomeMarketSnapshot(1, true, PriceSource.Universalis, run.Now, 2_000, 5, 495, 100m, 3m, 2_000, 99));
+        memory.RecordWorld(new WorldPriceSnapshot("Gilgamesh", Mount, false, PriceSource.Universalis, run.Now, 1, 2,
+            [new RememberedListing(70, 80, mountPrice, 1), new RememberedListing(72, 82, mountPrice, 1)]));
+        memory.RecordHome(new HomeMarketSnapshot(Mount, false, PriceSource.Universalis, run.Now, homePrice, 1, 1, 1m, 1m, 500_000, 1));
+        return run;
+    }
+
+    private static void Complete(Route run)
+    {
+        run.Controller.RunNow();
+        for (var i = 0; i < 3000 && run.Controller.IsActive; i++) run.Tick(2);
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+    }
+}
