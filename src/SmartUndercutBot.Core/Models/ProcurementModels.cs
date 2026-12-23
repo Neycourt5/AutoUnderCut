@@ -25,8 +25,12 @@ public sealed record PortfolioGates(
     decimal PreferredTargetPercent = 75m,
     decimal OpportunisticMaximumPercent = 10m,
     uint MinimumProfitPerSaleSlot = 0,
-    // The part of the gil of a trip, and of all listings, that slow but steady goods may take.
-    decimal SteadyMaximumPercent = 0m)
+    // The part that slow but steady goods may take: of the gil of a trip, of everything put into
+    // the trade, and of all listings.
+    decimal SteadyMaximumPercent = 0m,
+    // What the stock held now cost, all of it and the steady goods among it.
+    ulong StockCost = 0,
+    ulong SteadyCost = 0)
 {
     /// <summary>The shipped portfolio shape. Configuration supplies the live values.</summary>
     public static PortfolioGates Default { get; } = new();

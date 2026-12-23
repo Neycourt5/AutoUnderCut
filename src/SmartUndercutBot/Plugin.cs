@@ -182,7 +182,8 @@ public sealed class Plugin : IDalamudPlugin
                 () => worldDirectory.ShoppingRegions(HomeWorldName(), procurement.CrossRegionShoppingActive),
                 mayChangeLines: () => PlayerState.IsLoaded && !procurement.IsActive,
                 isHeld: procurement.Holds,
-                automationLog));
+                automationLog,
+                gilForATrip: () => procurement.SteadyGilForATrip));
             retainerSales = cleanup.Track(new RetainerSaleService(
                 ChatGui,
                 configuration,

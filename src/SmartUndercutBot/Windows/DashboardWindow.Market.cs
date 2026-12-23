@@ -141,13 +141,14 @@ public sealed partial class DashboardWindow
         {
             var offers = steadyGoods.Offers.ToDictionary(x => (x.Good.ItemId, x.Good.IsHighQuality));
             var rules = config.ProcurementRules.DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId);
-            steadyTable.Fill(steadyGoods.Goods.Select(x => SteadyRow(x, offers.GetValueOrDefault((x.ItemId, x.IsHighQuality)), rules.GetValueOrDefault(x.ItemId))));
+            var gil = procurement.SteadyGilForATrip;
+            steadyTable.Fill(steadyGoods.Goods.Select(x => SteadyRow(x, offers.GetValueOrDefault((x.ItemId, x.IsHighQuality)), rules.GetValueOrDefault(x.ItemId), gil)));
         }
         steadyTable.Draw(steadyGoods.LookedAt is null ? "The first look takes some minutes." : "Nothing held its price well enough.",
             height: steadyTable.Count == 0 ? 0 : MathF.Max(200 * Ui.Scale, ImGui.GetContentRegionAvail().Y));
     }
 
-    private Cell[] SteadyRow(SteadyGood good, SteadyOffer? offer, ProcurementRule? rule) =>
+    private Cell[] SteadyRow(SteadyGood good, SteadyOffer? offer, ProcurementRule? rule, decimal gil) =>
     [
         Ui.Item(good.ItemName, good.IsHighQuality),
         good.Category,
@@ -162,6 +163,8 @@ public sealed partial class DashboardWindow
             { Steady: false } => new("Your line", null, Ui.Muted, "On your own list, under your own limits."),
             { Enabled: false } => new("Off", null, Ui.Muted, "Switched off under Settings > Items."),
             _ when procurement.Holds(good.ItemId) => new("Held", null, Ui.Good, "One is on sale or waiting for a slot. No second one is bought before it sells."),
+            { LiquidateOnly: false } when offer is not null && offer.CostOfOne(configuration.Current.Fees) > gil => new("Too costly", null, Ui.Muted,
+                $"One costs more than the {gil:N0} gil steady sellers may take on the next trip. That grows with your gil."),
             { LiquidateOnly: false } when offer is not null => new("Looked for", null, null, "Trips look for it where it is cheap."),
             _ => new("Too dear", null, Ui.Muted, "Steady, but nowhere cheap enough to buy right now."),
         },

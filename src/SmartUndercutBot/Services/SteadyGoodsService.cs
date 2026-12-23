@@ -43,6 +43,7 @@ public sealed class SteadyGoodsService : IDisposable
     private readonly Func<IReadOnlyList<string>> regions;
     private readonly Func<bool> mayChangeLines;
     private readonly Func<uint, bool> isHeld;
+    private readonly Func<decimal>? gilForATrip;
     private readonly AutomationLog log;
     private readonly TimeProvider time;
     private readonly Func<TimeSpan, CancellationToken, Task> pause;
@@ -71,7 +72,8 @@ public sealed class SteadyGoodsService : IDisposable
         Func<uint, bool> isHeld,
         AutomationLog log,
         TimeProvider? timeProvider = null,
-        Func<TimeSpan, CancellationToken, Task>? pause = null)
+        Func<TimeSpan, CancellationToken, Task>? pause = null,
+        Func<decimal>? gilForATrip = null)
     {
         this.source = source;
         this.configuration = configuration;
@@ -82,6 +84,7 @@ public sealed class SteadyGoodsService : IDisposable
         this.regions = regions;
         this.mayChangeLines = mayChangeLines;
         this.isHeld = isHeld;
+        this.gilForATrip = gilForATrip;
         this.log = log;
         time = timeProvider ?? TimeProvider.System;
         this.pause = pause ?? ((wait, token) => Task.Delay(wait, time, token));
@@ -118,7 +121,7 @@ public sealed class SteadyGoodsService : IDisposable
         var request = new Request(home, config.BuyHighQualityOnly, config.Fees, config.ProcurementCaptureSharePercent / 100m,
             Math.Max(config.ProcurementMinimumRoiPercent, config.ProcurementAbsoluteMinimumRoiPercent),
             Math.Max(Math.Min(config.ProcurementFastMoverRoiPercent, config.ProcurementMinimumRoiPercent), config.ProcurementAbsoluteMinimumRoiPercent),
-            SteadyGoodsPolicy.MinimumGilPerDay(config.ProcurementMinimumProfitPerSaleSlot),
+            SteadyGoodsPolicy.MinimumGilPerDay(config.ProcurementMinimumProfitPerSaleSlot), gilForATrip?.Invoke() ?? decimal.MaxValue,
             config.ProcurementRules.Where(x => x.ItemId != 0 && !x.Steady).Select(x => x.ItemId).Concat(config.DismissedDiscoveries).ToHashSet(),
             regions().Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         nextOffers = now + OfferInterval;
@@ -129,7 +132,7 @@ public sealed class SteadyGoodsService : IDisposable
     }
 
     private sealed record Request(string Home, bool HighQualityOnly, FeeModel Fees, decimal Share, decimal Margin,
-        decimal FoodMargin, decimal LeastPerDay, IReadOnlySet<uint> NotThese, IReadOnlyList<string> Regions);
+        decimal FoodMargin, decimal LeastPerDay, decimal Gil, IReadOnlySet<uint> NotThese, IReadOnlyList<string> Regions);
 
     private async Task RunAsync(Request request, bool look, CancellationToken token)
     {
@@ -252,7 +255,8 @@ public sealed class SteadyGoodsService : IDisposable
                 return new SteadyOffer(x, at.PricePerUnit, at.WorldName, SteadyGoodsPolicy.GilPerDay(x, at.PricePerUnit, request.Fees,
                     x.IsFoodOrMedicine ? request.FoodMargin : request.Margin, request.Share));
             }).Where(x => x.GilPerDay > 0 && x.GilPerDay >= request.LeastPerDay)
-            .OrderByDescending(x => x.GilPerDay).Take(MaximumLines).ToArray();
+            // What there is not enough gil for would only take the place of what could be bought.
+            .OrderByDescending(x => x.CostOfOne(request.Fees) <= request.Gil).ThenByDescending(x => x.GilPerDay).Take(MaximumLines).ToArray();
         lock (sync)
             found = offers;
         Status = $"{goods.Length:N0} steady goods known, {offers.Length:N0} of them cheap enough somewhere now.";

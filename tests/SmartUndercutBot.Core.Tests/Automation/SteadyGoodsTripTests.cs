@@ -40,6 +40,25 @@ public sealed class SteadyGoodsTripTests
         Assert.Single(run.Game.Bought, x => x.Item == Mount);
     }
 
+    [Theory]
+    [InlineData(1_000_000u, 1)]
+    // 5,000,000 gil and this piece: a quarter of it all is less than the piece cost.
+    [InlineData(1_700_000u, 0)]
+    public void OneTripAfterAnotherLeavesThreeQuartersToTheOtherGoods(uint paid, int bought)
+    {
+        const uint held = 98;
+        using var run = Trading();
+        run.Config.Current.ProcurementRules.Add(new() { ItemId = held, ItemName = "Held Mount", Steady = true, LiquidateOnly = true, TargetStackSize = 1 });
+        run.Config.Current.PerItemRules[held] = new() { CostBasis = paid, CostBasisUnits = 1 };
+        run.Repricing.ListedStock = [new(held, false, 1, 1)];
+        var gates = run.Config.Current.PortfolioGates;
+        Assert.Equal(((ulong)paid, (ulong)paid), (gates.StockCost, gates.SteadyCost));
+
+        Complete(run);
+        Assert.Equal(bought, run.Game.Bought.Count(x => x.Item == Mount));
+        Assert.Contains(run.Game.Bought, x => x.Item == 1);
+    }
+
     [Fact]
     public void ADearerBoardAtHomeDoesNotRaiseWhatIsPaid()
     {

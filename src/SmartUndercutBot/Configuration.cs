@@ -394,9 +394,24 @@ public sealed class Configuration : IPluginConfiguration
         QuickSaleDays: ProcurementQuickSaleDays);
 
     [IgnoreDataMember]
-    public PortfolioGates PortfolioGates => new(
-        PreferredPortfolioTargetPercent, OpportunisticPortfolioMaximumPercent, ProcurementMinimumProfitPerSaleSlot,
-        SteadyGoodsEnabled ? SteadyGoodsMaximumPercent : 0m);
+    public PortfolioGates PortfolioGates
+    {
+        get
+        {
+            ulong all = 0, steady = 0;
+            foreach (var (item, rule) in PerItemRules)
+            {
+                if (rule is not { CostBasis: > 0, CostBasisUnits: > 0 })
+                    continue;
+                var cost = (ulong)rule.CostBasis * rule.CostBasisUnits;
+                all += cost;
+                if (ProcurementRules.Any(x => x.Steady && x.ItemId == item))
+                    steady += cost;
+            }
+            return new(PreferredPortfolioTargetPercent, OpportunisticPortfolioMaximumPercent, ProcurementMinimumProfitPerSaleSlot,
+                SteadyGoodsEnabled ? SteadyGoodsMaximumPercent : 0m, all, steady);
+        }
+    }
 
     [IgnoreDataMember]
     public bool KeepsRetainersStocked => AutomationEnabled && ProcessAllRetainers && RepeatBellRuns &&

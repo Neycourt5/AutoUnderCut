@@ -328,7 +328,8 @@ public sealed partial class DashboardWindow
             static x => x.SteadyGoodsEnabled, static (x, v) => x.SteadyGoodsEnabled = v);
         if (configuration.Current.SteadyGoodsEnabled)
         {
-            Percent("Most they may take", "Of your gil, and of your sale slots. At 25% that is 15 listings with three retainers. The rest stays with the busy lines.",
+            Percent("Most they may take", "Of a trip's gil, of all you have put into stock and gil together, and of your sale slots. At 25% that is 15 listings " +
+                "with three retainers. The rest stays with the busy lines.",
                 0, 100, static x => x.SteadyGoodsMaximumPercent, static (x, v) => x.SteadyGoodsMaximumPercent = v);
             Day("Bought until", "They take days to sell, so buying stops three weeks before the next expansion, when many prices fall. What you hold then is sold off. " +
                 "Type it as 2027-02-02. Empty: no such day.", static x => x.SteadyGoodsBuyUntil, static (x, v) => x.SteadyGoodsBuyUntil = v);

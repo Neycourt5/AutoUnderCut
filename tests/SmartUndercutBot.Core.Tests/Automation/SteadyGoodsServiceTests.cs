@@ -18,6 +18,7 @@ public sealed class SteadyGoodsServiceTests : IDisposable
     private readonly Market market;
     private readonly HashSet<uint> held = [];
     private bool onATrip;
+    private decimal gil = 1_000_000;
 
     public SteadyGoodsServiceTests()
     {
@@ -123,6 +124,21 @@ public sealed class SteadyGoodsServiceTests : IDisposable
         // Thirty portions at a time, and bought in lots of up to a full stack.
         Assert.Equal((30, 99, false), (rules[Dish].ListingStackSize, rules[Dish].TargetStackSize, rules[Dish].IsSoldSingly()));
         Assert.Equal((1, 1, true), (rules[Mount].ListingStackSize, rules[Mount].TargetStackSize, rules[Mount].IsSoldSingly()));
+    }
+
+    [Fact]
+    public async Task WhatThereIsNoGilForComesLast()
+    {
+        // The mount earns more a day, but one costs 210,000 and thirty portions of the dish 63,000.
+        market.CheapestDish = 2_000;
+        using var service = Service();
+        await Run(service);
+        Assert.Equal([Mount, Dish], service.Offers.Select(x => x.Good.ItemId));
+
+        gil = 100_000;
+        clock.Advance(TimeSpan.FromMinutes(61));
+        await Run(service);
+        Assert.Equal([Dish, Mount], service.Offers.Select(x => x.Good.ItemId));
     }
 
     [Fact]
@@ -276,7 +292,7 @@ public sealed class SteadyGoodsServiceTests : IDisposable
             Dish => new(id, "Steady Dish", true, true, true, 999, "Meals"),
             Stone => new(id, ResaleStockPolicy.TomeMaterialNames[0], true, false, false, 999, "Reagents"),
             _ => null,
-        }, id => id == 63 ? "Gilgamesh" : null, () => ["North-America"], () => !onATrip, held.Contains, log, clock, (_, _) => Task.CompletedTask);
+        }, id => id == 63 ? "Gilgamesh" : null, () => ["North-America"], () => !onATrip, held.Contains, log, clock, (_, _) => Task.CompletedTask, () => gil);
 
     private static async Task Run(SteadyGoodsService service)
     {

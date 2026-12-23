@@ -271,6 +271,25 @@ public sealed class SteadyGoodsTests
     }
 
     [Fact]
+    public void WhatSteadyGoodsHoldCountsTowardsTheirQuarter()
+    {
+        var markets = Enumerable.Range(1, 30).Select(i => Market((uint)i, 300_000)).ToArray();
+        var rules = markets.Select(x => Rule(x.ItemId)).ToArray();
+        int Bought(uint gil, ulong stock, ulong steady) =>
+            Plan(markets, rules, gil, gates: Gates with { StockCost = stock, SteadyCost = steady }).Orders.Count;
+
+        Assert.Equal(3, Bought(4_000_000, 0, 0));
+        // The same money a trip later: those three are the quarter, and nothing more goes in.
+        Assert.Equal(0, Bought(4_000_000 - 945_000, 945_000, 945_000));
+        // Other stock is part of the whole as well, but one trip never puts in more than a quarter of its gil.
+        Assert.Equal(2, Bought(4_000_000 - 945_000, 8_945_000, 945_000));
+        Assert.Equal(0, Bought(4_000_000, 8_000_000, 3_000_000));
+        Assert.Equal(0m, SteadyGoodsPolicy.GilLeft(1_000_000, Gates with { StockCost = 5_000_000, SteadyCost = 5_000_000 }));
+        Assert.Equal(250_000m, SteadyGoodsPolicy.GilLeft(1_000_000, Gates));
+        Assert.Equal(0m, SteadyGoodsPolicy.GilLeft(1_000_000, Gates with { SteadyMaximumPercent = 0m }));
+    }
+
+    [Fact]
     public void SteadyGoodsNeitherNeedNorUseTheAllowanceOfOtherStock()
     {
         var dye = new ProcurementRule { ItemId = 9, ItemName = "Dye", TargetStackSize = 99, MaximumSaleSlots = 3, MinimumWeeklyUnitsSold = 1 };

@@ -430,7 +430,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         ulong spent = 0, profit = 0, opportunisticSpent = 0;
         ulong nonPreferredSpent = 0, steadySpent = 0;
         var steadySlots = tierSlots.GetValueOrDefault(PortfolioTier.Steady);
-        var steadyCapital = budget * Math.Clamp(context.Gates.SteadyMaximumPercent, 0m, 100m) / 100m;
+        var steadyCapital = SteadyGoodsPolicy.GilLeft(budget, context.Gates);
         var nonPreferredSlots = 0;
         // Two different limits. A lot takes a bag slot, and it fills as many retainer
         // listings as its units make: a 99-lot of popcorn sold in fifties fills two,
@@ -499,7 +499,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     {
                         if (explain)
                             notes.Add(Describe(lot.AsScored(), false,
-                                $"steady goods may take {steadyCapital:N0} gil on this trip, and {steadySpent:N0} is planned"));
+                                $"steady goods may take {steadyCapital:N0} gil more, and {steadySpent:N0} of it is planned"));
                         continue;
                     }
                 }

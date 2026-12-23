@@ -2932,6 +2932,13 @@ public sealed partial class ProcurementController : IDisposable
             configuration.Current.ReinvestAvailableGil, configuration.Current.ProcurementBudget, newTrip ? 0 : gilSpent)
         : NonPreferredSpendableGil(newTrip);
 
+    /// <summary>
+    /// The most steady goods may take on the next trip. A trip waits for a set amount of gil, so
+    /// having less than that right now says nothing about it.
+    /// </summary>
+    public decimal SteadyGilForATrip => SteadyGoodsPolicy.GilLeft(
+        Math.Max(SpendableGil(newTrip: true), configuration.Current.ShoppingTripMinimumGil), configuration.Current.PortfolioGates);
+
     private uint NonPreferredSpendableGil(bool newTrip = false)
     {
         var config = configuration.Current;

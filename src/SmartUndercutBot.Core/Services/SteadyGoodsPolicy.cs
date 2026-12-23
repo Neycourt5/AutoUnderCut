@@ -23,7 +23,11 @@ public sealed record SteadyGood(
     SteadyMarket Market, DateTimeOffset JudgedAt);
 
 /// <summary>A steady market and the cheapest offer elsewhere. It pays when a day of it is worth anything.</summary>
-public sealed record SteadyOffer(SteadyGood Good, uint CheapestPrice, string World, decimal GilPerDay);
+public sealed record SteadyOffer(SteadyGood Good, uint CheapestPrice, string World, decimal GilPerDay)
+{
+    /// <summary>What filling one listing at that price takes.</summary>
+    public decimal CostOfOne(FeeModel fees) => fees.LandedCost(CheapestPrice, (uint)Math.Max(1, Good.Market.ListingUnits));
+}
 
 /// <param name="Reason">Why it is not steady enough. Null when it is.</param>
 public sealed record SteadyVerdict(SteadyMarket? Market, string? Reason)
@@ -147,6 +151,18 @@ public static class SteadyGoodsPolicy
     /// </summary>
     public static decimal MinimumGilPerDay(uint minimumProfitPerLot) =>
         minimumProfitPerLot / InventoryCoveragePolicy.FirstLotMaximumDays;
+
+    /// <summary>
+    /// The gil steady goods may still take: their part of what is at hand, and with what they hold
+    /// already no more than that part of everything in the trade. The first alone would let one
+    /// trip after another move most of the gil into goods that take days to sell.
+    /// </summary>
+    public static decimal GilLeft(ulong gil, PortfolioGates gates)
+    {
+        ArgumentNullException.ThrowIfNull(gates);
+        var part = Math.Clamp(gates.SteadyMaximumPercent, 0m, 100m) / 100m;
+        return Math.Max(0m, Math.Min(gil * part, ((decimal)gil + gates.StockCost) * part - gates.SteadyCost));
+    }
 
     /// <summary>
     /// How many listings' worth to hold at once, on sale and in the bags: one, and one to follow
