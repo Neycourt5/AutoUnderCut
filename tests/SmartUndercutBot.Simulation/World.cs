@@ -475,7 +475,7 @@ internal sealed class World
                 var shares = supply.Lately is { } lately && changes[picked] < asBefore ? lately : supply.Shares;
                 // Nine in ten ask what the others on that world ask.
                 var mood = Luck.Uniform(Luck.Mix(key ^ 2)) < 0.9 ? Luck.Uniform(Lasting(61, i, world, day)) : Luck.Uniform(Luck.Mix(key ^ 3));
-                var asked = (uint)Math.Max(1, Math.Round(price[s] * (shares is null ? UsualShare(mood) : Along(shares, mood))));
+                var asked = (uint)Math.Max(1, Math.Round(price[s] * (shares is null ? UsualShare(mood) : Supply.Along(shares, mood))));
                 var at = (s + Luck.Uniform(Luck.Mix(key ^ 7))) * StepMinutes;
                 var count = SellersLots.Draw(Luck.Uniform(Luck.Mix(key ^ 8)));
                 for (var k = 0; k < count; k++)
@@ -529,16 +529,6 @@ internal sealed class World
             if ((left -= parts[k]) < 0)
                 return k;
         return parts.Length - 1;
-    }
-
-    /// <summary>A price share this far along the measured ones.</summary>
-    internal static double Along(double[] shares, double uniform)
-    {
-        double[] at = [0, .10, .25, .50, .75, 1];
-        var k = 1;
-        while (k < at.Length - 1 && uniform > at[k])
-            k++;
-        return shares[k - 1] + (shares[k] - shares[k - 1]) * (uniform - at[k - 1]) / (at[k] - at[k - 1]);
     }
 
     /// <summary>What sold in the weeks before the markets start, ending at this price.</summary>

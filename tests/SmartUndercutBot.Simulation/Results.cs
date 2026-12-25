@@ -50,6 +50,7 @@ internal sealed class Results(World world, Scenario scenario)
     public IReadOnlyDictionary<string, double> Figures { get; private set; } = new Dictionary<string, double>();
 
     public IReadOnlyList<TripRecord> Trips => trips;
+    public string[] Names => world.Names;
 
     /// <summary>The most listings up at any moment, together and of one item.</summary>
     public int MostListings { get; private set; }

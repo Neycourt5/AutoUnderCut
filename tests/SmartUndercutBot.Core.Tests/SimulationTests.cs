@@ -13,11 +13,17 @@ public sealed class SimulationTests
         new[] { "Popcorn", "Strength", "Dexterity", "Mind", "Intelligence", "Potage", "Spectrum", "Command Materia", "Jet Black", "Eye Materia XII", "Guile Materia XI" }
             .Any(x.Name.Contains)).ToArray();
 
+    /// <summary>Food, potions and what else the player held on 24 December, a few slow goods among it.</summary>
+    private static readonly LineSpec[] TradedInDecember =
+        [.. December.Lines, .. December.Slow.Where(x => Scenario.WithEurope[0].Stock.Any(y => x.Name.Contains(y.Line, StringComparison.Ordinal))).Take(20)];
+
     private static Scenario Named(string key, double days) => Scenario.All.First(x => x.Key == key) with { Days = days };
+
+    private static LineSpec[] LinesOf(Scenario scenario) => scenario.Europe > 0 ? TradedInDecember : Traded;
 
     private static Trader Run(Scenario scenario, ulong seed = 1, Settings? settings = null, LineSpec[]? lines = null)
     {
-        var trader = new Trader(scenario, new World(scenario, lines ?? Traded, seed), settings ?? new(), seed);
+        var trader = new Trader(scenario, new World(scenario, lines ?? LinesOf(scenario), seed), settings ?? scenario.Settings, seed);
         trader.Run();
         return trader;
     }
@@ -35,22 +41,24 @@ public sealed class SimulationTests
     [InlineData("crash")]
     [InlineData("failed-trips")]
     [InlineData("full-retainers")]
+    [InlineData("books")]
     public void EveryGilAndEveryUnitIsAccountedFor(string key)
     {
         var scenario = Named(key, 2);
         var trader = Run(scenario);
+        var lines = LinesOf(scenario);
         var figures = trader.Results.Figures;
         var soldFor = trader.OwnSales.SelectMany(x => x).Sum(x => (long)x.Price * x.Units);
         Assert.Equal(soldFor, figures["Revenue"]);
 
         // The fee is rounded down on every sale.
-        var received = trader.OwnSales.SelectMany(x => x).Sum(x => (long)x.Price * x.Units - (long)Math.Floor((long)x.Price * x.Units * 0.03m));
+        var received = trader.OwnSales.SelectMany(x => x).Sum(x => (long)x.Price * x.Units - (long)Math.Floor((long)x.Price * x.Units * scenario.SellerFeePercent / 100));
         Assert.Equal(scenario.Gil + received - (long)figures["Spent on stock"], trader.Gil);
 
-        for (var line = 0; line < Traded.Length; line++)
+        for (var line = 0; line < lines.Length; line++)
         {
-            var opening = scenario.Stock.Where(x => Traded[line].Name.Contains(x.Line, StringComparison.Ordinal) &&
-                Array.FindIndex(Traded, y => y.Name.Contains(x.Line, StringComparison.Ordinal)) == line).Sum(x => x.Listings * x.UnitsEach + x.InBags);
+            var opening = scenario.Stock.Where(x => lines[line].Name.Contains(x.Line, StringComparison.Ordinal) &&
+                Array.FindIndex(lines, y => y.Name.Contains(x.Line, StringComparison.Ordinal)) == line).Sum(x => x.Listings * x.UnitsEach + x.InBags);
             var bought = trader.World.AllOffers().Where(x => x.Line == line && !double.IsPositiveInfinity(x.Offer.BoughtAt)).Sum(x => x.Offer.Units);
             var sold = trader.OwnSales[line].Sum(x => x.Units);
             Assert.Equal(opening + bought - sold, trader.Positions[line].Units);
@@ -130,6 +138,93 @@ public sealed class SimulationTests
         IEnumerable<(int, int, uint, uint, double)> Lots(World of) => of.AllOffers().Where(x => x.Line < Traded.Length)
             .Select(x => (x.Line, x.World, x.Offer.Price, x.Offer.Units, x.Offer.Appears));
         Assert.Equal(Lots(Run(scenario, settings: new() { SteadyPercent = 0 }).World), Lots(world));
+    }
+
+    [Fact]
+    public void EuropesCheapStockStandsManyLotsDeepOnAFewWorlds()
+    {
+        var popcorn = December.Lines.Where(x => x.Name.Contains("Popcorn", StringComparison.Ordinal)).ToArray();
+        var boards = Enumerable.Range(1, 20).Select(seed =>
+        {
+            var world = new World(Named("snapshot", 1), popcorn, (ulong)seed);
+            return Enumerable.Range(0, world.Names.Length).Where(World.IsEuropean)
+                .Select(x => world.OffersAt(0, x, World.Start).Count(y => y.Price < popcorn[0].Price * .79)).Where(x => x > 0).ToArray();
+        }).ToArray();
+        Assert.InRange(boards.Average(x => x.Length), 2, 8);
+        Assert.InRange(boards.Average(x => x.DefaultIfEmpty().Max()), 8, 40);
+    }
+
+    [Fact]
+    public void HowMuchEuropeOffersChangesNothingInNorthAmerica()
+    {
+        IEnumerable<(int, int, long, uint, uint, double, double)> Lots(string key, bool europe) => new World(Named(key, 2), [.. December.Lines.Take(12)], 1).AllOffers()
+            .Where(x => World.IsEuropean(x.World) == europe)
+            .Select(x => (x.Line, x.World, x.Offer.Id, x.Offer.Price, x.Offer.Units, x.Offer.Appears, x.Offer.Vanishes));
+        Assert.Equal(Lots("snapshot", europe: false), Lots("lean-europe", europe: false));
+        Assert.True(Lots("snapshot", europe: true).Count() > 3 * Lots("lean-europe", europe: true).Count());
+        Assert.Equal(32, new World(Named("ordinary", 1), Traded, 1).Names.Length);
+    }
+
+    [Fact]
+    public void ThePlayersStateOfChristmasEveIsWhereItStarts()
+    {
+        var trader = Run(Named("snapshot", 0));
+        Assert.Equal(290_607, trader.Gil);
+        Assert.Equal((60, 1), (trader.SaleSlots, trader.FreeSaleSlots));
+        Assert.Equal((9, 4_359u), (trader.Listings.Count(x => x.Line == 0), trader.Positions[0].InBags));
+        // What was sold before the start is known to it, and part of no result.
+        Assert.Equal(26, trader.SoldBefore[0]!.Sales);
+        Assert.Equal(0, trader.Results.Figures["Revenue"]);
+    }
+
+    [Fact]
+    public void OneOpenSlotSendsItShoppingOnlyUnderTheOldRules()
+    {
+        // The one open slot takes a listing out of the bags, so there is enough stock. The old
+        // rule looked at the slot alone, and thousands of popcorn were bought on top of the rest.
+        var scenario = Named("snapshot", 0);
+        Assert.False(Run(scenario).HasAmpleStock);
+        Assert.True(Run(scenario, settings: scenario.Settings.With("EnoughFillsOpenSlots=true")).HasAmpleStock);
+    }
+
+    [Fact]
+    public void MoreOfOneItemThanUsualOnlyGoesWhereASlotWouldStayEmpty()
+    {
+        var scenario = Named("concentrated", 1);
+        Assert.Equal(9, Run(scenario).Results.MostOfOneItem);
+        var filled = Run(scenario, settings: scenario.Settings.With("MostListingsToFillSlots=20").With("SlotsKeptForWholeListings=0"));
+        Assert.InRange(filled.Results.MostOfOneItem, 10, 20);
+        Assert.True(filled.Results.Figures["Open slots at home"] < Run(scenario).Results.Figures["Open slots at home"]);
+    }
+
+    [Fact]
+    public void OldAndNewRulesMeetTheSameMarkets()
+    {
+        // The settings this version ships with are the old rules, under their one name.
+        Assert.Equal(new Settings(), new Settings().With("Rules=old"));
+        var scenario = Named("rich", 0.5);
+        var changed = scenario.Settings.With("EnoughFillsOpenSlots=true").With("StockedTripProfit=100000").With("CoverageDays=1.5");
+        IEnumerable<(int, int, long, uint, uint, double)> Lots(Trader trader) => trader.World.AllOffers()
+            .Select(x => (x.Line, x.World, x.Offer.Id, x.Offer.Price, x.Offer.Units, x.Offer.Appears));
+        var (before, after) = (Run(scenario), Run(scenario, settings: changed));
+        Assert.Equal(Lots(before), Lots(after));
+        Assert.NotEqual(before.Results.Figures["Spent on stock"], after.Results.Figures["Spent on stock"]);
+    }
+
+    [Fact]
+    public void TheFiguresOfTheTradingAddUp()
+    {
+        var trader = Run(Named("books", 1));
+        var (figures, trips) = (trader.Results.Figures, trader.Results.Trips);
+        Assert.Equal(figures["Spent on stock"], trips.Sum(x => x.Bought.Sum(y => (double)y.Gil)));
+        Assert.NotEmpty(trips);
+        Assert.Equal(figures["Spent a day"], figures["Spent on stock"], 3);
+        Assert.Equal(figures["Lots a trip"] * trips.Count, figures["Lots bought"], 3);
+        Assert.Equal(figures["Popcorn: units sold a day"], trader.OwnSales[0].Sum(x => (double)x.Units), 3);
+        Assert.InRange(figures["Lowest gil"], 0, figures["Average gil"]);
+        Assert.InRange(figures["Units in the bags that may not be listed"], 0, figures["Units in the bags"]);
+        Assert.InRange(figures["Share of time at home with every slot in use"], 0, 1);
+        Assert.All(trips, x => Assert.InRange(x.OpenSlots, 0, trader.SaleSlots));
     }
 
     [Fact]

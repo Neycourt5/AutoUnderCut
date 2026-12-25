@@ -9,7 +9,7 @@ using SmartUndercutBot.Simulation;
 // game [--seeds 8]      the two days its books cover, beside what comes out here
 // supply [--seeds 8]    what the other worlds hold, line by line, beside what was measured
 // board [--seeds 8]     how fast listings sell by their place on the home board
-// why, lines [--only key] [--seeds n]     what was passed over, and where the money comes from
+// why, lines, trips [--only key] [--seeds n]     what was passed over, where the money comes from, and every trip of the last seed
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 // The game may be running beside this. It gets out of the way, and uses one core unless told otherwise.
 System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.Idle;
@@ -49,8 +49,11 @@ switch (args.FirstOrDefault())
     case "lines":
         ByLine(Few("ordinary"));
         return;
+    case "trips":
+        Trips(Few("snapshot"));
+        return;
     default:
-        Console.WriteLine("run <file> | versus <name> | compare <before> <after> | game | supply | board | why | lines");
+        Console.WriteLine("run <file> | versus <name> | compare <before> <after> | game | supply | board | why | lines | trips");
         return;
 }
 
@@ -105,6 +108,16 @@ bool Play((string File, string[] Changes)[] sides)
     return (scenario, runs);
 }
 
+// One run as a log would show it.
+static void Trips((Scenario Scenario, Results[] Runs) played)
+{
+    var run = played.Runs[^1];
+    Console.WriteLine($"{played.Scenario.Title}, seed {played.Runs.Length} ({Decisions.Version}): hour, minutes, worlds read, open slots, gil left; lots of a line on a world with their margins");
+    foreach (var trip in run.Trips)
+        Console.WriteLine($"{(trip.Left - World.Start) / 60,6:N1} h {trip.Minutes,3:N0} min {trip.Read.Count,2} worlds {trip.OpenSlots,2} open{(trip.Stocked ? ", stocked" : "")} {trip.GilLeft,10:N0} left; " +
+            string.Join("; ", trip.Bought.GroupBy(x => (x.Line, x.World)).Select(x => $"{x.Count()} {run.Lines[x.Key.Line].Short} {run.Names[x.Key.World]} {x.Min(y => y.Margin):N0}-{x.Max(y => y.Margin):N0}%")));
+}
+
 // What stood in the way of the lots that were never bought.
 static void Why((Scenario Scenario, Results[] Runs) played, string? only)
 {
@@ -132,8 +145,9 @@ static void ByLine((Scenario Scenario, Results[] Runs) played)
 static void Compare(Run before, Run after, bool all)
 {
     static double Mean(IEnumerable<double> x) => x.DefaultIfEmpty().Average();
+    static string Side(Run run) => run.Changed is { Length: > 0 } changed ? $"{run.Version} ({changed})" : run.Version;
     var text = new StringBuilder();
-    text.AppendLine($"Synthetic markets, {before.Rows.GroupBy(x => x.Scenario).Max(x => x.Count())} random seeds each. {before.Version} against {after.Version}.").AppendLine();
+    text.AppendLine($"Synthetic markets, {before.Rows.GroupBy(x => x.Scenario).Max(x => x.Count())} random seeds each. {Side(before)} against {Side(after)}.").AppendLine();
     text.AppendLine("| Situation | Profit a day before | after | Change | 95% range of the change | Better in | Wealth gained before | after | Hours away before | after | Slots used before | after |");
     text.AppendLine("|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|");
     foreach (var group in before.Rows.GroupBy(x => (x.Scenario, x.Title)))
@@ -146,7 +160,7 @@ static void Compare(Run before, Run after, bool all)
         var difference = pairs.Select(x => x.B["Profit a day"] - x.A["Profit a day"]).ToArray();
         var mean = Mean(difference);
         var error = difference.Length < 2 ? 0 : Math.Sqrt(difference.Sum(x => (x - mean) * (x - mean)) / (difference.Length - 1) / difference.Length) * 2;
-        text.AppendLine($"| {group.Key.Title} | {A("Profit a day"):N0} | {B("Profit a day"):N0} | {(A("Profit a day") > 0 ? mean / A("Profit a day") : 0):+0%;-0%} | " +
+        text.AppendLine($"| {group.Key.Title} | {A("Profit a day"):N0} | {B("Profit a day"):N0} | {(A("Profit a day") > 0 ? mean / A("Profit a day") : 0):+0%;-0%;0%} | " +
             $"{mean - error:+#,0;-#,0} to {mean + error:+#,0;-#,0} | {pairs.Count(x => x.B["Profit a day"] > x.A["Profit a day"])} of {pairs.Length} | " +
             $"{A("Gain in wealth"):N0} | {B("Gain in wealth"):N0} | {A("Hours away"):N0} | {B("Hours away"):N0} | {A("Slots in use"):P0} | {B("Slots in use"):P0} |");
     }
@@ -274,7 +288,8 @@ static void Offered(int seeds)
             }).ToArray();
             var measured = (europe ? December.Lines[i].Europe : December.Lines[i].America)?.UnitsUnder(1 / 1.26) ?? 0;
             Console.WriteLine($"{(europe ? "" : December.Lines[i].Name.Replace("Grade 4 Gemdraught of ", "")),-32} {(europe ? "Europe" : "America"),-8} {measured,8:N0} {rows.Average(x => x.Units),11:N0} {rows.Average(x => x.Lots),5:N0} | " +
-                $"{rows.Average(x => x.Up),8:N0} {rows.Average(x => x.UpUnits),6:N0} {rows.Average(x => x.Worlds),6:N1} {rows.Average(x => x.Deepest),7:N1} {rows.Average(x => x.Share),11:P0} | {rows.Average(x => x.Home),4:P0}");
+                $"{rows.Average(x => x.Up),8:N0} {rows.Average(x => x.UpUnits),6:N0} {rows.Average(x => x.Worlds),6:N1} {rows.Average(x => x.Deepest),7:N1} {rows.Average(x => x.Share),11:P0} | " +
+                $"{rows.Average(x => x.Home),6:P1} ({rows.Select(x => x.Home).Order().ElementAt(seeds / 10):P0} to {rows.Select(x => x.Home).OrderDescending().ElementAt(seeds / 10):P0})");
         }
 }
 
