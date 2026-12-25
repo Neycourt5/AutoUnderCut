@@ -218,7 +218,7 @@ public sealed class SimulationTests
         // rule looked at the slot alone, and thousands of popcorn were bought on top of the rest.
         var scenario = Named("snapshot", 0);
         Assert.False(Run(scenario).HasAmpleStock);
-        Assert.True(Run(scenario, settings: scenario.Settings.With("EnoughFillsOpenSlots=true")).HasAmpleStock);
+        Assert.True(Run(scenario, settings: scenario.Settings.With("Rules=new")).HasAmpleStock);
     }
 
     [Fact]
