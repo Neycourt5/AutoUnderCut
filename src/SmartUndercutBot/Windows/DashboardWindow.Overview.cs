@@ -106,7 +106,7 @@ public sealed partial class DashboardWindow
         if (money.WorthOfUnknownCost == 0)
             return;
         ImGui.TextUnformatted("Stock of unknown cost");
-        Ui.Tip("What stock should bring that you had before the books began, or that is your own. Nobody can say how much of it is profit.");
+        Ui.Tip("What stock should bring that you had before the books began. Nobody can say how much of it is profit. What you keep for yourself is not in it.");
         Ui.Right(Ui.Gil(money.WorthOfUnknownCost));
     }
 

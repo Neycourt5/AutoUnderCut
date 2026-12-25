@@ -257,7 +257,8 @@ public sealed class TradeLedgerData
 }
 
 /// <summary>Units of one line held for trade right now, listed or in the bags.</summary>
-public sealed record HeldStock(string ItemName, long Units);
+/// <param name="Kept">How many of them the player keeps for themself.</param>
+public sealed record HeldStock(string ItemName, long Units, long Kept = 0);
 
 /// <summary>Money over a period, kept apart by what it really is.</summary>
 public sealed record TradeTotals(

@@ -1054,9 +1054,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         }
         var units = here.Where(x => x.ItemId == entry.ItemId && x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity) +
             elsewhere.Where(x => x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity);
-        // One piece of a slow line earns more than another listing of a busy one, and there is
-        // never more than one of it up. The limit on how many such lines there are is kept when buying.
-        if (rule?.Steady == true)
+        // One piece of a slow line earns more than another listing of a busy one, and only a slot
+        // that would stay empty gets a second. The limit on how many such lines there are is kept when buying.
+        if (rule?.Steady == true && !pastLimit)
             return units == 0 ? new(decimal.MaxValue) : null;
         return new(SaleSlotPolicy.GilPerDay(entry.TargetSalePrice, quantity, (ulong)units, entry.OwnUnitsPerDay), pastLimit);
     }

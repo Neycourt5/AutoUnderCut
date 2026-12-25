@@ -44,6 +44,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         {
             NonPreferredGilBudget = request.NonPreferredGilBudget,
             NonPreferredSaleSlots = request.NonPreferredSaleSlots,
+            GoodDealsNeedNoRoom = request.GoodDealsNeedNoRoom,
         };
 
         foreach (var market in request.Markets)
@@ -125,6 +126,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         {
             NonPreferredGilBudget = request.NonPreferredGilBudget,
             NonPreferredSaleSlots = request.NonPreferredSaleSlots,
+            GoodDealsNeedNoRoom = request.GoodDealsNeedNoRoom,
             Explain = explain,
         };
         foreach (var market in markets)
@@ -164,6 +166,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         {
             NonPreferredGilBudget = request.NonPreferredGilBudget,
             NonPreferredSaleSlots = request.NonPreferredSaleSlots,
+            GoodDealsNeedNoRoom = request.GoodDealsNeedNoRoom,
         };
 
         foreach (var market in request.Markets)
@@ -433,8 +436,13 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
 
         // The last open sale slot may take a lot that fills more than one listing; the
         // rest of it waits in the bags as the next refill.
-        while (listingsAdded < offers.Limits.SaleSlots && orders.Count < offers.Limits.InventorySlots && left > 0)
+        while (orders.Count < offers.Limits.InventorySlots && left > 0)
         {
+            // From then on only really good deals come along. They used to stay behind for a trip's
+            // worth of ordinary potions, with millions of gil left over.
+            var full = listingsAdded >= offers.Limits.SaleSlots;
+            if (full && !context.GoodDealsNeedNoRoom)
+                break;
             Lot? best = null;
             var kept = 0;
 
@@ -455,6 +463,11 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                         lot.Score(pickBy);
                 }
 
+                if (full && !(lot.IsGoodDeal && lot.Tier is PortfolioTier.Core or PortfolioTier.Secondary))
+                {
+                    if (explain) notes.Add(Describe(lot.AsScored(), false, NoRoom));
+                    continue;
+                }
                 // Counts stock already listed, so a retainer full of trinkets
                 // actively blocks buying more of them.
                 if (lot.Tier == PortfolioTier.Opportunistic)
@@ -546,16 +559,20 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                         continue;
                     }
                 }
-                if (lot.IsSpareStock &&
-                    ((context.NonPreferredGilBudget is { } otherBudget && nonPreferredSpent + lot.Cost > otherBudget) ||
-                     (context.NonPreferredSaleSlots is { } otherSlots && nonPreferredSlots >= otherSlots)))
+                if (lot.IsSpareStock)
                 {
-                    if (context.NonPreferredGilBudget is { } constrainedBudget && nonPreferredSpent + lot.Cost > constrainedBudget)
-                        budgetBlocked = true;
-                    if (explain)
-                        notes.Add(Describe(lot.AsScored(), false,
-                            "the part of the gil for other spare stock is used up; the rest is for preferred lines"));
-                    continue;
+                    var noGil = context.NonPreferredGilBudget is { } otherBudget && nonPreferredSpent + lot.Cost > otherBudget;
+                    budgetBlocked |= noGil;
+                    if (context.NonPreferredSaleSlots is { } otherSlots && nonPreferredSlots >= otherSlots)
+                    {
+                        if (explain) notes.Add(Describe(lot.AsScored(), false, NoListingForOtherGoods(otherSlots)));
+                        continue;
+                    }
+                    if (noGil)
+                    {
+                        if (explain) notes.Add(Describe(lot.AsScored(), false, NoGilForOtherGoods));
+                        continue;
+                    }
                 }
                 if (spent + lot.Cost > budget)
                 {
@@ -620,11 +637,21 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             {
                 remaining[i].PlaceBehind();
                 remaining[i].Score(pickBy);
-                notes.Add(Describe(remaining[i].AsScored(), false, "no room for another listing on this trip"));
+                notes.Add(Describe(remaining[i].AsScored(), false, NoRoom));
             }
 
         return new(orders, notes, spent, profit, objective, tierSlots, budgetBlocked, caps, pickBy);
     }
+
+    private const string NoRoom = "no room for another listing on this trip";
+
+    /// <summary>Why an ordinary lot of a line that is not preferred is left: its part of the gil.</summary>
+    public const string NoGilForOtherGoods = "the part of the gil for other spare stock is used up; the rest is for preferred lines";
+
+    /// <summary>The same, for the listings such goods may fill.</summary>
+    public static string NoListingForOtherGoods(int listings) => listings <= 0
+        ? "enough waits in the bags, so of goods that are not preferred only a really good deal is bought"
+        : $"the {listings} listing(s) for goods that are not preferred are taken; past them only a really good deal is bought";
 
     /// <summary>
     /// The repair step for constrained capital.
@@ -849,11 +876,11 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         /// </summary>
         public int Listings;
 
-        /// <summary>
-        /// Held to the part of the gil and the listings that other spare stock may take. A really
-        /// good deal is not, until enough of it is held to make the next lot wait.
-        /// </summary>
-        public bool IsSpareStock;
+        /// <summary>A high margin that also earns enough a day, until enough of it is held to make the next lot wait.</summary>
+        public bool IsGoodDeal;
+
+        /// <summary>Held to the part of the gil and the listings that other spare stock may take. A really good deal is not.</summary>
+        public bool IsSpareStock => isOtherStock && !IsGoodDeal;
 
         public decimal DaysToClear => PortfolioPolicy.MarginalDaysToClear(heldBefore, Order.Quantity, OwnSalesPerDay);
 
@@ -894,8 +921,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             heldBefore = Market.Held;
             Listings = ListingSizePolicy.Count(Market.Bought + Order.Quantity, listingSize) -
                        ListingSizePolicy.Count(Market.Bought, listingSize);
-            IsSpareStock = isOtherStock && !(hasGoodMargin && policy.IsGoodDeal(Order.NetRoiPercent,
-                Order.GilPerDayOver(DaysToClear) / ConcentrationSlots));
+            IsGoodDeal = hasGoodMargin && policy.IsGoodDeal(Order.NetRoiPercent, Order.GilPerDayOver(DaysToClear) / ConcentrationSlots);
         }
 
         /// <summary>What it is worth where it was last placed.</summary>
@@ -1020,6 +1046,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         public IReadOnlyDictionary<uint, ProcurementRule> Rules { get; } = rules;
         public uint? NonPreferredGilBudget { get; init; }
         public int? NonPreferredSaleSlots { get; init; }
+        public bool GoodDealsNeedNoRoom { get; init; }
         /// <summary>Whether to keep the reason for every lot left out.</summary>
         public bool Explain { get; init; } = true;
         public List<ProcurementOrder> Candidates { get; } = [];

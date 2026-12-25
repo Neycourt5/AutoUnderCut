@@ -26,13 +26,16 @@ public sealed partial class ProcurementController
 
     /// <summary>
     /// The configured economics, with each line's capture share replaced by the one our
-    /// own listings have shown wherever they have shown one.
+    /// own listings have shown wherever they have shown one, and less stock bought at the
+    /// usual margin while plenty waits in the bags.
     /// </summary>
     private ProcurementEconomicPolicy Economics
     {
         get
         {
             var policy = configuration.Current.EconomicPolicy;
+            if (PlentyWaits)
+                policy = policy.WhilePlentyWaits();
             var (ends, now) = (configuration.Current.ConsumableSeasonEnds, timeProvider.GetUtcNow());
             return policy with
             {
@@ -86,7 +89,9 @@ public sealed partial class ProcurementController
     }
 
     /// <summary>The part of a line's market-wide sales our own listings are expected to win.</summary>
-    public decimal CaptureShareFor(uint itemId, bool highQuality) => Economics.CaptureShareFor(itemId, highQuality);
+    public decimal CaptureShareFor(uint itemId, bool highQuality) =>
+        // Not from the full economics: those ask what is in the bags, and that is counted with this.
+        (configuration.Current.EconomicPolicy with { MeasuredCaptureShares = MeasuredCaptureShares() }).CaptureShareFor(itemId, highQuality);
 
     /// <summary>
     /// Our share of each line we have had on sale, learned from the trade ledger and set

@@ -274,22 +274,25 @@ open everywhere. In eight of the nine situations less time is spent travelling a
 in the bags. Next to nothing thin is bought any more for lines it is deep in.
 
 What each part does, in gil a day with two standard errors, over 16 pairs from `snapshot` and
-`little-gil-europe`. This was measured when a good deal only needed its margin of 45%:
+`little-gil-europe`, with the rules as they were released:
 
 | Part of the new rules | Alone, against the old rules | Left out of the new rules |
 |---|--:|--:|
-| All of them | +356,000 ±127,000 | |
-| The margin rises with the days of stock held | +259,000 ±129,000 | -129,000 ±90,000 |
-| Good deals may take all the gil | +260,000 ±71,000 | -247,000 ±117,000 |
-| Fewer trips while there is enough stock | +30,000 ±51,000 | -45,000 ±62,000 |
-| More listings of one item fill open slots | -214,000 ±83,000 | -22,000 ±43,000 |
+| All of them | +458,000 ±120,000 (+19%) | |
+| Good deals may take all the gil | +294,000 ±80,000 | -341,000 ±123,000 |
+| The margin rises with the days of stock held | +259,000 ±129,000 | -226,000 ±90,000 |
+| Fewer trips while there is enough stock | +30,000 ±51,000 | -55,000 ±61,000 |
+| 300,000 gil are enough while there is not | +19,000 ±94,000 | -48,000 ±54,000 |
+| More listings of one item fill open slots | -237,000 ±93,000 | -89,000 ±58,000 |
 
 - **Extra listings cost gil alone**: with every slot taken and a dozen listings in the bags, other goods
-  are not bought at all. With the good deals beside them they cost nothing.
-- **The good deals hung on two dyes**, Jet Black and Pure White at more than 400,000 gil each. Without
-  the two on both sides they brought nothing (-19,000 ±73,000). The game has bought neither. It read
-  138 boards of them in two days and saw no lot at a margin of 45%. So a good deal now also has to earn
-  25,000 gil a day in each listing it fills. Without the dyes that is better by 0 to 5% (53 of 72 pairs).
+  are not bought at all. With the good deals beside them they bring some.
+- **Most of what the good deals bring comes from two dyes**, Jet Black and Pure White at more than
+  400,000 gil each. The game has bought neither. It read 138 boards of them in two days and saw no lot
+  at a margin of 45%. With the two left out on both sides, 72 pairs lose 84,000 ±39,000 without the good
+  deals (3 to 4%, 50 of 72 worse). That is why a good deal also has to earn 25,000 gil a day in each
+  listing it fills: with the margin alone it brought nothing (-19,000 ±73,000).
+- **Slow goods with 40% of the gil instead of 25%**: no difference (+8,000 ±30,000).
 - **Other numbers**, against the new rules and without the dyes, 72 pairs each: 15 points with 1 day or
   1.5 days no difference, 1.5 days and 8 points -2%, 2 days and 5 points -3.5%, two hours between trips
   while there is enough stock -4%.

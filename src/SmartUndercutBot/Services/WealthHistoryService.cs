@@ -15,6 +15,9 @@ public sealed class WealthHistoryService : IDisposable
     // Listings last seen longer ago than this may have sold since, with their gil already in the
     // wallet. Added up, they would count twice. Longer than any trip, after which they are looked at.
     private static readonly TimeSpan FreshCheck = TimeSpan.FromHours(2);
+    // The cost of the stock is only noted since 1.0.0.84. That version filled it in for the points
+    // before, half a million too low where stock had sold unseen, so those are worked out again.
+    private static readonly DateTimeOffset CostNotedSince = new(2026, 12, 25, 15, 0, 0, TimeSpan.Zero);
 
     private readonly IFramework framework;
     private readonly Func<PortfolioValuation> readValuation;
@@ -120,8 +123,11 @@ public sealed class WealthHistoryService : IDisposable
             if (!olderPointsFilled && sample.StockCost is not null && readBooks is not null)
             {
                 olderPointsFilled = true;
-                if (WealthRebuild.FillStockCost(history.Samples, readBooks(), now) is { } filled)
-                    history = new WealthHistory(filled);
+                var saved = history.Samples;
+                if (WealthRebuild.FillStockCost(saved.Select((x, i) => i < saved.Count - 1 && x.At < CostNotedSince
+                        ? x with { StockCost = null } : x).ToArray(), readBooks(), now) is { } filled)
+                    // What the books no longer reach back to stays as it was.
+                    history = new WealthHistory(filled.Zip(saved, (x, before) => x.StockCost is null ? before : x).ToArray());
             }
             if (saveDue)
                 BeginSave();

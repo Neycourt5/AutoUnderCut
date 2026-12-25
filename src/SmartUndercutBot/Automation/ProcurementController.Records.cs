@@ -44,12 +44,16 @@ public sealed partial class ProcurementController
         tripWorlds.Clear();
         failedWalks = 0;
         tripStartGil = market.Gil;
+        leftWithPlenty = PlentyWaits;
         TripStartedAt = timeProvider.GetUtcNow();
         TripForecastProfit = Math.Max(0m, forecastProfit);
         tripId = tradeLedger?.TripStarted(kind, worlds, (ulong)TripForecastProfit, tripStartGil) ?? 0;
         log.Add(AutomationLogLevel.Information,
-            $"LEAVING with {tripStartGil:N0} gil, of which {ShoppingBudget:N0} can be spent, {NonPreferredSpendableGil(newTrip: true):N0} " +
-            $"on other than preferred stock. {FreeSaleSlots} sale slot(s) are open, and {ResaleBagSlots} listing(s) wait in the bags." +
+            $"LEAVING with {tripStartGil:N0} gil, of which {ShoppingBudget:N0} can be spent. Ordinary goods that are not preferred may take " +
+            $"{NonPreferredSpendableGil(newTrip: true):N0} of it in {OrdinaryPurchaseSlots()} listing(s); really good deals and slow goods do not count " +
+            $"toward that. {FreeSaleSlots} sale slot(s) are open, and {ResaleBagSlots} listing(s) wait in the bags." +
+            (leftWithPlenty ? $" With so much waiting, more than {Economics.PreferredCoverageDays:0.#} days of a preferred line takes a better margin than usual."
+                : string.Empty) +
             (!manualTripRequested && configuration.Current.ShoppingTripMinimumGil is var chosen && ShoppingBudget < chosen
                 ? $" That is less than the {chosen:N0} gil set for a trip, because the bags no longer keep the sale slots full." : string.Empty));
     }
@@ -122,8 +126,12 @@ public sealed partial class ProcurementController
         return repricing.ListedStock.Select(x => (Key: (x.ItemId, x.IsHighQuality), Units: (long)x.Quantity))
             .Concat(bags.Select(x => (Key: (x.ItemId, x.IsHighQuality), Units: (long)x.Quantity)))
             .GroupBy(x => x.Key)
-            .ToDictionary(x => x.Key, x => new HeldStock(
-                names.GetValueOrDefault(x.Key.ItemId, $"Item #{x.Key.ItemId}"), x.Sum(y => y.Units)));
+            .ToDictionary(x => x.Key, x =>
+            {
+                var name = names.GetValueOrDefault(x.Key.ItemId, $"Item #{x.Key.ItemId}");
+                return new HeldStock(name, x.Sum(y => y.Units), ResaleStockPolicy.BagReserve(configuration.Current.ProcurementRules
+                    .FirstOrDefault(y => y.ItemId == x.Key.ItemId), name, (uint)Math.Max(0, configuration.Current.BagListingReservePerItem)));
+            });
     }
 
     /// <summary>Average costs tracked before the ledger existed, for opening its books.</summary>

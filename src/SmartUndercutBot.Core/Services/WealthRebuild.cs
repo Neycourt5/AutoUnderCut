@@ -62,9 +62,9 @@ public static class WealthRebuild
     }
 
     /// <summary>
-    /// The cost of stock that left without a recorded sale, by the point it had gone at. The books
-    /// know only the day. It was most likely paid for, unseen, when that day's gil rose more than
-    /// its sales explain.
+    /// What stock that left without a recorded sale had counted for, by the point it had gone at.
+    /// The books know only the day. It was most likely paid for, unseen, when that day's gil rose
+    /// more than its sales explain.
     /// </summary>
     private static decimal[] WrittenOff(WealthSample[] points, int first, TradeLedgerData books, TimeZoneInfo zone)
     {
@@ -76,7 +76,12 @@ public static class WealthRebuild
                 .Select(i => (Index: i, Unexplained: (decimal)points[i].Gil - points[i - 1].Gil + Spent(books, points[i - 1].At, points[i].At) -
                     books.Sales.Where(x => x.At > points[i - 1].At && x.At <= points[i].At).Sum(x => (decimal)x.GilAfterFees)))
                 .OrderByDescending(x => x.Unexplained).ThenByDescending(x => x.Index).FirstOrDefault();
-            result[best.Index] += best.Index > 0 ? day.CostGone : 0;
+            if (best.Index == 0)
+                continue;
+            // Units of unknown cost were written off at nothing. What came in beyond the margin of
+            // that day's sales was paid for them, and like in a sale they count at what they brought.
+            var margin = day.CostOfSales > 0 ? (decimal)day.CostedRevenue / day.CostOfSales : 1m;
+            result[best.Index] += day.CostGone + Math.Max(0m, best.Unexplained - day.CostGone * margin);
         }
         return result;
     }

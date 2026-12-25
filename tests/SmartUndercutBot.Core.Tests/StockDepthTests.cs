@@ -32,6 +32,10 @@ public sealed class StockDepthTests
         var usual = new Configuration();
         Assert.Equal("Balanced", StockUpStyle.All[StockUpStyle.Of(usual.ProcurementPreferredCoverageDays, usual.ProcurementMarginPointsPerDay)].Name);
         Assert.Equal(-1, StockUpStyle.Of(2m, 10m));
+        // A third of it while plenty waits. Without a margin for further days nothing more could ever be bought then.
+        Assert.Equal((0.5m, 10m), (usual.EconomicPolicy.WhilePlentyWaits().PreferredCoverageDays, usual.EconomicPolicy.WhilePlentyWaits().MarginPointsPerDay));
+        var fixedDays = usual.EconomicPolicy with { MarginPointsPerDay = 0m };
+        Assert.Equal(fixedDays, fixedDays.WhilePlentyWaits());
         foreach (var margin in new[] { 20m, 25m, 45m, 80m })
         {
             var days = StockUpStyle.All.Select(x => (Policy with { PreferredCoverageDays = x.Days, MarginPointsPerDay = x.PointsPerDay })

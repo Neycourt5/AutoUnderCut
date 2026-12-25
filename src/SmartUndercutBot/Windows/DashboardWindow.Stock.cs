@@ -62,7 +62,7 @@ public sealed partial class DashboardWindow
         Ui.Wrapped(numbers.Stock.Count == 0
             ? "Nothing is held yet, or the retainers have not been checked."
             : $"{Count(numbers.Stock.Count, "line")} held. " + (money.StockCost == 0 ? "What they cost is not on record yet."
-                : $"Stock of known cost took {Ui.Gil(money.StockCost)} gil and should bring {Ui.Gil(money.StockWorth - Math.Min(money.StockWorth, money.WorthOfUnknownCost))} " +
+                : $"Stock of known cost took {Ui.Gil(money.StockCost)} gil and should bring {Ui.Gil((ulong)Math.Max(0, (long)money.StockCost + money.Unrealized))} " +
                   "after fees, at today's prices. Only what sells is earned."), Ui.Muted);
         // Always one line, so that the table does not move under the pointer after a click.
         ImGui.TextColored(lossMessage.Length > 0 ? Ui.Text : Ui.Muted, lossMessage.Length > 0 ? lossMessage

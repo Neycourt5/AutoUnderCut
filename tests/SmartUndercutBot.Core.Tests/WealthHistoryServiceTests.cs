@@ -266,6 +266,28 @@ public sealed class WealthHistoryServiceTests
     }
 
     [Fact]
+    public void WhatTheLastVersionMadeOfTheOldPointsIsWorkedOutAgain()
+    {
+        using var fixture = new Fixture { StockCost = () => 6_000 };
+        var start = fixture.Clock.GetUtcNow();
+        // The first point is older than the books, the others were filled in from them, too low.
+        File.WriteAllText(fixture.HistoryFile, JsonSerializer.Serialize(new[]
+        {
+            new WealthSample(start.AddHours(-30), 400, 4_000, 4_400) { StockCost = 1_111 },
+            new WealthSample(start.AddHours(-3), 4_500, 4_000, 8_500) { StockCost = 222 },
+            new WealthSample(start.AddHours(-1), 500, 8_500, 9_000) { StockCost = 333 },
+        }));
+        fixture.Books = () => new()
+        {
+            StartedAt = start.AddDays(-1),
+            Trips = [new() { Id = 1, StartedAt = start.AddHours(-2.5), EndedAt = start.AddHours(-2), Spent = 4_000 }],
+        };
+        using var service = fixture.CreateService();
+        fixture.Pulse();
+        Assert.Equal([1_111ul, 2_000ul, 6_000ul, 6_000ul], service.History.Samples.Select(x => x.StockCost!.Value));
+    }
+
+    [Fact]
     public void ClearStartsAgainFromTheSavedEstimateWithoutRequiringAnotherScan()
     {
         using var fixture = new Fixture();

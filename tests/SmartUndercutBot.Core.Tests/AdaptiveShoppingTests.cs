@@ -57,6 +57,35 @@ public sealed class AdaptiveShoppingTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OnlyReallyGoodDealsAreBoughtPastTheListingsOfATrip(bool buysAhead)
+    {
+        // Two listings are all a trip brings home. Items 1 and 2 would earn 14% and 36%, item 3 70%.
+        var plan = new ProcurementPlannerService().BuildPlan(new([Market(1, 12_000), Market(2, 10_000), Market(3, 8_000)],
+            [Rule(1, true), Rule(2, false), Rule(3, false)], 20_000_000, 2, 20, 20m, 100, HomeWorld: "Siren",
+            Economics: ProcurementEconomicPolicy.Default with { GoodDealRoiPercent = 45m, SecondaryCoverageDays = 3m },
+            GoodDealsNeedNoRoom: buysAhead));
+        Assert.Equal(buysAhead ? 3 : 2, plan.Orders.Count);
+        Assert.All(plan.Orders, o => Assert.Equal(3u, o.ItemId));
+        Assert.Equal(["no room for another listing on this trip"],
+            plan.DecisionLog.Where(x => x.ItemId is 1 or 2).Select(x => x.Reason).Distinct());
+    }
+
+    [Theory]
+    [InlineData(4_000_000u, 0, "enough waits in the bags, so of goods that are not preferred only a really good deal is bought")]
+    [InlineData(4_000_000u, 1, "the 1 listing(s) for goods that are not preferred are taken; past them only a really good deal is bought")]
+    [InlineData(1_050_000u, 9, "the part of the gil for other spare stock is used up; the rest is for preferred lines")]
+    public void TheLogSaysWhetherTheGilOrTheListingsForOtherGoodsRanOut(uint gil, int listings, string reason)
+    {
+        var plan = new ProcurementPlannerService().BuildPlan(new([Market(2, 10_000)], [Rule(2, false)], 8_000_000, 20, 20, 20m, 100,
+            HomeWorld: "Siren", Economics: ProcurementEconomicPolicy.Default with { SecondaryCoverageDays = 7m },
+            NonPreferredGilBudget: gil, NonPreferredSaleSlots: listings));
+        Assert.Equal(Math.Min(1, listings), plan.Orders.Count);
+        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Reason == reason);
+    }
+
+    [Theory]
     // The lot promises 57,816 gil. Its listing earns that in a day, or in more than three.
     [InlineData(300, true)]
     [InlineData(30, false)]

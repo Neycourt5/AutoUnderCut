@@ -270,14 +270,15 @@ public sealed partial class ProcurementController : IDisposable
             var usual = Math.Min(stock.Sum(x => x.WholeListings),
                 Math.Max(0, ResaleStockPolicy.UsualListings(rule, config.ProcurementEmergencyMaximumSlotsPerItem) - up));
             slots += usual;
-            if (rule is null || !ResaleStockPolicy.FillsEmptySlots(rule) || stock.MaxBy(x => x.Quantity) is not { } most)
+            if (rule is null || stock.MaxBy(x => x.Quantity) is not { } most)
                 continue;
             var size = ListingUnits(rule, most.ItemId, most.IsHighQuality, rule.ItemName, KnownUnitPrice(most.ItemId, most.IsHighQuality));
             var taken = (ulong)usual * (ulong)size;
             slots += BagListingPolicy.FillersFor(up + usual,
                 listed[stock.Key].Where(x => x.IsHighQuality == most.IsHighQuality).Aggregate(taken, (sum, x) => sum + x.Quantity),
                 most.Quantity > taken ? most.Quantity - taken : 0, size,
-                SoldAtHomePerDay(most.ItemId, most.IsHighQuality) * CaptureShareFor(most.ItemId, most.IsHighQuality));
+                SoldAtHomePerDay(most.ItemId, most.IsHighQuality) * CaptureShareFor(most.ItemId, most.IsHighQuality),
+                ResaleStockPolicy.FillerDays(rule));
         }
         return slots;
     }
@@ -305,9 +306,26 @@ public sealed partial class ProcurementController : IDisposable
     /// open says nothing by itself: one stayed open for days beside four thousand popcorn that
     /// had its nine listings, and every million of gil went into more of it.
     /// </summary>
-    public bool HasAmpleResaleStock => configuration.Current.ContinueShoppingWhenStocked &&
-        repricing.LastKnownFreeSaleSlots is not null && BagCover is var (fillable, waiting) &&
-        fillable >= Math.Min(FreeSaleSlots, TargetSaleSlots) && waiting >= Math.Max(1, (ComfortableStockTarget + 1) / 2);
+    public bool HasAmpleResaleStock => configuration.Current.ContinueShoppingWhenStocked && BagsKeepSlotsFull;
+
+    private bool BagsKeepSlotsFull => repricing.LastKnownFreeSaleSlots is not null && BagCover is var (fillable, waiting) &&
+        fillable >= Math.Min(FreeSaleSlots, TargetSaleSlots) && waiting >= EnoughWaiting;
+
+    private int EnoughWaiting => Math.Max(1, (ComfortableStockTarget + 1) / 2);
+
+    /// <summary>
+    /// Whether so much waits in the bags that a trip has to be a good one, and more of a preferred
+    /// line takes a better margin than usual. One slot in twenty may stay open for that, because
+    /// nothing in the bags may fill it: for a single one, with fifty-six listings waiting, the first
+    /// trip of 25 December took fourteen stacks of a potion along at a thin margin. A trip keeps
+    /// to what was true when it left.
+    /// </summary>
+    public bool PlentyWaits => TripStartedAt is not null ? leftWithPlenty
+        : configuration.Current.ContinueShoppingWhenStocked && repricing.LastKnownFreeSaleSlots is not null &&
+          BagCover is var (fillable, waiting) && waiting >= EnoughWaiting &&
+          Math.Min(FreeSaleSlots, TargetSaleSlots) - fillable <= TargetSaleSlots / 20;
+
+    private bool leftWithPlenty;
 
     private (int Fillable, int Waiting) bagCover;
     private DateTimeOffset bagCoverAt = DateTimeOffset.MinValue;
@@ -351,7 +369,7 @@ public sealed partial class ProcurementController : IDisposable
     /// left to sell the gil would never come together.
     /// </summary>
     public uint TripMinimumGil => configuration.Current.ShoppingTripMinimumGil is var chosen &&
-        (chosen <= GilToFillShelves || HasAmpleResaleStock) ? chosen : GilToFillShelves;
+        (chosen <= GilToFillShelves || BagsKeepSlotsFull) ? chosen : GilToFillShelves;
 
     public string? ShoppingWaitReason => WaitReason(byHand: false);
 
@@ -371,7 +389,7 @@ public sealed partial class ProcurementController : IDisposable
               $"({FreeSaleSlots} open); undercutting continues until stock sells"
         : !byHand && HoldingForGil
             ? $"saving up: {ShoppingBudget:N0} of the {TripMinimumGil:N0} gil a trip needs" +
-              (HasAmpleResaleStock ? ", while your bags keep the sale slots full" : " to fill the sale slots")
+              (BagsKeepSlotsFull ? ", while your bags keep the sale slots full" : " to fill the sale slots")
         // Asked on every frame while gil is at hand, so the bags are only counted where it matters.
         : !configuration.Current.ContinueShoppingWhenStocked && AvailablePurchaseSlots() == 0
             ? "the fixed spare-stock target is reached"
@@ -872,7 +890,8 @@ public sealed partial class ProcurementController : IDisposable
             MarketTaxPercent: config.Fees.MarketTaxPercent,
             Economics: Economics,
             NonPreferredGilBudget: NonPreferredSpendableGil(),
-            NonPreferredSaleSlots: OrdinaryPurchaseSlots()));
+            NonPreferredSaleSlots: OrdinaryPurchaseSlots(),
+            GoodDealsNeedNoRoom: config.ContinueShoppingWhenStocked));
         LogPortfolioDecisions("DEAL SEARCH", Plan);
         lastScannedFreeSaleSlots = plannedSaleSlots;
         lastScannedBudget = ShoppingBudget;
@@ -1694,7 +1713,8 @@ public sealed partial class ProcurementController : IDisposable
             MarketTaxPercent: config.Fees.MarketTaxPercent,
             Economics: Economics,
             NonPreferredGilBudget: NonPreferredSpendableGil(),
-            NonPreferredSaleSlots: OrdinaryPurchaseSlots()));
+            NonPreferredSaleSlots: OrdinaryPurchaseSlots(),
+            GoodDealsNeedNoRoom: config.ContinueShoppingWhenStocked));
         LogPortfolioDecisions("LIVE TOUR", Plan);
         detail = Plan.Orders.Count == 0
             ? $"Live tour checked {stockHuntWorlds.Count} worlds; no listing beat the live {homeWorld} resale floor and safety guards."
@@ -1966,9 +1986,10 @@ public sealed partial class ProcurementController : IDisposable
             ownedUnits, live.Quantity, currentOrder.OwnSalesPerDay) / ListingSizePolicy.Count(live.Quantity,
             ResaleStockPolicy.ListingQuantity(rule, currentOrder.ItemName, currentOrder.TargetSalePrice));
         if (!IsBuyingComparedDeals && !IsPreferredStock(currentOrder.ItemId) && !Economics.IsGoodDeal(margin, gilPerDay) &&
-            (OrdinaryPurchaseSlots() <= 0 || totalCost > NonPreferredSpendableGil()))
+            (OrdinaryPurchaseSlots() <= 0 ? ProcurementPlannerService.NoListingForOtherGoods(0)
+                : totalCost > NonPreferredSpendableGil() ? ProcurementPlannerService.NoGilForOtherGoods : null) is { } limit)
         {
-            SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the part of the gil for other spare stock is used up; the rest is for preferred lines.");
+            SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: {limit}.");
             return;
         }
         if (AwaitsAnswerToLastRequest())
@@ -3293,7 +3314,7 @@ public sealed partial class ProcurementController : IDisposable
                 slots = Math.Min(slots, Math.Min(config.ProcurementEmergencyMaximumSlotsPerItem,
                     Math.Max(rule.MaximumSaleSlots, InventoryCoveragePolicy.DemandJustifiedSlots(
                         HomeSalesPerDay(key.ItemId, key.IsHighQuality) *
-                        Economics.CaptureShareFor(key.ItemId, key.IsHighQuality),
+                        CaptureShareFor(key.ItemId, key.IsHighQuality),
                         SpareStockDays, size, config.ProcurementEmergencyMaximumSlotsPerItem))));
             if (entry is not null && rule?.PreferredStock != true)
                 slots = Math.Max(slots, (int)Math.Min(entry.PendingQuantity, (long)entry.MaximumListingSlots - entry.ListingsCreated));
@@ -3331,8 +3352,8 @@ public sealed partial class ProcurementController : IDisposable
 
     private int OrdinaryPurchaseSlots(int? freeSaleSlots = null)
     {
-        // A slow line puts up one listing and keeps the rest for after that one. It takes its
-        // open slot, and is no spare stock for any other.
+        // A slow line usually has one listing up and keeps the rest for after that one. It takes the
+        // open slots it goes into, and is no spare stock for any other.
         var stock = CollectBagStock().ToLookup(x => IsSteady(x.ItemId));
         var bags = stock[false].ToArray();
         var free = Math.Max(0, Math.Min(freeSaleSlots ?? FreeSaleSlots, TargetSaleSlots) - ListableSlots(stock[true]));

@@ -10,7 +10,9 @@ namespace SmartUndercutBot.Services;
 /// </summary>
 public sealed class TradeLedgerService : IDisposable
 {
-    public static readonly TimeSpan SaveInterval = TimeSpan.FromMinutes(1);
+    // The game crashed on 25 December with a listing up that was not on disk yet. It sold, nobody
+    // could tell what had, and two sales were missing from the day's profit.
+    public static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(5);
 
     private readonly CharacterFile<TradeLedgerData> file;
     private readonly AutomationLog log;

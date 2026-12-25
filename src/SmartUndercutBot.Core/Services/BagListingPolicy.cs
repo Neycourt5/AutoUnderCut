@@ -8,11 +8,13 @@ namespace SmartUndercutBot.Core.Services;
 /// <param name="FullOnly">Food and potions: only whole listings, the rest waits for more.</param>
 /// <param name="ListsLeftovers">Whatever there is goes up, however little (<see cref="ResaleStockPolicy.ListsLeftovers"/>).</param>
 /// <param name="ListingsUp">Listings the item has on all retainers together.</param>
-/// <param name="MayPassLimit">Whether more than its usual listings may go up while sale slots would otherwise stand empty.</param>
+/// <param name="FillerDays">
+/// The days within which a listing past the usual ones has to sell (<see cref="ResaleStockPolicy.FillerDays"/>). Zero for no such listing.
+/// </param>
 public sealed record BagLine(
     uint ItemId, bool IsHighQuality, IReadOnlyList<uint> BagStacks, uint Surplus, int Size, int SlotsLeft,
     uint UnitPrice, decimal OwnUnitsPerDay, ulong UnitsListed, bool FullOnly, bool ListsLeftovers,
-    int ListingsUp = 0, bool MayPassLimit = false);
+    int ListingsUp = 0, decimal FillerDays = 0m);
 
 /// <param name="Listings">Listings to make, the last of them smaller when units are left over.</param>
 /// <param name="Units">Units in them together.</param>
@@ -28,12 +30,6 @@ public static class BagListingPolicy
     /// limit one deep holding once took 28 of 51 slots, and what a trip brought home had to wait.
     /// </summary>
     public const int MostListingsToFillSlots = 20;
-
-    /// <summary>
-    /// A listing past the usual limit is not taken down again for something better, so it only
-    /// goes up when our own sales should clear it, and what is up before it, within this time.
-    /// </summary>
-    public const decimal FillerMaximumDays = 14m;
 
     /// <summary>
     /// The listings that go up now. Every item first gets the whole listings its usual limit
@@ -63,11 +59,12 @@ public static class BagListingPolicy
     /// <param name="listingsUp">Listings it has, those its usual limit still allows included.</param>
     /// <param name="unitsUp">Units in them.</param>
     /// <param name="unitsLeft">Units that wait in the bags after those.</param>
-    public static int FillersFor(int listingsUp, ulong unitsUp, ulong unitsLeft, int size, decimal ownUnitsPerDay)
+    /// <param name="days">The time within which our own sales should clear them all.</param>
+    public static int FillersFor(int listingsUp, ulong unitsUp, ulong unitsLeft, int size, decimal ownUnitsPerDay, decimal days)
     {
         if (size <= 0 || ownUnitsPerDay <= 0)
             return 0;
-        var soon = decimal.Floor((FillerMaximumDays * ownUnitsPerDay - unitsUp) / size);
+        var soon = decimal.Floor((days * ownUnitsPerDay - unitsUp) / size);
         return (int)Math.Clamp(Math.Min(soon, unitsLeft / (ulong)size), 0m, Math.Max(0, MostListingsToFillSlots - listingsUp));
     }
 
@@ -97,8 +94,8 @@ public static class BagListingPolicy
             {
                 if (!AtLimit)
                     return Line.FullOnly || Line.ListsLeftovers ? 0 : Rest;
-                return Line.MayPassLimit && Available >= size && FillersFor(Line.ListingsUp + Listings, Line.UnitsListed + Units,
-                    Available, (int)size, Line.OwnUnitsPerDay) > 0 ? NextWhole : 0;
+                return Available >= size && FillersFor(Line.ListingsUp + Listings, Line.UnitsListed + Units,
+                    Available, (int)size, Line.OwnUnitsPerDay, Line.FillerDays) > 0 ? NextWhole : 0;
             }
         }
 

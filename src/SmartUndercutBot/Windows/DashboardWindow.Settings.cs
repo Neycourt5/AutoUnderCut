@@ -66,8 +66,8 @@ public sealed partial class DashboardWindow
                 "spare stock outside your preferred lines. Preferred lines are not limited by it.", 0, 100,
                 static x => x.ProcurementBufferGilPercent, static (x, v) => x.ProcurementBufferGilPercent = v);
             Percent("Margin of a really good deal", "A lot of any other line with at least this margin may take all your gil, and is bought even while " +
-                "plenty waits in your bags. It also has to earn the least profit of a lot every day, in each sale slot it fills. The limits for " +
-                "opportunistic lines and slow goods still hold. 0: no such exception.", 0, 1_000,
+                "plenty waits in your bags. It also has to earn the least profit of a lot every day, and at least 25,000 gil, in each sale slot it " +
+                "fills. The limits for opportunistic lines and slow goods still hold. 0: no such exception.", 0, 1_000,
                 static x => x.ProcurementGoodDealRoiPercent, static (x, v) => x.ProcurementGoodDealRoiPercent = v);
             ImGui.EndTable();
         }
@@ -129,7 +129,8 @@ public sealed partial class DashboardWindow
                 "so the more there is already, the better the next offer has to be."))
         {
             StockUp(config);
-            Number("Preferred lines", "Bought up to this many days at the usual margin.", 0.25m, 7m, 0.5f, "%g d",
+            Number("Preferred lines", "Bought up to this many days at the usual margin, and up to a third of them while plenty waits in your bags.",
+                0.25m, 7m, 0.5f, "%g d",
                 static x => x.ProcurementPreferredCoverageDays, static (x, v) => x.ProcurementPreferredCoverageDays = v);
             Number("Secondary lines", "Other markets with real value and demand.", 0.25m, 7m, 0.25f, "%g d",
                 static x => x.ProcurementSecondaryCoverageDays, static (x, v) => x.ProcurementSecondaryCoverageDays = v);
@@ -150,7 +151,8 @@ public sealed partial class DashboardWindow
         if (Section("Sale slots"))
         {
             Whole("Most listings of one item", "So one deep position cannot crowd out the rest. What is bought beyond it waits in your bags and goes up as these sell. " +
-                    $"Only slots that would stay empty get more of the same, up to {BagListingPolicy.MostListingsToFillSlots}.",
+                    $"Only slots that would stay empty get more of the same, up to {BagListingPolicy.MostListingsToFillSlots}. Slow goods have one listing, and get " +
+                    "a second one only there too.",
                 1, 60, string.Empty, static x => x.ProcurementEmergencyMaximumSlotsPerItem, static (x, v) => x.ProcurementEmergencyMaximumSlotsPerItem = v);
             var counted = automation.LastKnownSaleSlotCapacity ?? 0;
             Switch("Fill every retainer", "Twenty sale slots for each one you have, counted at every full check. " + (counted > 0
@@ -216,10 +218,12 @@ public sealed partial class DashboardWindow
         var most = Days(100_000m);
         var steps = new[] { usual, usual + 20m, usual + 40m, usual + 80m }
             .Select(x => (Margin: x, Days: Days(x))).DistinctBy(x => x.Days).ToArray();
+        var less = Days(usual) - policy.WhilePlentyWaits().CoverageDaysFor(PortfolioTier.Core, usual, usual);
         return steps.Length == 1
             ? $"With these numbers a preferred line is bought up to {steps[0].Days:0.#} days of stock, whatever the margin."
             : $"With these numbers a preferred line that sells fast is bought up to {string.Join(", ", steps.Select(x => $"{x.Days:0.#} days at {x.Margin:0}%"))}, " +
-              $"and never past {most:0.#}.";
+              $"and never past {most:0.#}." + (config.ContinueShoppingWhenStocked && less > 0
+                  ? $" While plenty waits in your bags, all but the last are {less:0.#} day{(less == 1 ? string.Empty : "s")} less." : string.Empty);
     }
 
     private const string SeasonHelp = "The day new food and potions replace the ones you trade, such as the release of an expansion. Less and less of them is " +

@@ -315,7 +315,9 @@ public sealed record ProcurementPlanRequest(
     uint? NonPreferredGilBudget = null,
     int? NonPreferredSaleSlots = null,
     // The moment the sales are counted back from; the clock's own time when null.
-    DateTimeOffset? Now = null);
+    DateTimeOffset? Now = null,
+    // Really good deals may be bought past FreeSaleSlots and wait in the bags.
+    bool GoodDealsNeedNoRoom = false);
 
 public sealed record LiveMarketPlanRequest(
     IReadOnlyList<ProcurementMarketItem> Markets,
@@ -335,7 +337,8 @@ public sealed record LiveMarketPlanRequest(
     int PortfolioCapacitySlots = 0,
     ProcurementEconomicPolicy? Economics = null,
     uint? NonPreferredGilBudget = null,
-    int? NonPreferredSaleSlots = null);
+    int? NonPreferredSaleSlots = null,
+    bool GoodDealsNeedNoRoom = false);
 
 public sealed record ProcurementOrder(
     uint ItemId,

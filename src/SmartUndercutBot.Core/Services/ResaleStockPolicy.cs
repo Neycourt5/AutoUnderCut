@@ -150,10 +150,11 @@ public static class ResaleStockPolicy
         rule is { LiquidateOnly: true } or { Steady: true } ? Math.Min(rule.MaximumSaleSlots, perItem) : perItem;
 
     /// <summary>
-    /// Whether more than the usual listings may go up where a slot would stay empty. Of a slow
-    /// line there is never more than its own: a second one only waits behind the first.
+    /// A listing past the usual number only goes up where a slot would stay empty, and is not
+    /// taken down again for something better. So our own sales should clear it, and what is up
+    /// before it, within this many days: fewer for a slow line, which usually has one listing.
     /// </summary>
-    public static bool FillsEmptySlots(ProcurementRule? rule) => rule?.Steady != true;
+    public static decimal FillerDays(ProcurementRule? rule) => rule?.Steady == true ? 7m : 14m;
 
     public static uint BagReserve(ProcurementRule? rule, string name, uint consumableReserve) =>
         Math.Max(rule?.OwnUnits ?? 0, rule?.BagReserveQuantity ?? (IsCuratedConsumable(name) ? consumableReserve : 0));

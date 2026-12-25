@@ -92,19 +92,28 @@ public sealed class BagListingTests
         Assert.Equal(101u, bell.InBags(Dexterity));
     }
 
-    [Fact]
-    public void OfASlowLineOnlyWhatThePluginBoughtIsSoldAndOneAtATime()
+    [Theory]
+    // Fifty-nine others are up: the last slot takes one of the three that were bought.
+    [InlineData(59, 3, 1)]
+    // Slots would stay empty. Of three a day one is ours, so all three sell within a week.
+    [InlineData(0, 3, 3)]
+    // At one a day a second one would wait too long behind the first.
+    [InlineData(0, 1, 2)]
+    public void OfASlowLineOnlyWhatThePluginBoughtIsSold(int others, int perDay, int up)
     {
         using var bell = new Bell();
-        var rule = bell.Sell(Dye, "Pure White Dye", 60_000, perDay: 3, listing: 1);
+        bell.Game.ItemNames[999] = "Something else";
+        bell.PutUp(999, 1_000, highQuality: false, Enumerable.Repeat(1u, others).ToArray());
+        var rule = bell.Sell(Dye, "Pure White Dye", 60_000, perDay: perDay, listing: 1);
         rule.PreferredStock = rule.Consumable = false;
         (rule.Steady, rule.ListFromBags, rule.MaximumSaleSlots, rule.OwnUnits) = (true, true, 1, 2);
         rule.AllowHighQuality = rule.RequireHighQuality = false;
         bell.Config.Current.PerItemRules[Dye] = new() { CostBasis = 40_000, CostBasisUnits = 3 };
         bell.PutInBags(Dye, 5, highQuality: false);
         bell.Fill();
-        Assert.Equal(1u, Assert.Single(bell.Up(Dye)).Quantity);
-        Assert.Equal(4u, bell.InBags(Dye));
+        Assert.All(bell.Up(Dye), x => Assert.Equal(1u, x.Quantity));
+        // Two are the player's own.
+        Assert.Equal((up, 5u - (uint)up), (bell.Up(Dye).Length, bell.InBags(Dye)));
     }
 
     /// <summary>A summoning bell with three retainers, the player's bags, and the home market.</summary>

@@ -61,7 +61,8 @@ public static class StockOverview
                 key.IsHighQuality, listed, rows.Length, inBag, paid, costedUnits, (ulong)Math.Max(0m, worth),
                 costedUnits == 0 || worth <= 0 ? null : (long)(worth * costedUnits / units) - (long)paid,
                 oldest is null ? null : (decimal)Math.Max(0, (now - oldest.FirstSeenAt).TotalDays),
-                oldest is { AgeKnown: false }, pace, pace > 0 ? units / pace : null));
+                oldest is { AgeKnown: false }, pace, pace > 0 ? units / pace : null,
+                (ulong)Math.Max(0, held.GetValueOrDefault(key)?.Kept ?? 0)));
         }
         return lines.OrderByDescending(x => x.Cost).ThenByDescending(x => x.WorthNow)
             .ThenBy(x => x.ItemName, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -73,8 +74,8 @@ public static class StockOverview
         var listed = stock.Aggregate(0UL, (sum, x) => sum + x.ListedCost);
         var cost = stock.Aggregate(0UL, (sum, x) => sum + x.Cost);
         var worth = stock.Aggregate(0UL, (sum, x) => sum + x.WorthNow);
-        var known = stock.Sum(x => x.Units == 0 ? 0m : (decimal)x.WorthNow * x.CostedUnits / x.Units);
-        return new(wallet, retainerGil, listed, cost - listed, worth, stock.Sum(x => x.Gain ?? 0), worth - Math.Min(worth, (ulong)known));
+        return new(wallet, retainerGil, listed, cost - listed, worth, stock.Sum(x => x.Gain ?? 0),
+            stock.Aggregate(0UL, (sum, x) => sum + x.WorthOfUnknownCost));
     }
 
     /// <summary>

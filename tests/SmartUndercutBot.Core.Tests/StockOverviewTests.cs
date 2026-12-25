@@ -89,6 +89,21 @@ public sealed class StockOverviewTests
     }
 
     [Fact]
+    public void BuyingALineThePlayerKeepsSomeOfDoesNotMakeThemRicher()
+    {
+        // 77 potions of the player's own, with a hundred to be kept: nothing prices them.
+        MoneyPlacement Money(ulong gil, long units, HeldPosition[] books, PortfolioBagStockEstimate[] prices) =>
+            StockOverview.Place(gil, 0, StockOverview.Build(new Dictionary<(uint, bool), HeldStock> { [(Potion, true)] = new("Potion", units, 100) },
+                books, [], prices, [], (_, _) => 0m, Now));
+        Assert.Equal(4_000_000UL, Money(4_000_000, 77, [new(Potion, "Potion", true, 77, 0, 0, Now)], []).Worth);
+        // Ninety-nine more give all of them a price.
+        PortfolioBagStockEstimate[] priced = [new(Potion, "Potion", true, 76, 1_950, BagValuationSource.HomeMarket, 0m)];
+        Assert.Equal(4_000_000UL, Money(3_833_680, 176, [new(Potion, "Potion", true, 176, 99, 166_320, Now)], priced).Worth);
+        // What is held beyond the hundred counts, at today's price.
+        Assert.Equal(4_000_000UL + 50 * 1_950, Money(4_000_000, 150, [new(Potion, "Potion", true, 150, 0, 0, Now)], priced).Worth);
+    }
+
+    [Fact]
     public void WhatSellingBelowCostWouldBringLeavesTheRestOut()
     {
         var stock = StockOverview.Build(Held((Potion, 100), (Food, 100), (77, 10)),

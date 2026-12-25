@@ -104,8 +104,8 @@ public sealed partial class ProcurementController
         var config = configuration.Current;
         var now = timeProvider.GetUtcNow();
         var enough = Math.Clamp(config.TargetedTripMinimumWorlds, 1, Math.Max(1, config.TargetedTripMaximumWorlds));
-        // While the bags keep the shelves full by themselves, only a good trip is worth the time.
-        var stocked = !manual && HasAmpleResaleStock;
+        // While plenty waits in the bags, only a good trip is worth the time.
+        var stocked = !manual && PlentyWaits;
         var minimum = stocked ? Math.Max(config.TargetedTripMinimumProfit, config.StockedTripMinimumProfit) : config.TargetedTripMinimumProfit;
         var forecast = ForecastTrip(rules, now, new(
             Math.Clamp(config.TargetedTripMaximumWorlds, 1, 20),
@@ -119,7 +119,7 @@ public sealed partial class ProcurementController
         // Finding out more only helps while there is room and gil to buy more with.
         if (forecast.IsWorthwhile && (known >= enough || forecast.IsFull || !due))
             return Aim();
-        // Nor is a tour that only reads prices worth it while the shelves stay full without a trip.
+        // Nor is a tour that only reads prices worth it then.
         if (due && !stocked || manual && forecast.Stops.Count == 0)
         {
             var open = ShoppingWorldsFor(TryGetHomeWorld(out var home) ? home : homeWorld).Where(w => CanVisit(w, now)).ToArray();
@@ -147,7 +147,7 @@ public sealed partial class ProcurementController
             : $"Worlds without recent prices are read again from {NextFullCircuitAllowedAt?.LocalDateTime:t}";
         return new(TripChoice.StayHome, forecast, [], (forecast.Stops.Count > 0
             ? $"the best trip known is worth about {forecast.ExpectedProfit:N0} gil, under the " +
-              $"{minimum:N0} gil a trip has to earn{(stocked ? " while the bags can fill every sale slot" : string.Empty)}"
+              $"{minimum:N0} gil a trip has to earn{(stocked ? " with so much to sell" : string.Empty)}"
             : forecast.BestKnownProfit > 0
                 ? $"no single world holds more than about {forecast.BestKnownProfit:N0} gil of profit"
                 : "no remembered price on any world passes the buying rules") + $". {next}");
@@ -205,7 +205,8 @@ public sealed partial class ProcurementController
             MarketTaxPercent: config.Fees.MarketTaxPercent,
             Economics: Economics,
             NonPreferredGilBudget: NonPreferredSpendableGil(newTrip),
-            NonPreferredSaleSlots: OrdinaryPurchaseSlots());
+            NonPreferredSaleSlots: OrdinaryPurchaseSlots(),
+            GoodDealsNeedNoRoom: config.ContinueShoppingWhenStocked);
     }
 
     /// <summary>

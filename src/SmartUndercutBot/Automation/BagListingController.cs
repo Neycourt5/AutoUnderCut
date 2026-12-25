@@ -39,14 +39,14 @@ public sealed record CuratedBagStock(
     bool SellOff,
     bool ListsLeftovers,
     int ListingsUp,
-    bool FillsEmptySlots)
+    decimal FillerDays)
 {
     /// <summary>How many listings it makes in the end, not only those that may go up now.</summary>
     public int ListingsWaiting => (int)Math.Min(int.MaxValue,
         ((long)Surplus + (FullStacksOnly ? 0 : TargetStackSize - 1)) / Math.Max(1, TargetStackSize));
 
     /// <summary>Whether any of it could go up now, be it only into a slot nothing else fills.</summary>
-    public bool CouldGoUp => StackCount > 0 || FillsEmptySlots && Surplus >= TargetStackSize;
+    public bool CouldGoUp => StackCount > 0 || Eligible && Surplus >= TargetStackSize;
 }
 
 public sealed class BagListingController : IBagListing, IDisposable
@@ -393,7 +393,7 @@ public sealed class BagListingController : IBagListing, IDisposable
                 stock.SlotsLeft, target.Value,
                 market is null ? 0m : SalesVelocityPolicy.DailyUnits(market, stock.IsHighQuality) *
                     procurement.CaptureShareFor(stock.ItemId, stock.IsHighQuality),
-                stock.UnitsListed, stock.FullStacksOnly, stock.ListsLeftovers, stock.ListingsUp, stock.FillsEmptySlots));
+                stock.UnitsListed, stock.FullStacksOnly, stock.ListsLeftovers, stock.ListingsUp, stock.FillerDays));
         }
 
         var queuedStacks = 0;
@@ -445,8 +445,8 @@ public sealed class BagListingController : IBagListing, IDisposable
           (line.FullOnly ? "food and potions only go up in whole ones." : "no open slot is left for a smaller one.")
         : $"It has {line.ListingsUp} listing(s) up, " + (
           openSlots <= 0 ? "as many as one item usually gets, and no open slot is left for more."
-          : !line.MayPassLimit || line.ListingsUp >= BagListingPolicy.MostListingsToFillSlots ? "as many as it may have."
-          : $"and one more would not sell within {BagListingPolicy.FillerMaximumDays:0} days.");
+          : line.ListingsUp >= BagListingPolicy.MostListingsToFillSlots ? "as many as it may have."
+          : $"and one more would not sell within {line.FillerDays:0} days.");
 
     private void TryAutomaticStart()
     {
@@ -528,7 +528,7 @@ public sealed class BagListingController : IBagListing, IDisposable
                     group.Select(x => x.Quantity).ToArray(), eligible ? surplus : 0, slotLimit,
                     listedStock.Where(x => x.IsHighQuality == group.Key.IsHighQuality).Aggregate(0UL, (sum, x) => sum + x.Quantity),
                     fullStacks, buyRule?.LiquidateOnly == true, ResaleStockPolicy.ListsLeftovers(buyRule),
-                    ownedSlots, eligible && ResaleStockPolicy.FillsEmptySlots(buyRule));
+                    ownedSlots, ResaleStockPolicy.FillerDays(buyRule));
             })
             .OrderBy(x => x.ItemName, StringComparer.OrdinalIgnoreCase)
             .ToArray();

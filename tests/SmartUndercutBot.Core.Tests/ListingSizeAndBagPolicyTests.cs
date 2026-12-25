@@ -168,7 +168,7 @@ public sealed class ListingSizeAndBagPolicyTests
         BagLine[] bags =
         [
             Line(1, 4_159, 50, slotsLeft: 0, price: 2_017, perDay: 1_143m, fullOnly: true, stacks: [999, 999, 999, 999, 263]) with
-                { ListingsUp = 9, UnitsListed = 597, MayPassLimit = true },
+                { ListingsUp = 9, UnitsListed = 597, FillerDays = 14m },
             Line(2, 1, 1, price: 60_000, perDay: 0.5m),
         ];
         var one = BagListingPolicy.Choose(bags, 1).ToDictionary(x => x.Line.ItemId);
@@ -181,30 +181,45 @@ public sealed class ListingSizeAndBagPolicyTests
         // Never more than twenty of one item, however many slots stand empty.
         Assert.Equal(11, BagListingPolicy.Choose(bags, 50).Single(x => x.Line.ItemId == 1).Listings);
         // And none of a line that does not do it.
-        bags[0] = bags[0] with { MayPassLimit = false };
+        bags[0] = bags[0] with { FillerDays = 0m };
         Assert.Equal(0, BagListingPolicy.Choose(bags, 50).Single(x => x.Line.ItemId == 1).Listings);
     }
 
     [Fact]
     public void FoodLeftOverNeverTakesASlot() =>
-        Assert.Equal(0, Assert.Single(BagListingPolicy.Choose([Line(1, 30, 50, fullOnly: true) with { MayPassLimit = true }], 5)).Listings);
+        Assert.Equal(0, Assert.Single(BagListingPolicy.Choose([Line(1, 30, 50, fullOnly: true) with { FillerDays = 14m }], 5)).Listings);
 
     [Fact]
     public void ASlotIsNotFilledWithWhatWouldStayUpForWeeks()
     {
         // Nine listings of 99 are up. At 65 a day that is nearly fourteen days; at 100 there is room for five more.
-        Assert.Equal(0, BagListingPolicy.FillersFor(9, 891, 2_000, 99, 65m));
-        Assert.Equal(5, BagListingPolicy.FillersFor(9, 891, 2_000, 99, 100m));
+        Assert.Equal(0, BagListingPolicy.FillersFor(9, 891, 2_000, 99, 65m, 14m));
+        Assert.Equal(5, BagListingPolicy.FillersFor(9, 891, 2_000, 99, 100m, 14m));
         // Whole listings only, and none when nobody is known to buy it.
-        Assert.Equal(1, BagListingPolicy.FillersFor(9, 891, 197, 99, 200m));
-        Assert.Equal(0, BagListingPolicy.FillersFor(9, 891, 2_000, 99, 0m));
+        Assert.Equal(1, BagListingPolicy.FillersFor(9, 891, 197, 99, 200m, 14m));
+        Assert.Equal(0, BagListingPolicy.FillersFor(9, 891, 2_000, 99, 0m, 14m));
+    }
+
+    [Fact]
+    public void ASlowGoodGetsASecondListingOnlyIfItSellsWithinAWeek()
+    {
+        var days = ResaleStockPolicy.FillerDays(new() { Steady = true });
+        Assert.Equal((7m, 14m, 14m), (days, ResaleStockPolicy.FillerDays(new()), ResaleStockPolicy.FillerDays(null)));
+        BagLine Waiting(decimal perDay) => Line(1, 99, 99, slotsLeft: 0, price: 3_816, perDay: perDay) with
+            { ListingsUp = 1, UnitsListed = 99, FillerDays = days };
+        // The food that waited on 25 December beside a slot nothing else could fill: 49 a day are ours.
+        Assert.Equal((1, 1), Chosen(Waiting(49m), 1));
+        Assert.Equal((0, 0), Chosen(Waiting(49m), 0));
+        Assert.Equal((0, 0), Chosen(Waiting(20m), 1));
+
+        static (int, int) Chosen(BagLine line, int open) => BagListingPolicy.Choose([line], open).Select(x => (x.Listings, x.PastLimit)).Single();
     }
 
     [Fact]
     public void EmptySlotsGoToWhateverBringsInMostADay()
     {
         BagLine Full(uint id, uint price, decimal perDay, ulong up) => Line(id, 900, 99, slotsLeft: 0, price: price, perDay: perDay) with
-            { ListingsUp = 9, UnitsListed = up, MayPassLimit = true };
+            { ListingsUp = 9, UnitsListed = up, FillerDays = 14m };
         // The slower good is worth more a listing until enough of it is up.
         var chosen = BagListingPolicy.Choose([Full(1, 2_000, 1_000m, 891), Full(2, 2_400, 900m, 891)], 4).ToDictionary(x => x.Line.ItemId);
         Assert.Equal(4, chosen[1].Listings + chosen[2].Listings);

@@ -100,25 +100,34 @@ public sealed class StockBalanceTests
 
     [Theory]
     // One lot of potions promises about 89,000 gil, two about 178,000.
-    [InlineData(1, false)]
-    [InlineData(2, true)]
-    public void WhileStockedATripHasToPromiseAHundredThousand(int lots, bool leaves)
+    [InlineData(1, 9, false)]
+    [InlineData(2, 9, true)]
+    // One slot is open that popcorn with its twenty listings may not have. That is no reason to leave for less.
+    [InlineData(1, 20, false)]
+    [InlineData(2, 20, true)]
+    public void WhileStockedATripHasToPromiseAHundredThousand(int lots, int popcornUp, bool leaves)
     {
         using var run = December24(3.7m, potionDays: 0m, offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, lots)]);
+        PopcornUp(run, popcornUp, open: 1);
         Schedule(run);
-        Assert.True(run.Controller.HasAmpleResaleStock);
+        Assert.Equal((true, popcornUp == 9), (run.Controller.PlentyWaits, run.Controller.HasAmpleResaleStock));
         for (var i = 0; i < 2 * 60 * 6 && run.Game.Bought.Count == 0; i++) run.Tick(10);
         Assert.Equal(leaves, run.Game.Bought.Count > 0);
     }
 
     [Theory]
     // Popcorn enough for the shelves: nobody tours the worlds for prices alone, not even after a day and more.
-    [InlineData(3.7, 0, false)]
+    [InlineData(3.7, 0, 9, false)]
+    // Nor for one slot, or three, that nothing in the bags may fill. Four are worth finding out more.
+    [InlineData(3.7, 1, 20, false)]
+    [InlineData(3.7, 3, 20, false)]
+    [InlineData(3.7, 4, 20, true)]
     // Empty bags: somebody has to find out what there is.
-    [InlineData(0, 12, true)]
-    public void ATourThatOnlyReadsPricesHasToWaitWhileStocked(double popcornDays, int open, bool leaves)
+    [InlineData(0, 12, 0, true)]
+    public void ATourThatOnlyReadsPricesHasToWaitWhileStocked(double popcornDays, int open, int popcornUp, bool leaves)
     {
         using var run = December24((decimal)popcornDays, potionDays: 0m, gil: 5_500_000, open: open);
+        PopcornUp(run, popcornUp, open);
         Schedule(run);
         run.Config.Current.LastFullCircuitAt = run.Now.AddHours(-30);
         for (var i = 0; i < 2 * 60 * 6 && !run.Game.Commands.Any(IsTravel); i++) run.Tick(10);
@@ -165,7 +174,7 @@ public sealed class StockBalanceTests
         Complete(run);
         Assert.Contains(run.Game.Commands, x => x == "/li Gilgamesh");
         Assert.Equal(lots, run.Game.Bought.Count);
-        Assert.Equal(lots == 0, run.Log.Messages.Any(x => x.Contains("SKIPPED BUY") && x.Contains("other spare stock is used up")));
+        Assert.Equal(lots == 0, run.Log.Messages.Any(x => x.Contains("SKIPPED BUY") && x.Contains("only a really good deal is bought")));
     }
 
     [Fact]
@@ -186,6 +195,25 @@ public sealed class StockBalanceTests
             offers: [new("Gilgamesh", Popcorn, At(PopcornPrice, 21), 99, 20)]);
         Complete(run);
         Assert.Equal(7, run.Game.Bought.Count(x => x.Item == Popcorn));
+    }
+
+    [Theory]
+    // Half a day of a line that is sold out, and not a day and a half, while the shelves are looked after.
+    [InlineData(3.7, 1, 9, 23, 2)]
+    // The first trip of 25 December: one slot that popcorn with its twenty listings may not have.
+    [InlineData(3.7, 1, 20, 23, 2)]
+    // A better offer is worth more of it.
+    [InlineData(3.7, 1, 9, 45, 6)]
+    // Nothing waits: that trip is there to stock up.
+    [InlineData(0, 12, 0, 23, 4)]
+    public void WhilePlentyWaitsAnOrdinaryMarginBuysLittle(double popcornDays, int open, int popcornUp, int margin, int lots)
+    {
+        using var run = December24((decimal)popcornDays, potionDays: 0m, gil: 7_500_000, open: open,
+            offers: [new("Gilgamesh", Potion, At(PotionPrice, margin), 99, 14)]);
+        PopcornUp(run, popcornUp, open);
+        Assert.Equal((popcornUp > 0, popcornUp == 9), (run.Controller.PlentyWaits, run.Controller.HasAmpleResaleStock));
+        Complete(run);
+        Assert.Equal(lots, run.Game.Bought.Count(x => x.Item == Potion));
     }
 
     [Fact]
@@ -224,6 +252,44 @@ public sealed class StockBalanceTests
 
         run.Config.Current.ShoppingTripMinimumGil = 200_000;
         Assert.Equal(200_000u, run.Controller.TripMinimumGil);
+    }
+
+    [Theory]
+    [InlineData(3.7, 10_000_000)]
+    [InlineData(0, 300_000)]
+    public void GilIsSavedUpTheSameWayWithAFixedNumberOfSpareListings(double popcornDays, int needed)
+    {
+        using var run = December24((decimal)popcornDays, potionDays: 0m);
+        run.Config.Current.ShoppingTripMinimumGil = 10_000_000;
+        run.Config.Current.ContinueShoppingWhenStocked = false;
+        Assert.Equal((uint)needed, run.Controller.TripMinimumGil);
+        Assert.False(run.Controller.PlentyWaits);
+    }
+
+    [Theory]
+    // The least profit of a lot, but never so little that goods which sit for weeks pass for good deals.
+    [InlineData(5_000, 25_000)]
+    [InlineData(40_000, 40_000)]
+    public void AReallyGoodDealEarnsAtLeastTwentyFiveThousandADay(int perLot, int perDay)
+    {
+        var config = new Configuration { ProcurementMinimumProfitPerSaleSlot = (uint)perLot };
+        Assert.Equal(perDay, config.EconomicPolicy.GoodDealGilPerDay);
+    }
+
+    [Fact]
+    public void AReallyGoodDealComesAlongPastTheListingsOfATrip()
+    {
+        // Twelve listings are a trip's worth. The potions, preferred, would fill all of them.
+        using var run = December24(0m, potionDays: 0m, gil: 7_500_000, open: 0, offers:
+        [
+            new("Gilgamesh", Potion, At(PotionPrice, 150), 99, 8), new("Gilgamesh", Popcorn, At(PopcornPrice, 60), 99, 8),
+        ]);
+        run.Config.Current.ProcurementRules[0].PreferredStock = false;
+        Complete(run);
+        Assert.Equal(8, run.Game.Bought.Count(x => x.Item == Potion));
+        // Each lot fills two listings of fifty.
+        Assert.True(run.Game.Bought.Count(x => x.Item == Popcorn) * 2 + 8 > 12, $"{run.Game.Bought.Count} lots bought");
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("LEAVING with") && x.Contains("really good deals and slow goods do not count toward that"));
     }
 
     [Fact]
@@ -289,8 +355,8 @@ public sealed class StockBalanceTests
         Assert.Equal([Potion, Popcorn], deep.Select(x => x.ItemId).ToArray());
         Assert.InRange(deep[0].Days, 7.2m, 7.4m);
         Assert.InRange(deep[1].Days, 3.6m, 3.8m);
-        // Twenty is the usual margin, and every day past the first one and a half takes ten more.
-        Assert.InRange(deep[1].MarginNeeded!.Value, 41m, 43m);
+        // Twenty is the usual margin, and every day past the first half takes ten more while so much waits.
+        Assert.InRange(deep[1].MarginNeeded!.Value, 51m, 53m);
         Assert.Null(deep[1].BestOffer);
 
         // The best of what is on offer elsewhere, but not a few units that would never pay for a slot.
@@ -301,8 +367,11 @@ public sealed class StockBalanceTests
         ]);
         Assert.InRange(offered.Controller.DeepLines().Single().BestOffer!.Value, 30m, 32m);
 
-        using var thin = December24(1m, potionDays: 0m);
-        Assert.Empty(thin.Controller.DeepLines());
+        // One day is little by itself, but more than comes at the usual margin while so much waits.
+        using var plenty = December24(1m, potionDays: 0m);
+        Assert.InRange(plenty.Controller.DeepLines().Single().MarginNeeded!.Value, 24m, 26m);
+        using var little = December24(0.4m, potionDays: 0m);
+        Assert.Empty(little.Controller.DeepLines());
     }
 
     [Fact]
@@ -432,6 +501,13 @@ public sealed class StockBalanceTests
         ProcurementMarketItem Market(uint item, uint price, decimal perDay) => new(item, item == Popcorn ? "Caramel Popcorn"
                 : "Grade 4 Gemdraught of Intelligence", [new(item, 500, 600, "Siren", 2, price, 3_960, true)],
             Enumerable.Range(1, 160).Select(i => new ProcurementSale(price, (uint)(perDay / 24m), true, run.Now.AddHours(-i))).ToArray(), HqSalesPerDay: perDay);
+    }
+
+    /// <summary>Other listings of popcorn than its usual nine, and something slow on the rest of the slots.</summary>
+    private static void PopcornUp(Route run, int listings, int open)
+    {
+        if (listings > 0)
+            run.Repricing.ListedStock = [new(Popcorn, true, 50u * (uint)listings, listings), new(900, false, 1, 60 - open - listings)];
     }
 
     private static ProcurementRule Line(uint item, string name, int listing) => new()

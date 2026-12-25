@@ -39,8 +39,8 @@ Read from the player's own log, books and settings of 22 to 24 December, and the
 - [x] Simulator with December's markets, nine situations with eight seeds each: better in all nine, by 3 to 17% (65 of 72 pairs) without the two dyes, by 8 to 24% (69 of 72) with them.
 - [x] The settings upgrade was rehearsed on a copy of the live file.
 - [x] The changed parts of the dashboard were drawn without the game.
-- [ ] A last review by further agents is under way. What it finds follows in the next version.
-- [ ] Not run in the game. What to look for is under "To look at in the first live session" below.
+- [x] A last review by four agents before the release found nothing serious. What it and the rounds after it did find is in v1.0.0.85 above.
+- [x] Run in the game from 09:41 on the day of the release. What it showed is under v1.0.0.85 above.
 
 None of this is a forecast. The replay and the simulator earn more than the game does, so they only say which rule is better.
 
@@ -57,7 +57,9 @@ None of this is a forecast. The replay and the simulator earn more than the game
 
 ## Publication
 
-- [ ] Publish v1.0.0.84 and check its installer.
+- [x] Released on 2026-12-25 and verified from the public download URLs. Commit 97233d4 pushed to origin/main, annotated tag v1.0.0.84 on it. The Release workflow and Build both succeeded on that commit, at 15:21 UTC.
+- The public latest `repo.json` and the ZIP manifest report 1.0.0.84 / API 15. The SHA-256 of the ZIP matches GitHub's digest: B197729A01FA0CE504B9A5131A00C5210B166596728EB06BB254918CBC6D223E.
+- The text of its tag names the release before it. The tag stands on the right commit, and a published tag is not replaced.
 
 # Completed: steady sellers, taking a loss, and boards that ignore a click (v1.0.0.83)
 
@@ -350,7 +352,7 @@ The first live sessions since v1.0.0.73 were on 2026-12-22 with v1.0.0.81 and on
 New in v1.0.0.84:
 
 - `Settings updated from version 49 to 50`: once, with what changed and where the old settings are.
-- `SOLD WHILE AWAY`: at the first check, for whatever sold while the plugin was stopped. If gil was taken off the retainers by hand before that, whether its sales are still booked.
+- `SOLD WHILE AWAY`: only for gil taken off a retainer by hand, from the third full check after the update at the earliest. Sales whose gil still lies on the retainers are booked as before, without this line.
 - **60 of 60**: whether a slot is still open after a pass while the bags hold something for it. `BAG STOCK HELD` and `LISTING CAP` say why.
 - How many listings of popcorn go up beyond nine, and how fast they sell. The replay says extra listings of one item add next to nothing, so they are only for slots that would stay empty.
 - `SKIPPED BUY` with "days of stock are held already": that what is refused at a board really is more of the same.

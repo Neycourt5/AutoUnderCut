@@ -25,12 +25,19 @@ public sealed record StockLine(
     decimal? OldestDays,
     bool OldestIsAtLeast,
     decimal UnitsPerDay,
-    decimal? DaysLeft)
+    decimal? DaysLeft,
+    ulong KeptUnits = 0)
 {
     public ulong Units => ListedUnits + BagUnits;
     public decimal? UnitCost => CostedUnits == 0 ? null : (decimal)Cost / CostedUnits;
     /// <summary>What the units of known cost should bring, the part a gain or a loss is about.</summary>
     public ulong CostedWorth => Units == 0 ? 0 : (ulong)((decimal)WorthNow * CostedUnits / Units);
+    /// <summary>
+    /// What the units of unknown cost should bring, beyond those the player keeps. The first purchase
+    /// of a potion would otherwise put a price on seventy of the player's own as well.
+    /// </summary>
+    public ulong WorthOfUnknownCost => Units <= CostedUnits + KeptUnits ? 0
+        : (ulong)((decimal)WorthNow * (Units - CostedUnits - KeptUnits) / Units);
     /// <summary>The part of the cost that is on the retainers, by units.</summary>
     public ulong ListedCost => Units == 0 ? 0 : (ulong)((decimal)Cost * ListedUnits / Units);
 }
@@ -38,7 +45,9 @@ public sealed record StockLine(
 /// <summary>Where the money is right now. Only gil is gil: stock is shown at what it cost.</summary>
 /// <param name="StockWorth">Expected proceeds of all stock after fees. Not earned until it sells.</param>
 /// <param name="Unrealized">What stock of known cost should bring beyond that cost.</param>
-/// <param name="WorthOfUnknownCost">The part of <paramref name="StockWorth"/> no cost is on record for.</param>
+/// <param name="WorthOfUnknownCost">
+/// The part of <paramref name="StockWorth"/> no cost is on record for, without what the player keeps.
+/// </param>
 public sealed record MoneyPlacement(
     ulong Wallet, ulong RetainerGil, ulong ListedCost, ulong BagCost, ulong StockWorth, long Unrealized, ulong WorthOfUnknownCost)
 {

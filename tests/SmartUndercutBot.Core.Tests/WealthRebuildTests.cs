@@ -68,9 +68,17 @@ public sealed class WealthRebuildTests
         // As on 24 December: the plugin was off for some hours, stock sold, and the player took the gil out.
         // The books wrote 848,384 of cost off that day. The gil came in between the second and the third point.
         var books = Books([Sale(1, 100_000, 80_000)]);
+        ulong?[] After(ulong gone) => [571_578ul + 14_000_000 + gone + 80_000, 671_578ul + 14_000_000 + gone, 16_387_944, 16_387_944];
+        WealthSample[] points = [Point(0, 571_578), Point(2, 671_578), Point(6, 2_387_944), Point(7, 2_387_944, 14_000_000)];
+        // At the margin of that day's sales the 848,384 brought all of the 1,716,366.
+        books.Days["2026-12-23"] = new() { CostGone = 848_384, CostedRevenue = 210, CostOfSales = 100 };
+        Assert.Equal(After(848_384), Fill(books, points));
+        // At half that margin they brought 1,272,576. The rest was paid for stock nobody knows the cost of.
+        books.Days["2026-12-23"] = new() { CostGone = 848_384, CostedRevenue = 150, CostOfSales = 100 };
+        Assert.Equal(After(848_384 + 443_790), Fill(books, points));
+        // With no sales to go by, no gain is made up.
         books.Days["2026-12-23"] = new() { CostGone = 848_384 };
-        var worth = Fill(books, Point(0, 571_578), Point(2, 671_578), Point(6, 2_387_944), Point(7, 2_387_944, 14_000_000));
-        Assert.Equal([571_578ul + 14_000_000 + 848_384 + 80_000, 671_578ul + 14_000_000 + 848_384, 16_387_944, 16_387_944], worth);
+        Assert.Equal(After(1_716_366), Fill(books, points));
     }
 
     [Fact]

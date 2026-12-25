@@ -53,7 +53,8 @@ Start repeats this until you stop it:
 - Your share of each market is measured from your sales. Until then 30% is assumed.
 - At most 9 listings of one item are up, or as many as 20 where a sale slot would stay empty.
 - Once your bags can fill every open slot, other goods than your preferred lines get little of your
-  gil. A really good deal still gets all it needs: a margin of 45% or more on something that sells soon.
+  gil. A really good deal still gets what it needs: a margin of 45% or more on something that sells
+  soon. The limits for goods that sell little and for steady sellers still hold.
 - Lots are ranked by the gil they should earn per day, so a quick modest sale beats a slow
   large one.
 

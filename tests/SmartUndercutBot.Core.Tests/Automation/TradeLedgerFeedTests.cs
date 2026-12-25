@@ -72,6 +72,38 @@ public sealed class TradeLedgerFeedTests : IDisposable
     }
 
     [Fact]
+    public void WhatHappenedIsOnDiskSecondsLater()
+    {
+        var file = Path.Combine(directory, "trade-ledger-42.json");
+        var clock = new Clock();
+        // Never disposed: the game crashed.
+        var books = new TradeLedgerService(directory, () => 42, new AutomationLog(), clock);
+        books.Update(automationRunning: true);
+        books.TownFeesQuoted(new Dictionary<uint, decimal> { [1] = 3m }, null);
+        clock.Now += TimeSpan.FromSeconds(6);
+        var wait = System.Diagnostics.Stopwatch.StartNew();
+        while (!File.Exists(file) || !Saved().TownFees.ContainsKey(1))
+        {
+            Assert.True(wait.Elapsed < TimeSpan.FromSeconds(10), "It was not saved.");
+            // It asks on every frame: while the first save still runs, the next one waits.
+            books.Update(automationRunning: true);
+            Thread.Sleep(5);
+        }
+
+        TradeLedgerData Saved()
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return System.Text.Json.JsonSerializer.Deserialize<TradeLedgerData>(stream)!;
+        }
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = new(2026, 12, 25, 16, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
     public void ASlotRefilledInTheSameVisitDoesNotHideTheSale()
     {
         using var run = Stocked();

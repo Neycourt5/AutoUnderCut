@@ -419,7 +419,10 @@ public sealed class Configuration : IPluginConfiguration
         GoodDealRoiPercent: ProcurementGoodDealRoiPercent,
         // What a lot has to earn at all, such a one earns every day. Replayed at 15,000 slow goods
         // took the slots of better ones; at 40,000 nothing was gained and good offers were left.
-        GoodDealGilPerDay: ProcurementMinimumProfitPerSaleSlot);
+        GoodDealGilPerDay: Math.Max(LeastGoodDealGilPerDay, ProcurementMinimumProfitPerSaleSlot));
+
+    // Lower than this the exception for good deals lets in goods that sit for weeks.
+    private const uint LeastGoodDealGilPerDay = 25_000;
 
     [IgnoreDataMember]
     public PortfolioGates PortfolioGates
