@@ -1,6 +1,6 @@
 # How it buys and sells
 
-The rules as of version 1.0.0.83, settings version 49. The code is the authority; the file
+The rules as of version 1.0.0.84, settings version 50. The code is the authority; the file
 names are given so each rule can be checked there. Earlier versions of this document are in the
 Git history.
 
@@ -91,28 +91,51 @@ within a day†, counting everything of it already held, may be bought at that m
 
 ## 5. How much to hold
 
-`InventoryCoveragePolicy`, `CaptureShareEstimator`. Stock is counted in days of what **your own
-listings** sell: units sold at home a day, times your share of that market.
+`InventoryCoveragePolicy`, `ProcurementEconomicPolicy`, `CaptureShareEstimator`. Stock is counted in
+days of what **your own listings** sell: units sold at home a day, times your share of that market.
 
 - **Your share** starts at 30%† for every line. As a line gathers sales and time on sale, it moves
   to its own record. The assumption weighs as much as three sales.
-- **Levels:** preferred lines 7 days†, secondary lines 1.5 days†, opportunistic lines half a day†.
-  The last lot may go over by one day†.
+- **At the usual margin**, the one a lot has to have in any case (section 4), preferred and secondary
+  lines are bought up to a day and a half† of stock, opportunistic lines up to half a day†.
+- **Every further day has to be paid for** with 10 points† of margin, up to 10 days† of stock. What is
+  bought on top of a pile waits until all of it has sold. Its price can fall in that time, and its
+  gil cannot buy anything better.
+- The last lot may go over by one day†. Steady sellers keep to a limit of their own (section 12).
 - **The first lot** of a line may be judged on the whole market's sales, or a thin market could
   never be entered. For lines that are not preferred it must still sell within ten days.
-- **Listings:** at most 9† of one item. A lot that makes more than its item may have up at once
-  only uses that many sale slots of the plan, and the rest waits in the bags. Preferred lines may
-  be bought beyond the limit, into the bags, as long as their days of stock allow it.
+- **Listings:** at most 9† of one item, or up to 20 where a sale slot would stay empty (section 9). A
+  lot that makes more than its item may have up at once only uses that many sale slots of the plan,
+  and the rest waits in the bags. Preferred lines may be bought beyond the limit, into the bags, as
+  long as their days of stock allow it.
+
+| Margin of a lot of popcorn | 20% | 30% | 45% | 60% | 105% |
+|---|--:|--:|--:|--:|--:|
+| Bought while less stock is held than | 1.5 days | 2.5 | 4 | 5.5 | 10 |
+
+**Settings > Stock levels** has one choice for the two numbers of preferred lines:
+
+| | At the usual margin | For every further day |
+|---|--:|--:|
+| Careful | 1 day | 15 points |
+| Balanced | 1.5 days | 10 points |
+| Eager | 3 days | 5 points |
 
 | Tier | What belongs to it | Weight in the ranking | Limit |
 |---|---|--:|---|
-| Core | Lines you marked as preferred | 1.25 | Goal of 75%† of all listings |
+| Core | Lines you marked as preferred | 1.25 | |
 | Secondary | 10 units a day, 150,000 gil a listing, enough profit | 1.0 | |
 | Opportunistic | Everything else | 0.6 | At most 10%† of slots and gil |
 | Steady | What the daily look found (section 12) | 1.0 | At most 25%† of slots and gil, next to the others |
 
-Once every sale slot is covered, at most 20%† of the gil goes into spare stock that is not
-preferred. The comparison holds all purchases of a trip to that at once, at the prices it saw.
+Once the bags can fill every open sale slot, at most 20%† of the gil goes into spare stock that is not
+preferred. No more of it is bought at all while enough waits in the bags: a listing for every open
+slot, and a fifth as many as there are slots on top (12 for 60). The comparison holds all purchases of
+a trip to that at once, at the prices it saw.
+
+**A really good deal** is exempt from that. It has a margin of 45%† or more, and earns at least 25,000
+gil† a day in every sale slot it fills, with the stock held in front of it counted. All other limits
+still hold for it.
 
 There are 20 sale slots for each retainer the last full check visited, unless you set a number
 yourself†. A retainer that cannot be opened any more, because it was dismissed or the paid service
@@ -163,9 +186,19 @@ In each of them, if the gil was what ran out, a last pass looks for a swap that 
 | Survey | Fewer than 3 worlds† known to hold stock, and some have had no price report lately |
 | Full circuit | The same, and nearly every world is unknown |
 
-Surveys and circuits run at most every six hours†. A trip needs 1,000,000 gil† to spend and a free
-bag slot beyond the 10† that are kept open. The next search starts 10 minutes† after a trip. After
-trips that bought nothing the pause grows to three, six and twelve times that.
+Surveys and circuits run at most every six hours†. The next search starts 10 minutes† after a trip.
+After trips that bought nothing the pause grows to three, six and twelve times that.
+
+**While there is enough stock**, only a good trip is worth the time: it looks for one once an hour, and
+the trip has to promise 100,000 gil. There is enough when the bags can fill every open sale slot, and
+half as many listings as are wanted in reserve wait there (6 for 60 slots). That a slot is open says
+nothing by itself. One stayed open for days beside four thousand popcorn that had all its listings up,
+and every million gil went into more of it.
+
+**Gil and bag space.** A trip needs 1,000,000 gil† to spend, or the amount you set, and a free bag slot
+beyond the 10† that are kept open. You save that gil up for good deals, so the amount only counts while
+there is enough stock. Without it 300,000 is enough, or empty shelves would never bring the gil
+together. A trip you start by hand waits for neither the hour nor the gil.
 
 **Before leaving**, the home boards of the planned items are read live, and the decision is made
 again with those prices. The log says `STAYING HOME` or `ROUTE CHANGED`.
@@ -222,8 +255,10 @@ Right before each purchase all of this is checked on the live listing:
 - the rule still allows the item, quality, price and quantity;
 - the item, quality and quantity are the intended ones, and the price is not above the ceiling;
 - the listing is not one of your own, and has not been bought or refused before;
-- the stock level, tier limit and number of listings leave room;
-- the margin and profit hold with the tax the game shows for this very listing;
+- the tier limit and number of listings leave room, and no more stock is held than this price is worth
+  having in front of it (section 5);
+- the margin, and the 25,000 gil† a lot has to earn, hold with the units that are really there and the
+  tax the game shows for this very listing;
 - the gil, the gil kept back and the free bag slots allow it.
 
 **After it is sent**, the item has to arrive in the bags within 30 seconds.
@@ -264,10 +299,16 @@ gil, or the worth you set†. It is never larger than what buyers at home take: 
 every other day must have been half that size or more. Three lines have a least size: 4 for Command
 Materia XI, 3 for Command Materia XII and 5 for Mason's Abrasive.
 
-- A remainder too small for a listing waits for more of the same item.
-- Three slots stay free for full listings before small ones may use them.
 - Food and potions are only listed in full listings, and 100† of each stay in the bags.
 - Lines that were added on their own never sell stock you already had.
+
+**What goes into an open slot.** Every item first gets the full listings its limit allows, best earner
+first. Only slots that would then stay empty take something else, whichever earns most a day:
+
+- What is left of an item, though it is less than a full listing. Food and potions wait for more.
+- One more listing of an item that already has its 9†, up to 20. Your own sales should clear it and
+  everything of it that is up within two weeks, because it is not taken down again for something
+  better. Steady sellers never get more than their own.
 
 ## 10. Prices
 
@@ -437,6 +478,10 @@ One file for each session in `pluginConfigs/SmartUndercutBot/logs`. Useful words
 | `CROSS-REGION TRAVEL UNAVAILABLE` | The other region is left out for a while |
 | `STUCK AT THE CHARACTER SCREEN` | A visit to or from the other region did not come out on the other side |
 | `NO TRIP YET` | Why no trip starts. Logged when the reason changes |
+| `LEAVING with` | The gil a trip leaves with, the open sale slots and what waits in the bags |
+| `LISTING CAP`, `BAG STOCK HELD` | Stock that stays in the bags for now, and why |
+| `SOLD WHILE AWAY` | A sale booked because its gil turned up in your wallet |
+| `Settings updated from version` | What an update changed in your settings, and the copy it kept |
 | `SETTINGS NOT SAVED` | The settings file cannot be written |
 | `MARKET READ` | One read of a live board: rows, pages, time |
 | `BELOW COST`, `BACK ABOVE COST` | Stock whose market fell below its cost |

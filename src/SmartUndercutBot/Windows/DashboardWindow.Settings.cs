@@ -188,7 +188,6 @@ public sealed partial class DashboardWindow
         }
     }
 
-    /// <summary>The numbers of this page at work on a preferred line, so nobody has to do the sum.</summary>
     private static readonly string[] StockUpNames = StockUpStyle.All.Select(x => x.Name).ToArray();
 
     /// <summary>One choice for the numbers most of the balance hangs on. None is pressed when they are the player's own.</summary>
@@ -207,6 +206,7 @@ public sealed partial class DashboardWindow
             }, StockUpStyle.All[chosen]);
     }
 
+    /// <summary>The numbers of this page at work on a preferred line, so nobody has to do the sum.</summary>
     private static string StockByMargin(Configuration config)
     {
         var policy = config.EconomicPolicy;

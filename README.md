@@ -47,9 +47,13 @@ Start repeats this until you stop it:
 - A lot must keep a margin after the 5% buyer tax and your retainers' own seller fee: 20% on
   food and potions that sell fast, 25% on other goods, 35% on low-value lots.
 - It must also earn at least 25,000 gil.
-- How much is held depends on what your own listings sell, not on what the whole market sells:
-  7 days of it for preferred lines, less for everything else, at most 9 listings of one item.
+- How much is held depends on what your own listings sell, not on what the whole market sells. A
+  day and a half of stock is bought at the usual margin. Every further day takes 10 points more, and
+  nothing is bought past ten days. So the fuller your bags are, the better an offer has to be.
 - Your share of each market is measured from your sales. Until then 30% is assumed.
+- At most 9 listings of one item are up, or as many as 20 where a sale slot would stay empty.
+- Once your bags can fill every open slot, other goods than your preferred lines get little of your
+  gil. A really good deal still gets all it needs: a margin of 45% or more on something that sells soon.
 - Lots are ranked by the gil they should earn per day, so a quick modest sale beats a slow
   large one.
 
@@ -58,6 +62,8 @@ Start repeats this until you stop it:
 - A trip goes straight to the few worlds where known prices show enough profit. It has to
   promise at least 25,000 gil, and should be back within 40 minutes.
 - If there is nothing worth a trip, it stays at the bell and keeps your prices up to date.
+- While your bags can fill every open slot, it looks for a trip once an hour, and that trip has to
+  promise 100,000 gil. The Overview says what it is waiting for.
 - A longer circuit only visits worlds without a recent price report, at most every six hours.
 - If a world is full, the trip goes on within seconds of the game saying so. Trips then leave that
   world out for an hour. The Shopping tab shows which ones are left out and until when.
@@ -155,6 +161,10 @@ thin gray line under **Results > Wealth** is the same stock at today's prices.
 
 ## Settings worth knowing
 
+- **How much to stock up** (Stock levels): Careful keeps more gil in your wallet, Eager fills your
+  bags. It starts on Balanced.
+- **Gil needed for a trip** (Money): the more you ask for, the fewer and larger the trips. It only
+  counts while your bags can keep the sale slots full.
 - **Food and potions you keep** (Listing): 100 of each stay in your bags. If you do not use
   them yourself, lower this, because it is gil that earns nothing.
 - **Margin for quick sales** (Money, off): a thinner margin for lots that should sell within a
