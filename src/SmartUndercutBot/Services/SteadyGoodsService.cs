@@ -134,7 +134,9 @@ public sealed class SteadyGoodsService : IDisposable
         // Everything read from the settings is read here, on the framework thread.
         var request = new Request(logins, home, config.BuyHighQualityOnly, config.Fees, config.ProcurementCaptureSharePercent / 100m, config.EconomicPolicy,
             SteadyGoodsPolicy.MinimumGilPerDay(config.ProcurementMinimumProfitPerSaleSlot), gilForATrip?.Invoke() ?? decimal.MaxValue,
+            config.ProcurementMinimumProfitPerSaleSlot,
             config.ProcurementRules.Where(x => x.ItemId != 0 && !x.Steady).Select(x => x.ItemId).Concat(config.DismissedDiscoveries).ToHashSet(),
+            config.ProcurementRules.Where(x => x is { Steady: true, Enabled: true, LiquidateOnly: false }).Select(x => x.ItemId).ToHashSet(),
             regions().Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
         nextOffers = now + OfferInterval;
         if (look)
@@ -144,7 +146,8 @@ public sealed class SteadyGoodsService : IDisposable
     }
 
     private sealed record Request(int Login, string Home, bool HighQualityOnly, FeeModel Fees, decimal Share, ProcurementEconomicPolicy Margins,
-        decimal LeastPerDay, decimal Gil, IReadOnlySet<uint> NotThese, IReadOnlyList<string> Regions);
+        decimal LeastPerDay, decimal Gil, decimal LeastPerListing, IReadOnlySet<uint> NotThese, IReadOnlySet<uint> Traded,
+        IReadOnlyList<string> Regions);
 
     /// <summary>Somebody else may have logged in since a look began. What it finds is not theirs.</summary>
     private void Report(Request request, string text)
@@ -256,7 +259,8 @@ public sealed class SteadyGoodsService : IDisposable
     private static SteadyGood? Judge(MarketItemFacts item, IReadOnlyDictionary<bool, IReadOnlyList<HomeSale>> sales,
         Request request, DateTimeOffset now) => new[] { true, false }
         .Where(quality => sales.ContainsKey(quality) && MayTrade(item, quality, request))
-        .Select(quality => (Quality: quality, Verdict: SteadyGoodsPolicy.Judge(sales[quality], item.StackSize, now)))
+        .Select(quality => (Quality: quality,
+            Verdict: SteadyGoodsPolicy.Judge(sales[quality], item.StackSize, now, request.Traded.Contains(item.ItemId))))
         .Where(x => x.Verdict.IsSteady)
         .OrderByDescending(x => x.Verdict.Market!.PlanPrice * x.Verdict.Market.ServedPerDay)
         .Select(x => new SteadyGood(item.ItemId, item.Name, x.Quality, item.StackSize, item.IsFoodOrMedicine, item.Category,
@@ -294,7 +298,7 @@ public sealed class SteadyGoodsService : IDisposable
                 var at = cheapest[(x.ItemId, x.IsHighQuality)];
                 return new SteadyOffer(x, at.PricePerUnit, at.WorldName, SteadyGoodsPolicy.GilPerDay(x, at.PricePerUnit, request.Fees,
                     RequiredRoiPercent(x, request.Margins), request.Share));
-            }).Where(x => x.GilPerDay > 0 && x.GilPerDay >= request.LeastPerDay)
+            }).Where(x => x.GilPerDay > 0 && x.GilPerDay >= request.LeastPerDay && x.ProfitOfOne(request.Fees) >= request.LeastPerListing)
             // What there is not enough gil for would only take the place of what could be bought.
             .OrderByDescending(x => x.CostOfOne(request.Fees) <= request.Gil).ThenByDescending(x => x.GilPerDay).ToArray();
         lock (sync)

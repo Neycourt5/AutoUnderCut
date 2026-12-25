@@ -119,6 +119,21 @@ public sealed class SteadyGoodsServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ALineWhosePriceDippedIsBoughtOnForLess()
+    {
+        using var service = Service();
+        await Run(service);
+        held.Add(Mount);
+        market.MountPrice = sale => sale < 3 ? 440_000u : 500_000u;
+        clock.Advance(TimeSpan.FromHours(25));
+        await Run(service);
+
+        var rule = Assert.Single(config.Current.ProcurementRules, x => x.Steady);
+        Assert.False(rule.LiquidateOnly);
+        Assert.Equal(440_000u, rule.PlanPrice);
+    }
+
+    [Fact]
     public async Task ALineIsListedInTheSizeItsBuyersTake()
     {
         market.CheapestDish = 2_000;
@@ -147,18 +162,34 @@ public sealed class SteadyGoodsServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task WhatBringsTooLittleADayIsNotLookedFor()
+    public async Task WhatNoLotCanEarnEnoughOnIsNotLookedFor()
     {
-        // Six mounts a week, a fifth of them ours: 45,000 gil a day.
-        config.Current.ProcurementMinimumProfitPerSaleSlot = 460_000;
+        // One mount costs 210,000 and brings 475,000 to 500,000, depending on the fee.
+        var one = config.Current.Fees.NetProceeds(500_000, 1) - config.Current.Fees.LandedCost(200_000, 1);
+        config.Current.ProcurementMinimumProfitPerSaleSlot = (uint)one + 1;
         using var service = Service();
         await Run(service);
         Assert.DoesNotContain(config.Current.ProcurementRules, x => x.Steady);
 
-        config.Current.ProcurementMinimumProfitPerSaleSlot = 440_000;
+        config.Current.ProcurementMinimumProfitPerSaleSlot = (uint)one;
         clock.Advance(TimeSpan.FromMinutes(61));
         await Run(service);
         Assert.Single(config.Current.ProcurementRules, x => x.Steady);
+    }
+
+    [Theory]
+    // Ninety portions a day, thirty at a time. One listing earns about 80,000, but of one sale
+    // in a hundred no listing is gone within ten days.
+    [InlineData(1, false)]
+    [InlineData(10, true)]
+    public async Task WhatBringsTooLittleADayIsNotLookedFor(int share, bool wanted)
+    {
+        config.Current.ProcurementCaptureSharePercent = share;
+        config.Current.ProcurementMinimumProfitPerSaleSlot = 60_000;
+        market.CheapestDish = 2_000;
+        using var service = Service();
+        await Run(service);
+        Assert.Equal(wanted, config.Current.ProcurementRules.Any(x => x is { Steady: true, ItemId: Dish }));
     }
 
     [Fact]

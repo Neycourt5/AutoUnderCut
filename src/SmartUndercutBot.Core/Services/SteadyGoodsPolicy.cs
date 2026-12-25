@@ -27,6 +27,10 @@ public sealed record SteadyOffer(SteadyGood Good, uint CheapestPrice, string Wor
 {
     /// <summary>What filling one listing at that price takes.</summary>
     public decimal CostOfOne(FeeModel fees) => fees.LandedCost(CheapestPrice, (uint)Math.Max(1, Good.Market.ListingUnits));
+
+    /// <summary>What one full listing earns at the plan price. No lot of it can earn more a sale slot.</summary>
+    public decimal ProfitOfOne(FeeModel fees) =>
+        (decimal)fees.NetProceeds(Good.Market.PlanPrice, (uint)Math.Max(1, Good.Market.ListingUnits)) - CostOfOne(fees);
 }
 
 /// <param name="Reason">Why it is not steady enough. Null when it is.</param>
@@ -57,6 +61,9 @@ public static class SteadyGoodsPolicy
     private const int WeeksThatMustHold = 3;
     private const decimal WeekHeldAt = 0.85m;
     private const decimal LastSalesAt = 0.95m;
+    // A line we already trade may slip this far. A line that sold at 49,999 instead of the
+    // 51,288 asked for was given up in December 2026 with a margin of 140% left, and went on selling.
+    private const decimal LastSalesOfALineAt = 0.80m;
 
     public static readonly TimeSpan Recent = TimeSpan.FromDays(14);
     public static readonly TimeSpan History = TimeSpan.FromDays(7 * WeeksRemembered);
@@ -80,7 +87,11 @@ public static class SteadyGoodsPolicy
     public const int HoursBeforeALoss = 72;
 
     /// <summary>Whether a market is steady, from the home sales of one item in one quality.</summary>
-    public static SteadyVerdict Judge(IReadOnlyCollection<HomeSale> history, int stackSize, DateTimeOffset now)
+    /// <param name="traded">
+    /// Already a line of ours. A small dip then lowers what it is counted on to bring, and the
+    /// margin asked of every lot decides; only a real fall ends it.
+    /// </param>
+    public static SteadyVerdict Judge(IReadOnlyCollection<HomeSale> history, int stackSize, DateTimeOffset now, bool traded = false)
     {
         ArgumentNullException.ThrowIfNull(history);
         var sales = history.Where(x => x.PricePerUnit > 0 && x.Quantity > 0 && x.SoldAt <= now && x.SoldAt >= now - History)
@@ -111,9 +122,12 @@ public static class SteadyGoodsPolicy
         if (market.WeeksHeld < WeeksThatMustHold)
             return new(market, $"held its price in only {market.WeeksHeld} of the last four weeks");
         var last = sales.TakeLast(5).Select(x => x.PricePerUnit).Order().ToArray();
-        return last[last.Length / 2] < plan * LastSalesAt
-            ? new(market, "its last sales were cheaper than the weeks before")
-            : new(market, null);
+        var lately = last[last.Length / 2];
+        if (lately >= plan * LastSalesAt)
+            return new(market, null);
+        return traded && lately >= plan * LastSalesOfALineAt
+            ? new(market with { PlanPrice = lately }, null)
+            : new(market, "its last sales were cheaper than the weeks before");
     }
 
     /// <summary>The share of the sales to count on before our own listings have shown one.</summary>

@@ -82,6 +82,27 @@ public sealed class SteadyGoodsTests
         Assert.Contains(reason, verdict.Reason);
     }
 
+    [Theory]
+    // Median of the last five sales, against 500,000 planned with.
+    [InlineData(480_000u, false, 500_000u)]
+    [InlineData(480_000u, true, 500_000u)]
+    // A dip: nothing to start a line on, and no reason to give one up. It is counted on for less.
+    [InlineData(460_000u, false, 0u)]
+    [InlineData(460_000u, true, 460_000u)]
+    [InlineData(400_000u, true, 400_000u)]
+    // A fall ends it for everybody.
+    [InlineData(390_000u, true, 0u)]
+    public void ALineSurvivesADipAndIsCountedOnForLess(uint lately, bool traded, uint planned)
+    {
+        var sales = Sales().Select((x, i) => i < 3 ? x with { PricePerUnit = lately } : x).ToArray();
+
+        var verdict = SteadyGoodsPolicy.Judge(sales, 1, Now, traded);
+
+        Assert.Equal(planned > 0, verdict.IsSteady);
+        if (verdict.IsSteady)
+            Assert.Equal(planned, verdict.Market!.PlanPrice);
+    }
+
     [Fact]
     public void CheapUnitsCountByTheListingTheyMake()
     {
