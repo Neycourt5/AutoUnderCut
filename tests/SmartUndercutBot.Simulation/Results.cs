@@ -34,7 +34,7 @@ internal sealed class Results(World world, Scenario scenario)
     private double peakWealth, drawdown;
     private readonly List<TripRecord> trips = [];
     private double minutesAway;
-    private double homeMinutes, fullMinutes, openSlotMinutes, openBesideCapped, bagUnits, cappedUnits, gil;
+    private double homeMinutes, fullMinutes, openSlots, openSlotMinutes, openBesideCapped, bagUnits, cappedUnits, gil;
     private long lowestGil = long.MaxValue;
     private readonly double[] unitsHeld = new double[world.Lines.Count];
     private readonly double[] unitsInBags = new double[world.Lines.Count];
@@ -99,9 +99,14 @@ internal sealed class Results(World world, Scenario scenario)
         lowestGil = Math.Min(lowestGil, trader.Gil + pending);
         if (trader.AtHome)
         {
-            homeMinutes += World.StepMinutes;
-            fullMinutes += trader.FreeSaleSlots == 0 ? World.StepMinutes : 0;
             openSlotMinutes += trader.FreeSaleSlots * World.StepMinutes;
+            // From the first midnight on: how many slots were open at the start says nothing about the rules.
+            if (world.Now >= World.Start + (24 - scenario.OpensAt) * 60)
+            {
+                homeMinutes += World.StepMinutes;
+                fullMinutes += trader.FreeSaleSlots == 0 ? World.StepMinutes : 0;
+                openSlots += trader.FreeSaleSlots * World.StepMinutes;
+            }
             if (trader.FreeSaleSlots > 0 && trader.UnlistableUnits().Any(x => x.WholeListing))
                 openBesideCapped += trader.FreeSaleSlots * World.StepMinutes;
         }
@@ -288,7 +293,7 @@ internal sealed class Results(World world, Scenario scenario)
             ["Units in the bags"] = bagUnits / hours,
             ["Units in the bags that may not be listed"] = cappedUnits / hours,
             ["Share of time at home with every slot in use"] = fullMinutes / Math.Max(1, homeMinutes),
-            ["Open slots at home"] = openSlotMinutes / Math.Max(1, homeMinutes),
+            ["Open slots at home"] = openSlots / Math.Max(1, homeMinutes),
             ["Open slot hours a day"] = openSlotMinutes / 60 / days,
             ["Open slot hours a day beside capped stock"] = openBesideCapped / 60 / days,
         };
