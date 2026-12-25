@@ -85,6 +85,19 @@ public sealed class SalesVelocityPolicyTests
     }
 
     [Fact]
+    public void ACutOffListIsRecognisedThoughTheOtherQualityWasTakenOutOfIt()
+    {
+        var now = DateTimeOffset.UtcNow;
+        // Three hundred sales were asked for, six of them were of the other quality. What is
+        // left covers three and a half days of a holiday rush, 4,200 units a day.
+        var sales = Enumerable.Range(0, 294)
+            .Select(i => new ProcurementSale(2_000, 50, true, now.AddDays(-3.5 * (i + 1) / 294))).ToArray();
+        Assert.InRange(SalesVelocityPolicy.Measured(2_100m, sales, true, requested: 300, now)!.Value, 4_150m, 4_200m);
+        // Clearly fewer than were asked for: that is every sale there was.
+        Assert.Equal(2_100m, SalesVelocityPolicy.Measured(2_100m, sales[..260], true, requested: 300, now));
+    }
+
+    [Fact]
     public void ACompleteSalesListKeepsTheReportedRate()
     {
         var now = DateTimeOffset.UtcNow;

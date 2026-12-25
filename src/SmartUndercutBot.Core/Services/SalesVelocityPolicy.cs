@@ -10,6 +10,9 @@ public static class SalesVelocityPolicy
     /// </summary>
     public const int HistoryEntries = 300;
 
+    /// <summary>The part of what was asked for from which on a list of sales counts as full.</summary>
+    public const decimal FullListShare = 0.9m;
+
     /// <summary>
     /// Units a day, corrected for a list of sales that was cut off.
     ///
@@ -18,6 +21,10 @@ public static class SalesVelocityPolicy
     /// units a day while it was selling 2,018: a line that sells its hundred in under
     /// a week looks slower the faster it really is. When the list came back full, the
     /// rate is measured over the days it does cover.
+    ///
+    /// A full list is a little short of what was asked for: Universalis takes that many sales
+    /// first and leaves out the other quality afterwards. Asked for 300 it answered with 294
+    /// to 298 (December 2026), so a list that is nearly full counts as cut off too.
     /// </summary>
     /// <param name="returned">Every sale in the answer, of both qualities.</param>
     /// <param name="requested">How many were asked for at most.</param>
@@ -25,7 +32,7 @@ public static class SalesVelocityPolicy
         int requested, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(returned);
-        if (returned.Count == 0 || returned.Count < requested)
+        if (returned.Count == 0 || returned.Count < requested * FullListShare)
             return reported;
         var oldest = returned.Min(x => x.SoldAt);
         var days = (decimal)(now - oldest).TotalDays;
