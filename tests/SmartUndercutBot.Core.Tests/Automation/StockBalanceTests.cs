@@ -62,6 +62,25 @@ public sealed class StockBalanceTests
         Assert.Empty(run.Game.Bought);
     }
 
+    [Theory]
+    [InlineData(99, true)]
+    [InlineData(6, false)]
+    public void ASmallerLotThanPlannedHasToEarnTheLeastProfitToo(int units, bool bought)
+    {
+        // Ninety-nine were seen when the worlds were compared, and somebody was faster.
+        using var run = December24(0m, potionDays: 0m, open: 12, offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, 1)]);
+        run.Config.Current.ProcurementRules[1].PreferredStock = false;
+        var home = run.Game.LiveProvider!;
+        run.Game.LiveProvider = (world, item) => world != "Gilgamesh" ? home(world, item)
+            : item != Potion || run.Game.BoughtListingIds.Contains(800) ? []
+            : [new LivePurchaseListing(0, item, 800, 40, At(PotionPrice, 60),
+                run.Controller.CurrentTrip?.Buying == true ? (uint)units : 99, true, 0)];
+        Complete(run);
+        Assert.Contains(run.Game.Commands, x => x == "/li Gilgamesh");
+        Assert.Equal(bought ? 1 : 0, run.Game.Bought.Count);
+        Assert.Equal(!bought, run.Log.Messages.Any(x => x.Contains("the 6 on sale would earn")));
+    }
+
     [Fact]
     public void ThinOffersOfADeepPileSendNobodyOut()
     {

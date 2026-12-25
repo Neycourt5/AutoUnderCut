@@ -1955,6 +1955,14 @@ public sealed partial class ProcurementController : IDisposable
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the live buyer tax no longer meets the profit guards.");
             return;
         }
+        // The planned lot may be gone and a smaller one in its place. It still takes a trip to
+        // the retainer and a sale of its own, so it is held to the same least profit.
+        if (expectedNetProceeds - totalCost < configuration.Current.ProcurementMinimumProfitPerSaleSlot)
+        {
+            SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the {live.Quantity} on sale would earn " +
+                $"{Math.Max(0, expectedNetProceeds - totalCost):N0} gil, and a lot has to earn {configuration.Current.ProcurementMinimumProfitPerSaleSlot:N0}.");
+            return;
+        }
         if ((!CanSweepBargains(currentOrder) && AvailablePurchaseSlots() == 0) ||
             market.FreeInventorySlots <= configuration.Current.ProcurementInventoryReserve)
         {
