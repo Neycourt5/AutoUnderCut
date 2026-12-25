@@ -341,6 +341,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     /// </summary>
     private const int MaximumImprovementDrops = 8;
     private const int MaximumImprovementRounds = 3;
+    // Really good deals can make a basket of many more lots than a trip has listings for. One lot
+    // of so many hardly matters, and trying them all took half a second of the game's own thread.
+    private const int MaximumImprovedLots = 24;
 
     /// <summary>
     /// Choose the basket.
@@ -674,7 +677,8 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         var caps = new Dictionary<(uint, bool), int>();
         for (var round = 0; round < MaximumImprovementRounds; round++)
         {
-            if (!current.BudgetBlocked || current.Orders.Count == 0)
+            if (!current.BudgetBlocked || current.Orders.Count == 0 ||
+                current.Orders.Count > Math.Max(MaximumImprovedLots, offers.Limits.SaleSlots))
                 break;
 
             AllocationOutcome? bestAlternative = null;
