@@ -231,7 +231,7 @@ plugin's controllers, and behind these settings:
 | `MostListingsToFillSlots`: listings of one item where a slot would stay empty | 0 (never past 9) | 20 |
 | `SlotsKeptForWholeListings`: open slots not filled with less than a whole listing | 3 | 0 |
 | `GoodDealRoiPercent`: margin from which other than pinned goods may take all the gil | 0 (never) | 45 |
-| `GoodDealGilPerDay`: what such a lot also has to earn a day in each listing it fills | | 40,000 |
+| `GoodDealGilPerDay`: what such a lot also has to earn a day in each listing it fills | | 25,000 |
 | `PinnedStockFillsSlots`: they also get it all only when nothing in the bags can fill the open slots | no | yes |
 
 `Rules=old` and `Rules=new` set them all. `versus` plays both sides on the same markets, puts them

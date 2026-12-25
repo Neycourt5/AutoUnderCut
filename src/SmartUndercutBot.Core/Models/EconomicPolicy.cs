@@ -71,7 +71,7 @@ public sealed record ProcurementEconomicPolicy(
     decimal GoodDealRoiPercent = 0m,
     // What such a lot also has to earn a day in every listing it fills, with the stock in front
     // of it counted. A high margin on something that sits for a week is not a good deal.
-    decimal GoodDealGilPerDay = 40_000m)
+    decimal GoodDealGilPerDay = 0m)
 {
     public static ProcurementEconomicPolicy Default { get; } = new();
 

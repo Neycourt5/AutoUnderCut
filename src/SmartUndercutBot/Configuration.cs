@@ -237,7 +237,7 @@ public sealed class Configuration : IPluginConfiguration
     public uint ShoppingTripMinimumGil { get; set; } = 1_000_000;
     public bool ContinueShoppingWhenStocked { get; set; } = true;
     public decimal ProcurementBufferGilPercent { get; set; } = 20m;
-    /// <summary>From this margin on, a lot of any other good may take all the gil there is, not only that part. 0: never.</summary>
+    /// <summary>From this margin on, a lot of any other good that also sells soon may take all the gil there is, not only that part. 0: never.</summary>
     public decimal ProcurementGoodDealRoiPercent { get; set; } = 45m;
     public uint ProcurementTravelReserve { get; set; } = 5_000;
     public decimal ProcurementWeeklySalesSharePercent { get; set; } = 25m;
@@ -418,7 +418,10 @@ public sealed class Configuration : IPluginConfiguration
         QuickSaleDays: ProcurementQuickSaleDays,
         MarginPointsPerDay: ProcurementMarginPointsPerDay,
         MaximumCoverageDays: ProcurementMaximumCoverageDays,
-        GoodDealRoiPercent: ProcurementGoodDealRoiPercent);
+        GoodDealRoiPercent: ProcurementGoodDealRoiPercent,
+        // What a lot has to earn at all, such a one earns every day. Replayed at 15,000 slow goods
+        // took the slots of better ones; at 40,000 nothing was gained and good offers were left.
+        GoodDealGilPerDay: ProcurementMinimumProfitPerSaleSlot);
 
     [IgnoreDataMember]
     public PortfolioGates PortfolioGates

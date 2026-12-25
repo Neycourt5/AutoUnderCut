@@ -81,7 +81,7 @@ internal sealed record Settings
         "new" => this with
         {
             CoverageDays = 1.5m, MarginPointsPerDay = 10, EnoughFillsOpenSlots = true, StockedTripProfit = 100_000,
-            MostListingsToFillSlots = 20, SlotsKeptForWholeListings = 0, GoodDealRoiPercent = 45, GoodDealGilPerDay = 40_000,
+            MostListingsToFillSlots = 20, SlotsKeptForWholeListings = 0, GoodDealRoiPercent = 45, GoodDealGilPerDay = 25_000,
             GilToFillShelves = 300_000, PinnedStockFillsSlots = true,
         },
         _ => throw new ArgumentException($"There are old and new rules, but no '{name}'."),

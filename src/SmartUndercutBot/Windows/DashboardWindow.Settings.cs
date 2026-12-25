@@ -66,7 +66,7 @@ public sealed partial class DashboardWindow
                 "spare stock outside your preferred lines. Preferred lines are not limited by it.", 0, 100,
                 static x => x.ProcurementBufferGilPercent, static (x, v) => x.ProcurementBufferGilPercent = v);
             Percent("Margin of a really good deal", "A lot of any other line with at least this margin may take all your gil, and is bought even while " +
-                "plenty waits in your bags. It also has to promise 40,000 gil a day for each sale slot it fills. 0: no such exception.", 0, 1_000,
+                "plenty waits in your bags. It also has to earn the least profit of a lot every day, in each sale slot it fills. 0: no such exception.", 0, 1_000,
                 static x => x.ProcurementGoodDealRoiPercent, static (x, v) => x.ProcurementGoodDealRoiPercent = v);
             ImGui.EndTable();
         }

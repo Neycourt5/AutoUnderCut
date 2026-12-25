@@ -64,7 +64,10 @@ public sealed class AdaptiveShoppingTests
     {
         ProcurementPlan Plan(uint? otherGil) => new ProcurementPlannerService().BuildPlan(new([Market(3, 800, 1_500, salesPerDay)],
             [Rule(3, false)], 8_000_000, 20, 20, 20m, 100, HomeWorld: "Siren", NonPreferredGilBudget: otherGil,
-            Economics: ProcurementEconomicPolicy.Default with { GoodDealRoiPercent = 45m, SecondaryCoverageDays = 3m, OpportunisticCoverageDays = 3m }));
+            Economics: ProcurementEconomicPolicy.Default with
+            {
+                GoodDealRoiPercent = 45m, GoodDealGilPerDay = 25_000m, SecondaryCoverageDays = 3m, OpportunisticCoverageDays = 3m,
+            }));
         Assert.Equal(57_816u, Plan(null).Orders[0].ExpectedProfit);
         // Nothing is left for other spare stock, so only a really good deal is bought.
         Assert.Equal(isOne, Plan(0).Orders.Count > 0);
