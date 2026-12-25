@@ -165,6 +165,9 @@ public sealed class StockBalanceTests
         run.Tick(3);
         Assert.Equal(8, run.Controller.ResaleBagSlots);
         run.Repricing.IsActive = false;
+        // Once may be a stack on its way while the bags are being sorted.
+        run.Tick(3);
+        Assert.Equal(8, run.Controller.ResaleBagSlots);
         run.Tick(3);
         Assert.Equal(listings, run.Controller.ResaleBagSlots);
         Assert.False(run.Controller.PlentyWaits);

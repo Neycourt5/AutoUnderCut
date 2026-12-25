@@ -200,6 +200,8 @@ public sealed class BagListingController : IBagListing, IDisposable
         var rules = BuildScanRules();
         if (rules.Count == 0)
         {
+            // What an earlier search queued and nobody could list is nothing that waits.
+            ledger.ClearBagStockQueue();
             Status = new(BagListingState.Completed,
                 "Nothing is ready to list after item rules, reserves, and existing retainer stock are counted.");
             ScheduleNextAttempt();

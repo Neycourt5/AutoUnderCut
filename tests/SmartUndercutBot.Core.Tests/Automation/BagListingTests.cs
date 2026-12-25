@@ -67,6 +67,20 @@ public sealed class BagListingTests
         Assert.Contains(bell.Log.Messages, x => x.Contains("BAG STOCK HELD Caramel Popcorn") && x.Contains(reason));
     }
 
+    [Fact]
+    public void WhatWasQueuedAndMayNoLongerGoUpIsForgotten()
+    {
+        // An earlier search queued a listing. Since then the player used all but what they keep.
+        using var bell = Shelves(open: 5);
+        bell.PutInBags(Popcorn, 100);
+        bell.Ledger.QueueExistingStock(Popcorn, "Caramel Popcorn", 50, 2_016, 50, true, 100, mayPassLimit: true);
+        bell.Fill();
+        Assert.Contains(bell.Log.Messages, x => x.StartsWith("Sorting bags"));
+        Assert.Equal((9, 100u), (bell.Up(Popcorn).Length, bell.InBags(Popcorn)));
+        Assert.Empty(bell.Ledger.Snapshot());
+        Assert.Equal(0, bell.Shopping.ListableBagSlots);
+    }
+
     /// <summary>Sixty sale slots with some open, popcorn in part of them and dyes in the rest.</summary>
     private static Bell Shelves(int open, int popcorn = 9, decimal perDay = 2_287m)
     {

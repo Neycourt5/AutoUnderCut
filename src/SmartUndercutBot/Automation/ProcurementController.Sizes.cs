@@ -88,6 +88,7 @@ public sealed partial class ProcurementController
     private DateTimeOffset nextHeldStockCheck = DateTimeOffset.MinValue;
     private DateTimeOffset? slowGoodsSettledAt;
     private readonly Dictionary<uint, long> slowGoodsSeen = [];
+    private HashSet<(uint ItemId, bool HighQuality)> boughtMissing = [];
 
     /// <summary>
     /// A line the plugin added is not a permission to sell what the player already had of
@@ -100,6 +101,8 @@ public sealed partial class ProcurementController
         if (now < nextHeldStockCheck)
             return;
         nextHeldStockCheck = now.AddSeconds(1);
+        var missingBefore = boughtMissing;
+        boughtMissing = [];
         var atWork = IsActive || repricing.IsActive && !repricing.IsWaitingForNextCheck;
         ProcurementLedgerEntry[] purchases = atWork ? [] : ledger.Snapshot().Where(x => x.PendingQuantity > 0).ToArray();
         if (purchases.Length == 0 && !configuration.Current.ProcurementRules.Any(x => x.ReserveHeldUnits || x.Steady) || !playerState.IsLoaded ||
@@ -161,7 +164,13 @@ public sealed partial class ProcurementController
             var there = bags[bought.ItemId].Where(x => x.IsHighQuality == bought.IsHighQuality).Sum(x => (long)x.Quantity) - bought.ReserveQuantity;
             if (IsSteady(bought.ItemId))
                 there = Math.Min(there, BoughtUnitsNotListed(bought.ItemId));
-            ledger.KeepAtMost(bought.ItemId, bought.IsHighQuality, (uint)Math.Clamp(there, 0L, uint.MaxValue));
+            if (there >= bought.PendingQuantity)
+                continue;
+            // Seen twice, because a stack may be on its way while the bags are being sorted.
+            if (missingBefore.Contains((bought.ItemId, bought.IsHighQuality)))
+                ledger.KeepAtMost(bought.ItemId, bought.IsHighQuality, (uint)Math.Max(0L, there));
+            else
+                boughtMissing.Add((bought.ItemId, bought.IsHighQuality));
         }
         if (changed)
             configuration.Save();

@@ -146,7 +146,7 @@ or secondary line also comes along when a trip brings home as many listings as i
 other limits still hold for it, such as the one of the opportunistic tier.
 
 **What waits in the bags** is what is in them now. Bought stock that you use, or put on a retainer
-yourself, stops counting within a second or two, as soon as no trip or retainer check is running.
+yourself, stops counting within seconds, as soon as no trip or retainer check is running.
 
 There are 20 sale slots for each retainer the last full check visited, unless you set a number
 yourself†. A retainer that cannot be opened any more, because it was dismissed or the paid service
