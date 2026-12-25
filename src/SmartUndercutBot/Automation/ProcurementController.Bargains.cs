@@ -89,7 +89,9 @@ public sealed partial class ProcurementController
     {
         var owned = CollectOwnedStock();
         return worldGroups.Skip(worldIndex).SelectMany((orders, i) => i == 0 ? orders.Skip(orderIndex) : orders)
-            .Where(x => (x.ItemId, x.IsHighQuality) != (swept.ItemId, swept.IsHighQuality) && NoLongerWanted(x, owned) is null)
+            // A line whose sweep has ended on a world is not asked for again there.
+            .Where(x => (x.ItemId, x.IsHighQuality) != (swept.ItemId, swept.IsHighQuality) &&
+                !finishedBargainSweeps.Contains((x.WorldName, x.ItemId, x.IsHighQuality)) && NoLongerWanted(x, owned) is null)
             .ToArray();
     }
 

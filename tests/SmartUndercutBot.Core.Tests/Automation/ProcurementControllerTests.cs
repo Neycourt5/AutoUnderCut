@@ -881,6 +881,7 @@ public sealed class ProcurementControllerTests
         run.Config.Current.ProcurementBagBufferStacks = 0;
         run.Repricing.LastKnownFreeSaleSlots = 5;
         // Five bought-but-unlisted stacks reserve every free sale slot.
+        run.Game.Inventory = 5;
         run.Ledger.RecordPurchase(new(1, "Popcorn", 1, 1, "Siren", 1, 1_000, 5, true, 2_000, 1_500, 100, 1), 1);
         Assert.Equal(5, run.Ledger.PendingSaleSlots);
 

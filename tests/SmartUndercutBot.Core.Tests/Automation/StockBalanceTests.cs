@@ -319,6 +319,23 @@ public sealed class StockBalanceTests
         Assert.Contains(run.Log.Messages, x => x.StartsWith("LEAVING with") && x.Contains("really good deals and slow goods do not count toward that"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EveryReallyGoodDealThatWasChosenIsBought(bool everyRetainer)
+    {
+        // Two slots are open and no line is preferred, so there is no room past those two but for really good deals.
+        using var run = December24(0m, potionDays: 0m, gil: 7_500_000, open: 2, offers:
+        [
+            new("Gilgamesh", Potion, At(PotionPrice, 60), 99, 8), new("Cactuar", Popcorn, At(PopcornPrice, 60), 99, 8),
+        ]);
+        run.Config.Current.ProcessAllRetainers = everyRetainer;
+        run.Config.Current.ProcurementRules[0].PreferredStock = run.Config.Current.ProcurementRules[1].PreferredStock = false;
+        Complete(run);
+        Assert.InRange(run.Controller.Plan.Orders.Count, 8, 16);
+        Assert.Equal(run.Controller.Plan.Orders.Count, run.Game.Bought.Count);
+    }
+
     [Fact]
     public void SlowGoodsAreChosenForTheTripThatWillReallyLeave()
     {

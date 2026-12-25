@@ -24,7 +24,9 @@
 - [x] I. The log and the window say why an open slot stays empty, whether the gil or the listings for other goods ran out, and what `LEAVING with` really allows.
 - [x] J. The simulator buys past the plan as the plugin does, which it had left out, and plays all of this as `Rules=now`.
 - [x] K. Two settings of the old live tour, which no window showed any more, are gone with their code.
-- [x] L. A plan of more than 24 lots is no longer tried again without each of them. With everything abroad a third cheaper that took half a second of the game's own thread, every minute. At the player's prices a plan takes 11 to 49 milliseconds, as before.
+- [x] L. **Bought stock the player used or put up by hand** no longer counts as waiting. It did until the plugin was restarted: with fourteen stacks gone, six slots stood open and no trip left.
+- [x] M. What a trip has chosen is bought as far as gil and bags reach. Gil stayed set aside for lots of a line whose board was already done, and without any preferred line really good deals past the trip's listings were turned down at the board.
+- [x] N. A plan of more than 24 lots is no longer tried again without each of them. With everything abroad a third cheaper that took half a second of the game's own thread, every minute. At the player's prices a plan takes 11 to 49 milliseconds, as before.
 
 Settings stay at version 50. No margin, limit or price rule changed.
 

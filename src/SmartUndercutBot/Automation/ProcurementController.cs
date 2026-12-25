@@ -1765,7 +1765,7 @@ public sealed partial class ProcurementController : IDisposable
             return;
         }
         currentOrder = orders[orderIndex];
-        if (AvailablePurchaseSlots() == 0 && !CanSweepBargains(currentOrder))
+        if (HasNoRoomFor(currentOrder))
         {
             FinishShopping("Shopping stopped: all available retainer slots are reserved for purchased stock.");
             return;
@@ -1956,10 +1956,12 @@ public sealed partial class ProcurementController : IDisposable
         {
             log.Add(AutomationLogLevel.Information, $"PASSED OVER {currentOrder.ItemName} x{live.Quantity} on {WorldName}: it would earn " +
                 $"{Math.Max(0, expectedNetProceeds - totalCost):N0} gil, and a lot has to earn {configuration.Current.ProcurementMinimumProfitPerSaleSlot:N0}.");
+            // Kept for the next lot too, whose search starts with a new list.
+            goneListingIds.Add((WorldName, live.ListingId));
             excludedListingIds.Add(live.ListingId);
             return;
         }
-        if ((!CanSweepBargains(currentOrder) && AvailablePurchaseSlots() == 0) ||
+        if (HasNoRoomFor(currentOrder) ||
             market.FreeInventorySlots <= configuration.Current.ProcurementInventoryReserve)
         {
             FinishShopping("Resale capacity or the inventory reserve was reached; returning home to list stock.");
@@ -2981,11 +2983,17 @@ public sealed partial class ProcurementController : IDisposable
 
     private int AvailablePurchaseSlots() => PlannedSaleSlots(repricing.LastKnownFreeSaleSlots ?? 0);
 
+    // A comparison has already held its purchases to the listings of the trip, and let really good
+    // deals past them. Asked again at the board, those were turned down.
+    private bool HasNoRoomFor(ProcurementOrder order) =>
+        !IsBuyingComparedDeals && !CanSweepBargains(order) && AvailablePurchaseSlots() == 0;
+
     // With reinvestment on, the wallet itself is the budget - the point is to
     // compound sales into the next trip - and the per-trip cap only applies when
     // the user turns reinvestment off. The travel reserve is always withheld so a
-    // purchase cannot strand the character without teleport fare.
-    private uint SpendableGil(bool newTrip = false) => configuration.Current.ProcurementRules.Any(x =>
+    // purchase cannot strand the character without teleport fare. What a comparison chose
+    // is already held to the share of ordinary goods, which really good deals may pass.
+    private uint SpendableGil(bool newTrip = false) => IsBuyingComparedDeals || configuration.Current.ProcurementRules.Any(x =>
         x.Enabled && x.ItemId != 0 && x.PreferredStock && !x.LiquidateOnly)
         ? ResaleStockPolicy.SpendableGil(market.Gil, configuration.Current.ProcurementTravelReserve,
             configuration.Current.ReinvestAvailableGil, configuration.Current.ProcurementBudget, newTrip ? 0 : gilSpent)
