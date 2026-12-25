@@ -100,7 +100,9 @@ public sealed partial class ProcurementController
         if (now < nextHeldStockCheck)
             return;
         nextHeldStockCheck = now.AddSeconds(1);
-        if (!configuration.Current.ProcurementRules.Any(x => x.ReserveHeldUnits || x.Steady) || !playerState.IsLoaded ||
+        var atWork = IsActive || repricing.IsActive && !repricing.IsWaitingForNextCheck;
+        ProcurementLedgerEntry[] purchases = atWork ? [] : ledger.Snapshot().Where(x => x.PendingQuantity > 0).ToArray();
+        if (purchases.Length == 0 && !configuration.Current.ProcurementRules.Any(x => x.ReserveHeldUnits || x.Steady) || !playerState.IsLoaded ||
             !retainerListings.IsPlayerInventoryReady)
             return;
         var bags = retainerListings.ReadBagListingCandidates().ToLookup(x => x.ItemId);
@@ -123,7 +125,7 @@ public sealed partial class ProcurementController
         }
         // Slow goods are things a player also comes by while playing: a mount, a hairstyle.
         // One more in the bags than the plugin bought is the player's own.
-        if (IsActive || repricing.IsActive && !repricing.IsWaitingForNextCheck || !TellsBoughtFromFound)
+        if (atWork || !TellsBoughtFromFound)
         {
             slowGoodsSeen.Clear();
         }
@@ -151,6 +153,15 @@ public sealed partial class ProcurementController
             }
             foreach (var rule in configuration.Current.ProcurementRules.Where(x => x.Steady))
                 changed |= KeepForThePlayer(rule, Held(rule) - BoughtUnitsNotListed(rule.ItemId));
+        }
+        // What a trip brought may be used, or put up by hand. It went on counting until the next
+        // restart, and trips and open slots waited for stock that was gone.
+        foreach (var bought in purchases)
+        {
+            var there = bags[bought.ItemId].Where(x => x.IsHighQuality == bought.IsHighQuality).Sum(x => (long)x.Quantity) - bought.ReserveQuantity;
+            if (IsSteady(bought.ItemId))
+                there = Math.Min(there, BoughtUnitsNotListed(bought.ItemId));
+            ledger.KeepAtMost(bought.ItemId, bought.IsHighQuality, (uint)Math.Clamp(there, 0L, uint.MaxValue));
         }
         if (changed)
             configuration.Save();

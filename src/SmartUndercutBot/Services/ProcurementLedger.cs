@@ -146,6 +146,14 @@ public sealed class ProcurementLedger
         }
     }
 
+    /// <summary>No more of it waits to be listed than there is: the player may have used it or put it up by hand.</summary>
+    public void KeepAtMost(uint itemId, bool isHighQuality, uint units)
+    {
+        lock (sync)
+            if (entries.TryGetValue((itemId, isHighQuality), out var entry) && entry.PendingQuantity > units)
+                entries[(itemId, isHighQuality)] = entry with { PurchasedQuantity = entry.ListedQuantity + units };
+    }
+
     /// <summary>Forget everything: the bags it was meant for are not the ones at hand any more.</summary>
     public void Clear()
     {

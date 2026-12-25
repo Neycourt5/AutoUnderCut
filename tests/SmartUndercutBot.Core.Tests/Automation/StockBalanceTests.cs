@@ -145,6 +145,33 @@ public sealed class StockBalanceTests
     }
 
     [Theory]
+    // Used up, or put on a retainer by hand.
+    [InlineData(0, 0)]
+    [InlineData(250, 2)]
+    public void WhatThePlayerTookOutOfTheBagsNoLongerWaitsToBeListed(int left, int listings)
+    {
+        using var run = December24(0m, potionDays: 0m, offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, 8)]);
+        // No slow goods: whether there are any has nothing to do with it.
+        run.Config.Current.ProcurementRules.RemoveAll(x => x.Steady);
+        Complete(run);
+        run.Tick(3);
+        Assert.Equal(8, run.Game.Bought.Count);
+        Assert.True(run.Controller.PlentyWaits);
+        Assert.Equal(8, run.Controller.ResaleBagSlots);
+
+        // Not while a retainer is being dealt with: what is on its way there is still counted by the listing itself.
+        run.Repricing.IsActive = true;
+        run.Game.OtherGoods[(Potion, true)] = left;
+        run.Tick(3);
+        Assert.Equal(8, run.Controller.ResaleBagSlots);
+        run.Repricing.IsActive = false;
+        run.Tick(3);
+        Assert.Equal(listings, run.Controller.ResaleBagSlots);
+        Assert.False(run.Controller.PlentyWaits);
+        Assert.Equal(left, run.Ledger.TryGetPending(Potion, true, out var waiting) ? (int)waiting!.PendingQuantity : 0);
+    }
+
+    [Theory]
     // Seventy-six listings wait in the bags. Nothing is added to them for an ordinary margin.
     [InlineData(32, 0)]
     // Gil is there for exactly this, until the next lot would wait three days behind more of the same.
