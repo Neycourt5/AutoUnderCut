@@ -467,8 +467,8 @@ public sealed class Plugin : IDalamudPlugin
         : StockOverview.Place(0, 0, StockOverview.Build(held, tradeLedger.Books.Positions(), automation.KnownListings,
             automation.KnownBagStock, [], (_, _) => 0m, DateTimeOffset.UtcNow)).Worth;
 
-    private void OnAllRetainersChecked(int listings) =>
-        tradeLedger.PassCompleted(listings, procurement.HeldTradeStock(), procurement.SavedPositionCosts());
+    private void OnAllRetainersChecked(int listings, uint wallet) =>
+        tradeLedger.PassCompleted(listings, procurement.HeldTradeStock(), procurement.SavedPositionCosts(), wallet);
 
     // Sent when the player asks a retainer vocate what each city charges sellers. The
     // keys are the game's own town numbers, the ones retainers carry.

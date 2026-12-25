@@ -206,7 +206,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
 
     public event Action? RetainerInterfaceOpened;
     /// <summary>Raised after a pass has looked at every retainer, with the number of listings up.</summary>
-    public event Action<int>? AllRetainersChecked;
+    public event Action<int, uint>? AllRetainersChecked;
     public Func<bool>? IsStartBlocked { get; set; }
     public Func<IReadOnlyList<PortfolioBagStockEstimate>>? ReadBagPortfolio { get; set; }
     public Func<bool>? CanRefreshPortfolioInventory { get; set; }
@@ -2119,7 +2119,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                     .Select(x => new StockExposure(x.Key.ItemId, x.Key.IsHighQuality,
                         (uint)Math.Min(uint.MaxValue, x.Sum(y => (long)y.Quantity)), x.Count())).ToArray();
             if (configuration.Current.ProcessAllRetainers)
-                AllRetainersChecked?.Invoke(finalListingCount);
+                AllRetainersChecked?.Invoke(finalListingCount, retainerListings.PlayerGil);
             procurementLedger.ClearCompleted();
             var completedFillOnly = fillOnlyRun;
             var message = $"Finished {retainerCount} retainer(s); submitted {updatesSubmitted} update(s)." +

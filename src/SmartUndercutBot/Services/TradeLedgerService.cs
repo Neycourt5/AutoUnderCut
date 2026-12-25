@@ -126,12 +126,21 @@ public sealed class TradeLedgerService : IDisposable
 
     /// <summary>Every retainer has been checked, so stock and slots are known in full.</summary>
     public void PassCompleted(int occupiedSlots, IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), HeldStock>? held,
-        IReadOnlyDictionary<uint, (uint UnitCost, uint Units)> savedCosts)
+        IReadOnlyDictionary<uint, (uint UnitCost, uint Units)> savedCosts, uint wallet)
     {
         var books = Current;
         var now = time.GetUtcNow();
         books.RecordPass(now, occupiedSlots);
-        if (held is not null && books.Reconcile(held, now, savedCosts) is > 0 and var units)
+        if (held is null)
+            return;
+        var paid = new List<LedgerSale>();
+        var units = books.Reconcile(held, now, savedCosts, wallet, paid);
+        foreach (var sale in paid)
+            log.Add(AutomationLogLevel.Information,
+                $"SOLD WHILE AWAY {sale.ItemName}{(sale.IsHighQuality ? " HQ" : string.Empty)} x{sale.Quantity} for " +
+                $"{sale.GilAfterFees:N0} gil: it left while the plugin was not watching, and your gil rose to match" +
+                (sale.CostedUnits > 0 ? $"; profit {sale.Profit:N0} gil." : "; what it cost is not on record."));
+        if (units > 0)
             log.Add(AutomationLogLevel.Information,
                 $"TRADE LEDGER: {units:N0} unit(s) left without a recorded sale. They were used, moved or sold unseen, " +
                 "and are written off separately from profit.");
