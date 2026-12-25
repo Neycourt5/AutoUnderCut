@@ -34,7 +34,7 @@ Settings stay at version 50. No margin, limit or price rule changed.
 
 - [x] NNN tests pass, NNN more than for v1.0.0.84. The Release build has no warnings.
 - [x] Three readers went through the log, books and saved files of that session, and a fourth tried to prove them wrong.
-- [x] Simulator with December's markets, nine situations with eight seeds each, against v1.0.0.84 as it really buys: the same profit (+0.5% ±1.1, better in 37 of 72 pairs), with 37% less popcorn and 21% fewer potions in the bags, and 16.6 instead of 14.5 million gil at hand. Of the gil spent, 0.8 instead of 4.2% went into more of the same at a thin margin.
+- [x] Simulator with December's markets, nine situations with eight seeds each, against v1.0.0.84 as it really buys: the same profit (+0.5% ±1.2, better in 36 of 72 pairs), with 37% less popcorn and 17% fewer potions in the bags, and 16.4 instead of 14.4 million gil at hand. Of the gil spent, 0.9 instead of 4.2% went into more of the same at a thin margin.
 - [x] NNN review
 - [x] The rebuilt net worth was tried on a copy of the player's own books. The points up to 21:36 on 24 December rise by 474,702, no other point changes, and the jump is gone.
 - [x] The changed parts of the dashboard were drawn without the game.

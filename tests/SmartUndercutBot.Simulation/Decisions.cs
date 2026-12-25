@@ -338,7 +338,13 @@ internal sealed partial class Decisions
                     InventoryCoveragePolicy.DemandJustifiedSlots((Latest(i)?.UnitsPerDay ?? 0) * economics.CaptureShareFor(rules[i].ItemId, high),
                         SpareStockDays, size, Settings.MostListingsPerItem))));
             }
+#if V77
             stock.Add(new(rules[i].ItemId, high, units, slots));
+#else
+            // Food and potions only go up in whole listings, and since 1.0.0.84 only those are counted.
+            var whole = Settings.EnoughFillsOpenSlots && ResaleStockPolicy.ListsWholeOnly(rules[i], rules[i].ItemName);
+            stock.Add(new(rules[i].ItemId, high, units, slots) { WholeListings = whole ? (int)Math.Min(slots, units / size) : slots });
+#endif
         }
         return stock;
     }

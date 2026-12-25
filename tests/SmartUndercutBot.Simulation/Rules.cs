@@ -45,7 +45,14 @@ internal sealed partial class Decisions
     private bool? leftWithPlenty;
 
     /// <summary>Listings that wait in the bags, slow goods apart.</summary>
-    private int Waiting(IReadOnlyList<StockExposure> bags) => bags.Where(x => !IsSlow(Line(x.ItemId))).Sum(x => x.SaleSlots);
+    private int Waiting(IReadOnlyList<StockExposure> bags) => bags.Where(x => !IsSlow(Line(x.ItemId))).Sum(Listings);
+
+    private static int Listings(StockExposure stock) =>
+#if V77
+        stock.SaleSlots;
+#else
+        stock.WholeListings;
+#endif
 
     /// <summary>Listings of pinned lines that 1.0.0.83 found missing until three quarters of all were, or the spares were full.</summary>
     private int PreferredRestockSlots(IReadOnlyList<StockExposure> bags)
@@ -120,7 +127,7 @@ internal sealed partial class Decisions
         {
             var line = Line(x.ItemId);
             var up = listed[line].Count();
-            var usual = Math.Min(x.SaleSlots, Math.Max(0, UsualListings(line) - up));
+            var usual = Math.Min(Listings(x), Math.Max(0, UsualListings(line) - up));
             if (Settings.MostListingsToFillSlots <= 0)
                 return usual;
             var size = ListingUnits(line, KnownPrice(line));
@@ -148,7 +155,7 @@ internal sealed partial class Decisions
         // Slow goods take their open slots, and are no spare stock for the others.
         free = Math.Max(0, free - ListableSlots(bags.Where(x => IsSlow(Line(x.ItemId)))));
         bags = bags.Where(x => !IsSlow(Line(x.ItemId))).ToArray();
-        var held = bags.Sum(x => x.SaleSlots);
+        var held = bags.Sum(Listings);
         var ready = ListableSlots(bags);
 #endif
         return free > ready ? free - ready : Math.Min(Math.Max(0, free + Spares - held), Math.Max(0, trader.FreeInventorySlots - 5));

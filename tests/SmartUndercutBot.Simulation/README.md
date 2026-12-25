@@ -339,17 +339,22 @@ Without the two dyes, 72 pairs, the average of each figure over all of them:
 
 | | 1.0.0.84 | 1.0.0.85 |
 |---|--:|--:|
-| Profit | | +0.5% ±1.1, better in 37 |
-| Popcorn in the bags | 1,778 | 1,117 |
-| Gemdraughts in the bags | 2,316 | 1,836 |
-| Gil spent a day | 6.9 million | 6.3 million |
-| Gil at hand | 14.5 million | 16.6 million |
-| Part of it spent under 30% with two days of the line held | 4.2% | 0.8% |
-| Open slots | 0.14 | 0.12 |
-| Listings of slow goods, on average and at most | 12, 15 | 13, 18 |
+| Profit | | +0.5% ±1.2, better in 36 |
+| Popcorn in the bags | 1,789 | 1,135 |
+| Gemdraughts in the bags | 2,312 | 1,929 |
+| Gil spent a day | 6.9 million | 6.4 million |
+| Gil at hand | 14.4 million | 16.4 million |
+| Part of it spent under 30% with two days of the line held | 4.2% | 0.9% |
+| Open slots | 0.10 | 0.06 |
+| Listings of slow goods, on average and at most | 12, 15 | 13, 17 |
 
-So it earns the same with smaller piles and more gil at hand for a good deal. What else was tried,
-each against the same 1.0.0.84 on `snapshot`, `books`, `rich` and `little-gil-europe`, 16 pairs:
+So it earns the same with smaller piles and more gil at hand for a good deal.
+
+Until that afternoon the simulator counted what is left of food and potions as listings that wait. They
+only go up in whole ones, and the plugin has counted only those since 1.0.0.84. Counting as it does
+moved both versions by -0.4% ±0.8. The table of 1.0.0.84 [above](#what-came-out-on-25-december-2026) and
+the list below are from before that. What else was tried, each against the same 1.0.0.84 on
+`snapshot`, `books`, `rich` and `little-gil-europe`, 16 pairs:
 
 - **A better margin instead of fewer days**: 5, 10 or 25 points more for every lot while plenty waits
   change the profit by -2, -4 and -11%. A line that had sold out stayed away. Asked only of a line of
