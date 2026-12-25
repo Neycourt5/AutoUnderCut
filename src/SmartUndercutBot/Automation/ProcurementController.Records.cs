@@ -40,7 +40,10 @@ public sealed partial class ProcurementController
         tripStartGil = market.Gil;
         TripStartedAt = timeProvider.GetUtcNow();
         TripForecastProfit = Math.Max(0m, forecastProfit);
-        tripId = tradeLedger?.TripStarted(kind, worlds, (ulong)TripForecastProfit) ?? 0;
+        tripId = tradeLedger?.TripStarted(kind, worlds, (ulong)TripForecastProfit, tripStartGil) ?? 0;
+        log.Add(AutomationLogLevel.Information,
+            $"LEAVING with {tripStartGil:N0} gil, of which {ShoppingBudget:N0} can be spent, {NonPreferredSpendableGil(newTrip: true):N0} " +
+            $"on other than preferred stock. {FreeSaleSlots} sale slot(s) are open and {ListableBagSlots} listing(s) in the bags ready for them.");
     }
 
     private void NoteWorldReached(string world)

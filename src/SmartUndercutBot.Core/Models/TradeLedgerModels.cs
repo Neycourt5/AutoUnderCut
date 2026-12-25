@@ -90,6 +90,8 @@ public sealed record TripRecord
     public int Purchases { get; set; }
     public ulong UnitsBought { get; set; }
     public ulong Spent { get; set; }
+    /// <summary>Gil in the wallet when it left. Zero for trips from before this was noted.</summary>
+    public ulong GilAtStart { get; set; }
     /// <summary>What remembered prices promised when the trip left.</summary>
     public ulong ForecastProfit { get; set; }
     /// <summary>What the purchases should earn, at the prices actually paid.</summary>

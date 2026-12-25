@@ -318,14 +318,6 @@ public sealed partial class ProcurementController : IDisposable
         }
     }
 
-    public string ShoppingStrategy => HasAmpleResaleStock
-        ? $"Retainers are full with replacement stock ready. Keep listing and undercutting; hunt deals every {StockedDealHuntIntervalMinutes} minutes."
-        : FreeSaleSlots > 0 && configuration.Current.ContinueShoppingWhenStocked
-        ? "Sale slots are open: list available bag stock first, then hunt deals when gil and bag space allow."
-        : PreferredRestockSlots is > 0 and var slots
-        ? $"Preferred stock is below its portfolio target: hunt deals for up to {slots} replacement stack(s) while existing listings sell."
-        : "Keep listing and undercutting; check for deals when gil and bag space allow.";
-
     /// <summary>
     /// Travelling with pocket change spends the trip to buy one cheap stack, so the
     /// route waits for a war chest. Measured on what the trip could actually spend,

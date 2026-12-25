@@ -26,6 +26,7 @@ public sealed class CharacterFile<T> where T : class
     private DateTimeOffset lastSaveAt = DateTimeOffset.MinValue;
     private bool primaryReadable;
     private Task? saving;
+    private string? saveProblem;
 
     /// <param name="label">How the log refers to this file, for example "PRICE MEMORY".</param>
     /// <param name="interval">The least time between two background saves.</param>
@@ -149,10 +150,14 @@ public sealed class CharacterFile<T> where T : class
                 primaryReadable = true;
                 Volatile.Write(ref savedRevision, Math.Max(savedRevision, revision));
             }
+            if (Interlocked.Exchange(ref saveProblem, null) is not null)
+                log.Add(AutomationLogLevel.Information, $"{label}: saved again.");
         }
         catch (Exception ex)
         {
-            log.Add(AutomationLogLevel.Warning, $"{label}: could not save: {ex.Message}");
+            // Saving is tried again every minute or so. Saying it once keeps the other warnings in sight.
+            if (Interlocked.Exchange(ref saveProblem, ex.Message) != ex.Message)
+                log.Add(AutomationLogLevel.Warning, $"{label}: could not save: {ex.Message} It is tried again until it works.");
         }
     }
 

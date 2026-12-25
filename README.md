@@ -68,7 +68,7 @@ Start repeats this until you stop it:
   the other region is left out for six hours. Square Enix calls this travel temporary; when it
   ends, the plugin carries on with the home region.
 - **Buy the plan** and **Tour every world** on the Shopping tab travel whenever you press them.
-  Oceania is never visited.
+  The tour only reads boards and buys nothing. Oceania is never visited.
 
 ### Listing sizes
 

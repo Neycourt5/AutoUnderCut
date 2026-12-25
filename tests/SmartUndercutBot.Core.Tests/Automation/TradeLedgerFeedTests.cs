@@ -114,6 +114,8 @@ public sealed class TradeLedgerFeedTests : IDisposable
         Assert.Equal(["Cactuar"], trip.Worlds);
         Assert.Equal((1, 99ul, 103_950ul, 1_200ul), (trip.Purchases, trip.UnitsBought, trip.Spent, trip.OtherGil));
         Assert.True(trip.ForecastProfit > 0 && trip.ExpectedProfit > 0);
+        Assert.Equal(1_000_000ul, trip.GilAtStart);
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("LEAVING with 1,000,000 gil"));
         Assert.NotNull(trip.EndedAt);
         Assert.Contains("1 confirmed purchase", trip.Outcome);
         Assert.Null(run.Controller.TripStartedAt);

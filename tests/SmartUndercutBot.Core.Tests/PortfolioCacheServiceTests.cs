@@ -166,6 +166,23 @@ public sealed class PortfolioCacheServiceTests : IDisposable
         Assert.Equal(500u, Read(PrimaryPath)!.PlayerGil);
     }
 
+    [Fact]
+    public void AFileThatCannotBeWrittenIsReportedOnceAndSavedWhenItCanBe()
+    {
+        // A file stands where the folder should be, so every write fails.
+        File.WriteAllText(directory, string.Empty);
+        var service = Service();
+        service.SelectCharacter(out _);
+        for (uint gil = 1; gil <= 5; gil++)
+            service.Save(Snapshot(gil));
+        Assert.Single(log.Messages, x => x.Contains("could not save"));
+
+        File.Delete(directory);
+        service.Save(Snapshot(6));
+        Assert.Equal(6u, Read(PrimaryPath)!.PlayerGil);
+        Assert.Single(log.Messages, x => x.Contains("saved again"));
+    }
+
     private static void Until(Func<bool> done)
     {
         for (var i = 0; i < 500; i++)

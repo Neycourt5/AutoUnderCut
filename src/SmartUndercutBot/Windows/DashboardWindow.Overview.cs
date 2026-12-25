@@ -158,6 +158,8 @@ public sealed partial class DashboardWindow
         NextRow("Retainers", numbers.Retainers);
         NextRow("Bags", numbers.Bags);
         NextRow("Shopping", numbers.Trip);
+        if (numbers.LastTrip is { } last)
+            NextRow("Last trip", last);
         ImGui.EndTable();
 
         static void NextRow(string name, string text)
@@ -219,6 +221,16 @@ public sealed partial class DashboardWindow
                 $"{(stops.Count > 4 ? $" and {stops.Count - 4} more" : string.Empty)} for about {Ui.Gil(next.Forecast.ExpectedProfit)} gil of profit.{when}",
             _ => Sentence(next.Reason) + when,
         };
+    }
+
+    /// <summary>What the last trip did with the gil. Null before one, and while one is under way.</summary>
+    private string? LastTripText(TradeLedger books)
+    {
+        if (books.Trips is not [{ EndedAt: { } ended } trip, ..])
+            return null;
+        var bought = trip.Purchases == 0 ? "bought nothing"
+            : $"spent {Ui.Gil(trip.Spent)} gil on {Count(trip.Purchases, "lot")}, hoping for {Ui.Gil(trip.ExpectedProfit)} of profit";
+        return $"{Sentence(Ui.Ago(ended, now)).TrimEnd('.')}: {(trip.GilAtStart == 0 ? string.Empty : $"left with {Ui.Gil(trip.GilAtStart)} gil and ")}{bought}.";
     }
 
     private IReadOnlyList<Notice> Notices(TradeLedger books, SellerFeeAdvice? fees, IReadOnlyList<StockLine> stock)

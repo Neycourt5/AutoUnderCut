@@ -95,8 +95,9 @@ public sealed partial class DashboardWindow
         ImGui.SameLine();
         Ask("Guided route", procurement.RunGuidedNow, "Takes you from world to world and waits at each one while you buy by hand.");
         ImGui.SameLine();
-        Ask("Tour every world", procurement.RunLiveStockHuntNow, "Reads the boards of all worlds first, then goes round again to buy. " +
-            "This takes one to two hours, with no price checks at home meanwhile.");
+        Ask("Tour every world", procurement.RunLiveStockHuntNow, "Reads the boards of all worlds for a few of your items and comes home. " +
+            "It takes one to two hours, with no price checks at home meanwhile, and buys nothing, because it does not ask how much of an item sells. " +
+            "To buy, press Buy the plan.");
         ImGui.EndDisabled();
     }
 

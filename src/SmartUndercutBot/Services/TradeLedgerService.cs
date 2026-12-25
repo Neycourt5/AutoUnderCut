@@ -137,8 +137,8 @@ public sealed class TradeLedgerService : IDisposable
                 "and are written off separately from profit.");
     }
 
-    public long TripStarted(TripKind kind, IEnumerable<string> worlds, ulong forecastProfit) =>
-        Current.BeginTrip(kind, time.GetUtcNow(), worlds, forecastProfit);
+    public long TripStarted(TripKind kind, IEnumerable<string> worlds, ulong forecastProfit, ulong gilAtStart) =>
+        Current.BeginTrip(kind, time.GetUtcNow(), worlds, forecastProfit, gilAtStart);
 
     public void TripEnded(long tripId, string outcome, ulong otherGil, IEnumerable<string> worldsVisited) =>
         Current.EndTrip(tripId, outcome, otherGil, time.GetUtcNow(), worldsVisited);

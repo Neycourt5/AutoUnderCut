@@ -580,9 +580,6 @@ public sealed partial class ProcurementController
         log.Add(AutomationLogLevel.Debug,
             $"Travelling with Lifestream {lifestream.InstalledVersion?.ToString() ?? "of an unknown version"}.");
         log.Add(AutomationLogLevel.Information,
-            $"SHOPPING STRATEGY: {ShoppingStrategy} {FreeSaleSlots} open sale slots; " +
-            $"{ShoppingBudget:N0} gil available for preferred deals, {NonPreferredSpendableGil():N0} for other stock.");
-        log.Add(AutomationLogLevel.Information,
             $"PRIORITY SHOPPING: check {(homeLegItems.Count > 0 ? homeLegItems.Count : stockHuntRules.Count)} flip(s) on {homeWorld}, " +
             "then one data center at a time, starting with this character's own. " +
             (IsTargetedTrip

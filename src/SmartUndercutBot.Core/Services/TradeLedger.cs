@@ -675,7 +675,7 @@ public sealed class TradeLedger
 
     // ---- Trips ---------------------------------------------------------------
 
-    public long BeginTrip(TripKind kind, DateTimeOffset now, IEnumerable<string> worlds, ulong forecastProfit = 0)
+    public long BeginTrip(TripKind kind, DateTimeOffset now, IEnumerable<string> worlds, ulong forecastProfit = 0, ulong gilAtStart = 0)
     {
         lock (sync)
         {
@@ -683,7 +683,7 @@ public sealed class TradeLedger
             var trip = new TripRecord
             {
                 Id = data.NextTripId++, Kind = kind, StartedAt = now, Worlds = worlds?.ToList() ?? [],
-                ForecastProfit = forecastProfit,
+                ForecastProfit = forecastProfit, GilAtStart = gilAtStart,
             };
             data.Trips.Add(trip);
             if (data.Trips.Count > MaximumTrips)

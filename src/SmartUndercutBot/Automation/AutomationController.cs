@@ -1023,7 +1023,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     /// from what their last visit recorded. Without the cap a deep position filled
     /// 28 of 51 slots with one item, and everything else waited behind it.
     /// </summary>
-    private bool MayListAnotherOf(uint itemId)
+    private bool MayListAnotherOf(uint itemId, string itemName)
     {
         var cap = configuration.Current.ProcurementEmergencyMaximumSlotsPerItem;
         var here = retainerListings.ReadCurrentListings();
@@ -1036,8 +1036,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             return true;
         if (listingCapNoted.Add(itemId))
             log.Add(AutomationLogLevel.Information,
-                $"LISTING CAP item {itemId}: already {listed} listing(s) across the retainers, the most one item may " +
-                $"hold ({cap}); the rest stays in the bags until some of it sells.");
+                $"LISTING CAP {itemName}: {listed} listing(s) are on sale, the most one item may have is {cap}. The rest waits in the bags.");
         return false;
     }
 
@@ -1047,7 +1046,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     /// </summary>
     private decimal? WorthOfListing(ProcurementLedgerEntry entry, uint quantity)
     {
-        if (!MayListAnotherOf(entry.ItemId))
+        if (!MayListAnotherOf(entry.ItemId, entry.ItemName))
             return null;
         var here = retainerListings.ReadCurrentListings();
         var activeId = retainerListings.ActiveRetainerId;
