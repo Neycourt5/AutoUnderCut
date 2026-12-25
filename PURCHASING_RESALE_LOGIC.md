@@ -1,6 +1,6 @@
 # How it buys and sells
 
-The rules as of version 1.0.0.84, settings version 50. The code is the authority; the file
+The rules as of version 1.0.0.85, settings version 50. The code is the authority; the file
 names are given so each rule can be checked there. Earlier versions of this document are in the
 Git history.
 
@@ -144,6 +144,9 @@ a trip to that at once, at the prices it saw.
 gil† a day in every sale slot it fills, with the stock held in front of it counted. One of a preferred
 or secondary line also comes along when a trip brings home as many listings as it may already. All
 other limits still hold for it, such as the one of the opportunistic tier.
+
+**What waits in the bags** is what is in them now. Bought stock that you use, or put on a retainer
+yourself, stops counting within a second or two, as soon as no trip or retainer check is running.
 
 There are 20 sale slots for each retainer the last full check visited, unless you set a number
 yourself†. A retainer that cannot be opened any more, because it was dismissed or the paid service
