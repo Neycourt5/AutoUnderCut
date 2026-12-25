@@ -20,7 +20,7 @@ internal sealed class Results(World world, Scenario scenario)
     /// <summary>The figures that are parts of a whole, shown as percentages.</summary>
     public static bool IsPart(string figure) => figure.StartsWith("Share ", StringComparison.Ordinal) || figure.StartsWith("Part ", StringComparison.Ordinal) ||
         figure.Contains(": share of", StringComparison.Ordinal) ||
-        figure is "Slots in use" or "Wealth in stock" or "Most wealth in stock" or "Largest drop in wealth" or "Margin on slow goods";
+        figure is "Slots in use" or "Wealth in stock" or "Most wealth in stock" or "Largest drop in wealth" or "Margin on slow goods" or "Margin expected when buying";
 
     private readonly double days = scenario.Days;
     private readonly double[] profitOf = new double[world.Lines.Count];
@@ -278,6 +278,7 @@ internal sealed class Results(World world, Scenario scenario)
             ["Share of visits in Europe"] = trips.Sum(x => x.Read.Count(World.IsEuropean)) / (double)Math.Max(1, visits),
             ["Share of lots from Europe"] = purchases.Count(x => World.IsEuropean(x.World)) / (double)Math.Max(1, purchases.Length),
             ["Share of boards bought from that gave five lots or more"] = boards.Count(x => x.Lots >= 5) / (double)Math.Max(1, boards.Length),
+            ["Margin expected when buying"] = purchases.Sum(x => x.Margin / 100 * x.Gil) / Math.Max(1, spent),
             ["Share of gil spent under 25% margin with 2 days held"] = Part(purchases.Where(x => x.Margin < 25 && x.DaysHeld >= 2)),
             ["Share of gil spent under 30% margin with 2 days held"] = Part(purchases.Where(x => x.Margin < 30 && x.DaysHeld >= 2)),
             ["Share of gil spent under 22% margin"] = Part(purchases.Where(x => x.Margin < 22)),

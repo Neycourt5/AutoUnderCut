@@ -221,8 +221,15 @@ public sealed record Scenario(string Key, string Title)
         },
         Snapshot with
         {
-            Key = "holiday", Title = "The same, demand doubled on 27-28 December and 3-5 January", 
+            Key = "holiday", Title = "The same, demand doubled on 27-28 December and 3-5 January",
             Shocks = [new("", Until(2026, 12, 27), Until(2026, 12, 29), Demand: 2), new("", Until(2027, 1, 3), Until(2027, 1, 6), Demand: 2)],
+        },
+        // What makes a deep pile expensive, and not rare: in the eight weeks before, popcorn, potage and
+        // the potions cost 20% less than the week before on 8 to 20 of 49 days.
+        Snapshot with
+        {
+            Key = "price-fall", Title = "The same, food and potions lose 20% after a day and stay there",
+            Shocks = [new("Gemdraught", 1, 99, .8), new("Popcorn", 1, 99, .8), new("Potage", 1, 99, .8), new("Nachos", 1, 99, .8)],
         },
     ];
 }
