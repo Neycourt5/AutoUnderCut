@@ -158,6 +158,15 @@ public sealed class StockBalanceTests
         Assert.InRange(deep[1].Days, 3.6m, 3.8m);
         // Twenty is the usual margin, and every day past the first one and a half takes ten more.
         Assert.InRange(deep[1].MarginNeeded!.Value, 41m, 43m);
+        Assert.Null(deep[1].BestOffer);
+
+        // The best of what is on offer elsewhere, but not a few units that would never pay for a slot.
+        using var offered = December24(3.7m, potionDays: 0m, offers:
+        [
+            new("Gilgamesh", Popcorn, At(PopcornPrice, 22m), 99, 3), new("Behemoth", Popcorn, At(PopcornPrice, 31m), 99, 1),
+            new("Cactuar", Popcorn, At(PopcornPrice, 90m), 9, 1),
+        ]);
+        Assert.InRange(offered.Controller.DeepLines().Single().BestOffer!.Value, 30m, 32m);
 
         using var thin = December24(1m, potionDays: 0m);
         Assert.Empty(thin.Controller.DeepLines());

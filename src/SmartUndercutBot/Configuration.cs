@@ -1038,7 +1038,8 @@ public sealed class Configuration : IPluginConfiguration
             if (ProcurementPreferredCoverageDays == 7m)
             {
                 ProcurementPreferredCoverageDays = 1.5m;
-                UpgradeNotes.Add("Preferred lines are bought up to a day and a half of stock at the usual margin, not a week, and further only at a better one.");
+                UpgradeNotes.Add("Preferred lines are bought up to a day and a half of stock at the usual margin, not a week, and further only at a better one. " +
+                    "What you hold beyond that sells off over the next days.");
             }
             Version = 50;
         }

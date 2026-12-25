@@ -47,7 +47,8 @@ public sealed partial class ProcurementController
 
     /// <summary>
     /// The preferred lines of which more is only bought at a better margin than usual, the
-    /// deepest first: how long what is held lasts at our own pace, and the margin it takes now.
+    /// deepest first: how long what is held lasts at our own pace, the margin it takes now, and
+    /// the best one on offer.
     /// </summary>
     public IReadOnlyList<StockDepth> DeepLines()
     {
@@ -62,9 +63,25 @@ public sealed partial class ProcurementController
             var days = units / (perDay * policy.CaptureShareFor(item, quality));
             var usual = PortfolioPolicy.UsualRoiPercent(policy, rule, perDay, KnownUnitPrice(item, quality), (uint)Math.Max(1, rule.TargetStackSize));
             if (days >= policy.CoverageDaysFor(PortfolioTier.Core))
-                deep.Add(new(item, quality, days, policy.MarginToHoldMoreThan(days, PortfolioTier.Core, usual)));
+                deep.Add(new(item, quality, days, policy.MarginToHoldMoreThan(days, PortfolioTier.Core, usual), BestOffer(rule, quality)));
         }
         return deep.OrderByDescending(x => x.Days).ToArray();
+    }
+
+    /// <summary>
+    /// The best margin a lot of a line promises on another world, by the prices last read. Lots
+    /// that would earn too little for a sale slot do not count. Null when there is none.
+    /// </summary>
+    private decimal? BestOffer(ProcurementRule rule, bool quality)
+    {
+        var (config, now) = (configuration.Current, timeProvider.GetUtcNow());
+        if (priceMemory?.Invoke() is not { } memory || HomeLine(memory, rule, quality, now, freshQuoteOnly: true) is not { } home)
+            return null;
+        return memory.FreshWorlds(rule.ItemId, quality, now, ScoutKnowledgeLife).Where(x => CanVisit(x.World, now))
+            .SelectMany(x => x.Cheapest)
+            .Select(x => (Cost: config.Fees.LandedCost(x.PricePerUnit, x.Quantity), Brings: config.Fees.NetProceeds(home.ResalePrice, x.Quantity)))
+            .Where(x => x.Brings >= x.Cost + config.ProcurementMinimumProfitPerSaleSlot)
+            .Max(x => (decimal?)FeeModel.NetRoiPercent(x.Brings, x.Cost));
     }
 
     /// <summary>The part of a line's market-wide sales our own listings are expected to win.</summary>

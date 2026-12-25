@@ -12,7 +12,8 @@ public sealed record TripProgress(DateTimeOffset StartedAt, bool Buying, IReadOn
 /// <summary>A line with more than its usual days of stock.</summary>
 /// <param name="Days">How long what is held lasts at our own pace.</param>
 /// <param name="MarginNeeded">The margin that more of it has to have now. Null: none is bought at any price.</param>
-public sealed record StockDepth(uint ItemId, bool IsHighQuality, decimal Days, decimal? MarginNeeded);
+/// <param name="BestOffer">The best margin another world has on offer now. Null when no lot is worth a sale slot.</param>
+public sealed record StockDepth(uint ItemId, bool IsHighQuality, decimal Days, decimal? MarginNeeded, decimal? BestOffer);
 
 /// <summary>
 /// What shopping reports to the trade ledger: each trip with its worlds, spending and

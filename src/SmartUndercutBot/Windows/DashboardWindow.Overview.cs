@@ -216,7 +216,8 @@ public sealed partial class DashboardWindow
         if (deep.Count == 0)
             return null;
         var lines = deep.Take(3).Select(x => $"{ItemName(x.ItemId)}: {x.Days:N1} days in stock. " +
-            (x.MarginNeeded is { } margin ? $"More only at {margin:N0}% margin." : "No more is bought."));
+            (x.MarginNeeded is not { } margin ? "No more is bought."
+                : $"More only at {margin:N0}% margin, {(x.BestOffer is { } best ? $"and {best:N0}% is the best now" : "and nothing is on offer")}."));
         return string.Join('\n', lines) + (deep.Count > 3 ? $"\nPlenty of {deep.Count - 3} more." : string.Empty);
     }
 
@@ -241,7 +242,7 @@ public sealed partial class DashboardWindow
         var stops = next.Forecast.Stops;
         return next.Choice switch
         {
-            TripChoice.StayHome => $"No trip: {Sentence(next.Reason, capital: false)}",
+            TripChoice.StayHome => $"No trip, though {Ui.Short(procurement.ShoppingBudget)} gil is at hand: {Sentence(next.Reason, capital: false)}",
             TripChoice.Targeted => $"{string.Join(", ", stops.Take(4).Select(x => x.World))}" +
                 $"{(stops.Count > 4 ? $" and {stops.Count - 4} more" : string.Empty)}, hoping for about {Ui.Short((long)next.Forecast.ExpectedProfit)} gil of profit, " +
                 $"often much more or less.{when}",
@@ -289,6 +290,9 @@ public sealed partial class DashboardWindow
                 : $"Food and potions are no longer bought: their season ends {end:d MMMM}.", Tab.Settings));
         if (books.StartedAt is null)
             notices.Add(new(Ui.Blue, "Profit is counted from the first complete retainer check on. Nothing before that can be worked out."));
+        // Shown until the plugin is loaded again. The log keeps it.
+        if (configuration.UpgradeNote is { } upgraded)
+            notices.Add(new(Ui.Blue, upgraded, Tab.Settings));
         foreach (var entry in log.Snapshot(AutomationLogLevel.Warning).Reverse()
                      .Where(x => now - x.Timestamp < TimeSpan.FromHours(12)).Take(3))
             notices.Add(new(entry.Level == AutomationLogLevel.Error ? Ui.Critical : Ui.Warning,
