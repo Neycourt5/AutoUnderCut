@@ -22,7 +22,7 @@ public sealed partial class DashboardWindow
     private readonly DataTable tripTable = new("trips", 0, true,
         new("Left", 118),
         new("Kind", 86),
-        new("Away", 72, true),
+        new("Away", 88, true),
         new("Worlds", 48, true),
         new("Lots", 38, true),
         new("Spent", 80, true),
@@ -42,8 +42,8 @@ public sealed partial class DashboardWindow
         new("Seller fees", 78, true),
         new("Teleports", 70, true, "Gil that trips spent on anything but stock."),
         new("Trips", 42, true),
-        new("Away", 72, true),
-        new("Running", 72, true, "How long the automation was on."));
+        new("Away", 88, true),
+        new("Running", 88, true, "How long the automation was on."));
 
     private static readonly (string Name, int Days)[] ResultPeriods = [("Today", 1), ("7 days", 7), ("30 days", 30)];
     private int resultPeriod = 1;

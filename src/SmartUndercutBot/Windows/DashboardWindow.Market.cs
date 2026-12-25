@@ -43,7 +43,7 @@ public sealed partial class DashboardWindow
         new("Cheapest elsewhere", 132, false, "From Universalis, asked for every hour. Only the board on that world counts when it is bought."),
         new("Earns / day", 76, true, "What one listing of it should earn a day, after both fees. It counts on a fifth of the sales for goods listed one " +
             "at a time, and on your expected share for the rest. An estimate."),
-        new("State", 74));
+        new("State", 88));
 
     private static readonly string[] CandidateFilters = ["Worth buying now", "Everything not traded", "All"];
     private int candidateFilter;
@@ -113,7 +113,7 @@ public sealed partial class DashboardWindow
             [
                 Ui.Item(ItemName(itemId), quality),
                 resale == 0 ? Cell.Unknown("No home price is known yet.") : Cell.Gil(resale),
-                home is null ? Cell.Unknown() : new($"{home.UnitsPerDay:N0}", home.UnitsPerDay),
+                home is null ? Cell.Unknown() : home.UnitsPerDay == 0 ? Cell.Unknown("No sale of the last week is known.") : new($"{home.UnitsPerDay:N0}", home.UnitsPerDay),
                 best.Length == 0 ? Cell.Unknown("No price of the last six hours is known.")
                     : new(string.Join(", ", best), worlds[0].Lowest, Tip: string.Join("\n", worlds.Take(8).Select(x =>
                         $"{x.World}: {x.Lowest:N0} gil, {x.UnitsAtOrBelow(ceiling):N0} units cheap enough, seen {Ui.Ago(x.ObservedAt, now)}"))),

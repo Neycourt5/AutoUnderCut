@@ -84,8 +84,8 @@ public sealed partial class DashboardWindow
     {
         var status = procurement.Status;
         Ui.State(status.State is ProcurementState.Faulted or ProcurementState.Halted ? Ui.Warning : procurement.IsActive ? Ui.Good : Ui.Muted, status.Detail);
-        ImGui.TextColored(Ui.Muted, Numbers.Room);
-        Ui.Tip("Counted in retainer listings, on sale and in your bags together. The gil is what is left after the travel reserve and your trip limits.");
+        Ui.Wrapped(Numbers.Room, Ui.Muted);
+        Ui.Tip(HoldingText());
 
         ImGui.BeginDisabled(stockAutomation.IsBusy);
         Ask("Look for deals", procurement.ScanNow, "Compares the reported prices and shows a plan below. Nobody travels and nothing is bought.");
@@ -101,13 +101,16 @@ public sealed partial class DashboardWindow
         ImGui.EndDisabled();
     }
 
-    private string RoomText(int waiting, int open)
+    private string RoomText(int waiting, int open) =>
+        $"Can spend {Ui.Gil((ulong)procurement.ShoppingBudget)} gil. {Count(open, "sale slot")} empty, {Count(waiting, "listing")} waiting in your bags.";
+
+    private string HoldingText()
     {
-        var portfolio = procurement.PortfolioSummary;
-        return $"Can spend {Ui.Gil((ulong)procurement.ShoppingBudget)} gil. {Count(open, "sale slot")} empty, {Count(waiting, "listing")} waiting in your bags." +
-            (portfolio.CapacitySlots == 0 ? string.Empty
-                : $" In all {portfolio.CoreSlots} preferred, {portfolio.SecondarySlots} secondary, {portfolio.OpportunisticSlots} opportunistic " +
-                  $"(at most {portfolio.OpportunisticCap}) and {portfolio.SteadySlots} slow (at most {portfolio.SteadyCap}).");
+        const string gil = "The gil is what is left after the gil never spent and your limit for a trip.";
+        var held = procurement.PortfolioSummary;
+        return held.CapacitySlots == 0 ? gil
+            : $"{gil}\n\nListings on sale and in your bags together:\nPreferred lines: {held.CoreSlots}\nSecondary lines: {held.SecondarySlots}\n" +
+              $"Opportunistic lines: {held.OpportunisticSlots}, none bought from {held.OpportunisticCap} on\nSlow goods: {held.SteadySlots}, none bought from {held.SteadyCap} on";
     }
 
     private void Ask(string label, Action what, string help)

@@ -409,6 +409,24 @@ public sealed class RetainerAutomationTests
     }
 
     [Fact]
+    public void TheClockOfStockThatIsNoLongerOnSaleStops()
+    {
+        using var run = new Session();
+        run.Game.LiveRepricing = true;
+        run.Config.Current.PerItemRules[200] = new PricingRule { CostBasis = 2_142, CostBasisUnits = 500 };
+        // All of 300 has sold but the units kept back, so its position never closed.
+        run.Config.Current.PerItemRules[300] = new PricingRule { CostBasis = 2_000, CostBasisUnits = 71 };
+        foreach (var key in new[] { "200:N", "200:H", "300:H" })
+            run.Config.Current.BelowCostSince[key] = DateTimeOffset.UtcNow.AddHours(-3);
+        run.Game.CompetitorOffset = -210;
+        run.Game.HistoricalMedian = 2_400;
+        run.Game.Listings.Add(new(1, "Test Retainer", 4, 200, "Test Stew", 50, 2_400, false));
+        run.Bot.StartNow();
+        run.CompletePass();
+        Assert.Equal(["200:N"], run.Config.Current.BelowCostSince.Keys);
+    }
+
+    [Fact]
     public void ACheapListingIsRaisedToJustUnderTheCheapestCompetitor()
     {
         using var run = new Session();

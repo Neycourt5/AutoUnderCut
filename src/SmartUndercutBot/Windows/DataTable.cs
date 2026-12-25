@@ -118,11 +118,11 @@ internal sealed class DataTable
         ImGui.EndTable();
     }
 
-    // Always room for the heading and the arrow that shows the order. Columns that share what
-    // is left get at least enough for most item names.
+    // Always room for the heading and the arrow that shows the order. "Grade 4 Gemdraught of"
+    // alone takes 130, and only what follows it tells one potion from another.
     private static float Width(Column column) => column.Width > 0
         ? MathF.Max(column.Width * Ui.Scale, ImGui.CalcTextSize(column.Name).X + ImGui.GetFontSize() * 0.65f + ImGui.GetStyle().FramePadding.X)
-        : 130 * Ui.Scale;
+        : (column.Width == 0 ? 215 : 130) * Ui.Scale;
 
     private static void Draw(Cell cell, Column column)
     {

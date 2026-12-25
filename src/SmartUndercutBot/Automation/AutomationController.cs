@@ -1702,6 +1702,20 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         configuration.Save();
     }
 
+    // Nothing of it is on sale, so nothing of it is stuck. Food and potions never sell out for
+    // the books, because some are kept back: their next purchase inherited a clock that had run
+    // for days, and could have been sold at a loss at once.
+    private void StopClocksOfWhatIsNotOnSale()
+    {
+        var config = configuration.Current;
+        var onSale = ListedStock.Select(x => Configuration.QualityKey(x.ItemId, x.IsHighQuality)).ToHashSet();
+        var gone = config.BelowCostSince.Keys.Where(x => !onSale.Contains(x)).ToArray();
+        foreach (var key in gone)
+            config.BelowCostSince.Remove(key);
+        if (gone.Length > 0)
+            configuration.Save();
+    }
+
     private void UpdatePortfolioMarketEstimate(
         RetainerListing listing,
         PriceDecision decision,
@@ -2119,7 +2133,10 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
                     .Select(x => new StockExposure(x.Key.ItemId, x.Key.IsHighQuality,
                         (uint)Math.Min(uint.MaxValue, x.Sum(y => (long)y.Quantity)), x.Count())).ToArray();
             if (configuration.Current.ProcessAllRetainers)
+            {
+                StopClocksOfWhatIsNotOnSale();
                 AllRetainersChecked?.Invoke(finalListingCount, retainerListings.PlayerGil);
+            }
             procurementLedger.ClearCompleted();
             var completedFillOnly = fillOnlyRun;
             var message = $"Finished {retainerCount} retainer(s); submitted {updatesSubmitted} update(s)." +
