@@ -247,10 +247,11 @@ public sealed partial class ProcurementController : IDisposable
         resumeStoppedRouteAt == DateTimeOffset.MaxValue;
     public bool IsWaitingToReturnHome => retryReturnHome && !RequiresManualRestart;
     /// <summary>
-    /// Listings' worth of stock in the bags that can follow whatever sells. Slow goods are no
-    /// part of it: they only ever follow their own one listing.
+    /// Stock in the bags that can follow whatever sells, counted in the listings it makes. Slow
+    /// goods are no part of it: they only ever follow their own one listing.
     /// </summary>
-    public int ResaleBagSlots => CollectBagStock().Where(x => !IsSteady(x.ItemId)).Sum(x => x.WholeListings);
+    public IReadOnlyList<StockExposure> SpareStock => CollectBagStock().Where(x => !IsSteady(x.ItemId)).ToArray();
+    public int ResaleBagSlots => SpareStock.Sum(x => x.WholeListings);
     /// <summary>
     /// How many open sale slots the stock in the bags could fill now, as the bag lister would:
     /// every item up to its usual listings, and past them where a slot would stay empty.
@@ -310,9 +311,6 @@ public sealed partial class ProcurementController : IDisposable
 
     private (int Fillable, int Waiting) bagCover;
     private DateTimeOffset bagCoverAt = DateTimeOffset.MinValue;
-
-    /// <summary>Trading stock in the bags, counted in the listings it makes.</summary>
-    public IReadOnlyList<StockExposure> BagStock => CollectBagStock();
 
     /// <summary>
     /// <see cref="ListableBagSlots"/> and <see cref="ResaleBagSlots"/>, counted at most every two
@@ -917,16 +915,6 @@ public sealed partial class ProcurementController : IDisposable
         if (repricing.LastKnownFreeSaleSlots is null)
         {
             HaltForRetry("The live all-world stock hunt needs a completed all-retainer bell pass first.");
-            return;
-        }
-        if (HoldingForSaleSlots || HoldingForGil)
-        {
-            // Match the priority route's gil requirement and the optional
-            // fixed-buffer vacancy target. Stocked cadence is handled by the
-            // automatic scheduler so an explicit manual hunt can leave now.
-            HaltForRetry(ShoppingWaitReason is { } hold
-                ? char.ToUpperInvariant(hold[0]) + hold[1..] + "."
-                : "Holding until there is shelf space and gil worth travelling for.");
             return;
         }
         if ((!configuration.Current.ContinueShoppingWhenStocked && AvailablePurchaseSlots() == 0) ||
@@ -1942,11 +1930,13 @@ public sealed partial class ProcurementController : IDisposable
             return;
         }
         // The planned lot may be gone and a smaller one in its place. It still takes a trip to
-        // the retainer and a sale of its own, so it is held to the same least profit.
+        // the retainer and a sale of its own, so it is held to the same least profit. The next
+        // one on the board may be as good as what was planned.
         if (expectedNetProceeds - totalCost < configuration.Current.ProcurementMinimumProfitPerSaleSlot)
         {
-            SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the {live.Quantity} on sale would earn " +
+            log.Add(AutomationLogLevel.Information, $"PASSED OVER {currentOrder.ItemName} x{live.Quantity} on {WorldName}: it would earn " +
                 $"{Math.Max(0, expectedNetProceeds - totalCost):N0} gil, and a lot has to earn {configuration.Current.ProcurementMinimumProfitPerSaleSlot:N0}.");
+            excludedListingIds.Add(live.ListingId);
             return;
         }
         if ((!CanSweepBargains(currentOrder) && AvailablePurchaseSlots() == 0) ||

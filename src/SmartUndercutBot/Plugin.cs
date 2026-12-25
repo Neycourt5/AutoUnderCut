@@ -157,7 +157,7 @@ public sealed class Plugin : IDalamudPlugin
                 characterId: () => PlayerState.IsLoaded ? PlayerState.ContentId : 0,
                 // On a trip the gil is already spent while part of the stock is not priced yet.
                 canRecord: () => retainerListings.IsPlayerInventoryReady && !automation.IsActive && !bagListing.IsBusy &&
-                                 !procurement.IsActive,
+                                 !procurement.IsActive && !automation.ListedSinceCounted,
                 readStockCost: StockCost,
                 readBooks: () => tradeLedger.Books.ToData()));
             marketScan = cleanup.Track(new MarketScanService(

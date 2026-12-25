@@ -35,6 +35,17 @@ public sealed class WealthRebuildTests
     }
 
     [Fact]
+    public void ASaleThatWaitsForItsRetainerIsNotCountedTwice()
+    {
+        // Two listings of twelve cost 360,000. One sells after its retainer was looked at, so the
+        // newest point still holds it, at the 243,468 it will bring, beside the 180,000 of the other.
+        var books = Books([Sale(8, 243_468, 180_000, units: 12, costed: 12)]);
+        books.Retainers[1] = new() { At = Start.AddHours(7.9) };
+        books.OpenMessages.Add(new(Start.AddHours(8), 1, true, 12, 243_468, 1, 1));
+        Assert.Equal([3_360_000ul, 3_423_468], Fill(books, Point(0, 3_000_000), Point(8.1, 3_000_000, 423_468)));
+    }
+
+    [Fact]
     public void StockOfUnknownCostCountsAtWhatItBrought() =>
         Assert.Equal([1_400_000ul, 1_400_000], Fill(Books([Sale(1, 400_000, 0, costed: 0)]), Point(0, 0), Point(2, 400_000, 1_000_000)));
 

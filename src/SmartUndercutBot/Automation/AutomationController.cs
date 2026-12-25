@@ -234,6 +234,12 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     public IReadOnlyList<StockExposure> ListedStock { get; private set; } = [];
 
     /// <summary>
+    /// Whether something has gone up from the bags since <see cref="ListedStock"/> was counted. It
+    /// is in neither of the two then, which looks like stock that is gone.
+    /// </summary>
+    public bool ListedSinceCounted { get; private set; }
+
+    /// <summary>
     /// The sale slots of the retainers that can be opened, and how many of them hold a
     /// listing. From the last check of every retainer, or until there is one from what the
     /// last session left behind. Zero slots when neither is known.
@@ -345,6 +351,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         observedHomePrices.Clear();
         knownSafeListingPrices.Clear();
         ListedStock = [];
+        ListedSinceCounted = false;
         LastKnownFreeSaleSlots = null;
         LastKnownSaleSlotCapacity = null;
         if (saved is not null)
@@ -1180,6 +1187,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             return;
         }
         procurementLedger.MarkListed(verified.ItemId, verified.IsHighQuality, verified.Quantity);
+        ListedSinceCounted = true;
         RememberSafePrice(
             verified.ItemId,
             verified.UnitPrice,
@@ -2128,12 +2136,12 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             if (configuration.Current.ProcessAllRetainers)
                 LastKnownSaleSlotCapacity = retainerCount * 20;
             if (configuration.Current.ProcessAllRetainers)
+            {
                 ListedStock = scannedStock.Values.SelectMany(x => x)
                     .GroupBy(x => (x.ItemId, x.IsHighQuality))
                     .Select(x => new StockExposure(x.Key.ItemId, x.Key.IsHighQuality,
                         (uint)Math.Min(uint.MaxValue, x.Sum(y => (long)y.Quantity)), x.Count())).ToArray();
-            if (configuration.Current.ProcessAllRetainers)
-            {
+                ListedSinceCounted = false;
                 StopClocksOfWhatIsNotOnSale();
                 AllRetainersChecked?.Invoke(finalListingCount, retainerListings.PlayerGil);
             }

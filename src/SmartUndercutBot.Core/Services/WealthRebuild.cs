@@ -31,7 +31,12 @@ public static class WealthRebuild
             return null;
 
         var writtenOff = WrittenOff(points, first, books, localTime ?? TimeZoneInfo.Local);
-        var carried = (decimal)cost;
+        // A sale announced after its retainer was looked at is in the books, but the listing still
+        // counts, at what it will bring. Going back, its cost is added, so that much is taken off.
+        var unseen = books.Retainers.Values.Select(x => x.At).DefaultIfEmpty().Min();
+        var carried = cost - books.OpenMessages
+            .Where(x => x.At <= samples[^1].At && x.At > (books.Retainers.TryGetValue(x.RetainerId, out var seen) ? seen.At : unseen))
+            .Sum(x => (decimal)x.GilAfterFees);
         var filled = false;
         for (var i = points.Length - 2; i >= first; i--)
         {

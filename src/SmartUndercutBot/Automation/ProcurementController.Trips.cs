@@ -119,7 +119,8 @@ public sealed partial class ProcurementController
         // Finding out more only helps while there is room and gil to buy more with.
         if (forecast.IsWorthwhile && (known >= enough || forecast.IsFull || !due))
             return Aim();
-        if (due || manual && forecast.Stops.Count == 0)
+        // Nor is a tour that only reads prices worth it while the shelves stay full without a trip.
+        if (due && !stocked || manual && forecast.Stops.Count == 0)
         {
             var open = ShoppingWorldsFor(TryGetHomeWorld(out var home) ? home : homeWorld).Where(w => CanVisit(w, now)).ToArray();
             var unknown = config.FullCircuitReadsEveryWorld ? open : UnknownWorlds(rules, open, now);
@@ -141,8 +142,8 @@ public sealed partial class ProcurementController
         if (forecast.IsWorthwhile || manual && forecast.Stops.Count > 0)
             return Aim();
 
-        var next = due
-            ? $"Every world's prices are under {FullCircuitInterval.TotalHours:N0} hours old, so there is nothing to go and find out"
+        var next = stocked ? "No world is visited just to read its prices while plenty waits in your bags"
+            : due ? $"Every world's prices are under {FullCircuitInterval.TotalHours:N0} hours old, so there is nothing to go and find out"
             : $"Worlds without recent prices are read again from {NextFullCircuitAllowedAt?.LocalDateTime:t}";
         return new(TripChoice.StayHome, forecast, [], (forecast.Stops.Count > 0
             ? $"the best trip known is worth about {forecast.ExpectedProfit:N0} gil, under the " +

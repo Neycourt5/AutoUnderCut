@@ -186,6 +186,10 @@ public sealed class ListingSizeAndBagPolicyTests
     }
 
     [Fact]
+    public void FoodLeftOverNeverTakesASlot() =>
+        Assert.Equal(0, Assert.Single(BagListingPolicy.Choose([Line(1, 30, 50, fullOnly: true) with { MayPassLimit = true }], 5)).Listings);
+
+    [Fact]
     public void ASlotIsNotFilledWithWhatWouldStayUpForWeeks()
     {
         // Nine listings of 99 are up. At 65 a day that is nearly fourteen days; at 100 there is room for five more.

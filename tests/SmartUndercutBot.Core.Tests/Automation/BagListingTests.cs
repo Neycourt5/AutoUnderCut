@@ -26,6 +26,61 @@ public sealed class BagListingTests
     }
 
     [Fact]
+    public void WhereNoneWasThereBeforeAllThatWasBoughtGoesUp()
+    {
+        using var bell = Shelves(open: 5);
+        bell.PutInBags(Popcorn, 200);
+        bell.Ledger.RecordPurchase(Bought(200), 50, null, 0);
+        bell.Fill();
+        Assert.Equal((13, 0u), (bell.Up(Popcorn).Length, bell.InBags(Popcorn)));
+    }
+
+    [Fact]
+    public void WhatThePlayerAddsToABoughtStackIsKeptAsAlways()
+    {
+        // The bags were empty when a hundred were bought. Then the player put three hundred of their own beside them.
+        using var bell = Shelves(open: 20);
+        bell.PutInBags(Popcorn, 100, 300);
+        bell.Ledger.RecordPurchase(Bought(100), 50, null, 0);
+        bell.Bags.Refresh();
+        var popcorn = Assert.Single(bell.Bags.Stock, x => x.ItemId == Popcorn);
+        Assert.Equal((300u, 100u), (popcorn.Surplus, popcorn.ReservedQuantity));
+        bell.Fill();
+        Assert.Equal(100u, bell.InBags(Popcorn));
+    }
+
+    [Theory]
+    // The dye takes the only open slot.
+    [InlineData(9, 1, 2_287, "and no open slot is left for more")]
+    // Hardly any popcorn sells, so more of it would lie there for weeks while slots are open.
+    [InlineData(9, 6, 100, "and one more would not sell within 14 days")]
+    [InlineData(20, 6, 2_287, "as many as it may have")]
+    public void TheLogSaysWhyStockStaysInTheBags(int up, int open, int perDay, string reason)
+    {
+        using var bell = Shelves(open, up, perDay);
+        bell.Sell(901, "Jet Black Dye", 900_000, perDay: 3, listing: 1).ListFromBags = true;
+        bell.PutInBags(901, 1);
+        bell.PutInBags(Popcorn, 999);
+        bell.Fill();
+        Assert.Contains(bell.Log.Messages, x => x.Contains("BAG STOCK HELD Caramel Popcorn") && x.Contains(reason));
+    }
+
+    /// <summary>Sixty sale slots with some open, popcorn in part of them and dyes in the rest.</summary>
+    private static Bell Shelves(int open, int popcorn = 9, decimal perDay = 2_287m)
+    {
+        var bell = new Bell();
+        bell.Sell(Popcorn, "Caramel Popcorn", 2_017, perDay, listing: 50);
+        var dye = bell.Sell(Dye, "Pure White Dye", 60_000, perDay: 3, listing: 1);
+        dye.PreferredStock = dye.Consumable = false;
+        bell.PutUp(Popcorn, 2_016, true, [.. Enumerable.Repeat(50u, popcorn)]);
+        bell.PutUp(Dye, 59_999, false, [.. Enumerable.Repeat(1u, 60 - open - popcorn)]);
+        return bell;
+    }
+
+    private static ProcurementOrder Bought(uint units) =>
+        new(Popcorn, "Caramel Popcorn", 1, 1, "Gilgamesh", 1, 1_500, units, true, 2_016, 1_600, 88_000, 1);
+
+    [Fact]
     public void WhatThePlayerKeepsOfAPotionStaysInTheBags()
     {
         using var bell = new Bell();
@@ -122,8 +177,9 @@ public sealed class BagListingTests
         {
             Retainers.StartNow();
             Run(() => Retainers.State == AutomationState.WaitingForScheduledRun);
-            Run(() => Log.Messages.Any(x => x.Contains("no additional eligible stack") || x.Contains("20/20 listings")) &&
-                Retainers.State == AutomationState.WaitingForScheduledRun || Bags.Status.State == BagListingState.Completed);
+            // Four quiet minutes: the bags have had their turn, and the next check is not due yet.
+            var quiet = 0;
+            Run(() => (quiet = Retainers.IsActive || Bags.IsBusy ? 0 : quiet + 1) > 240);
         }
 
         private void Run(Func<bool> done)

@@ -271,9 +271,8 @@ public sealed partial class DashboardWindow : Window
         var week = books.Totals(now, 7);
         var fees = SellerCities.Advise(books.RetainersInUse(now), CityFees(), week.Revenue);
         var (used, slots) = automation.SaleSlots;
-        // Listings' worth of stock that can follow whatever sells. Slow goods only follow their own one listing.
-        var bags = procurement.BagStock;
-        var waiting = procurement.ResaleBagSlots;
+        var bags = procurement.SpareStock;
+        var waiting = bags.Sum(x => x.WholeListings);
         var (retainers, trip) = (RetainerText(), TripText());
         figuresAt = now;
         return figures = new(

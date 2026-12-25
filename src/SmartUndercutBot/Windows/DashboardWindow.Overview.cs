@@ -84,8 +84,9 @@ public sealed partial class DashboardWindow
         Ui.Tile("Sale slots in use", numbers.Slots == 0 ? "-" : $"{numbers.SlotsInUse} / {numbers.Slots}",
             numbers.Slots == 0 ? "known after the first check"
             : waiting > 0 ? $"{Count(waiting, "listing")} waiting in your bags" : "nothing waiting in your bags",
-            "How many of your retainers' sale slots held a listing at the last check. An empty slot is filled from your bags at the next " +
-            "check, and stays empty only when nothing in them would sell within two weeks.", width, lead: true);
+            "How many of your retainers' sale slots held a listing at the last check. An empty slot is filled from your bags at the next check. " +
+            $"It stays empty when nothing there may go up: food and potions wait for a full listing, one item has {BagListingPolicy.MostListingsToFillSlots} " +
+            "at most, and past its usual number only what should sell within two weeks goes up.", width, lead: true);
     }
 
     private static void DrawPlacement(MoneyPlacement money)
@@ -201,12 +202,13 @@ public sealed partial class DashboardWindow
             return bagListing.Status.Detail;
         if (waiting == 0)
             return "No trading stock is waiting.";
-        var most = bags.GroupBy(x => x.ItemId).MaxBy(x => x.Sum(y => y.SaleSlots))!;
-        var stock = most.Sum(x => x.SaleSlots) is var top && top == waiting ? $"{Count(waiting, "listing")} of {ItemName(most.Key)}"
-            : $"{Count(waiting, "listing")}, {top:N0} of them {ItemName(most.Key)},";
-        return Math.Min(open, fillable) is > 0 and var next ? $"{stock} wait in your bags. The next check puts up {next:N0}."
-            : open > 0 ? $"{stock} wait in your bags, too slow to be worth the {Count(open, "empty slot")}."
-            : $"{stock} wait for a slot to open.";
+        var most = bags.GroupBy(x => x.ItemId).MaxBy(x => x.Sum(y => y.WholeListings))!;
+        var top = most.Sum(x => x.WholeListings);
+        var stock = (top == waiting ? $"{Count(waiting, "listing")} of {ItemName(most.Key)}"
+            : $"{Count(waiting, "listing")}, {top:N0} of them {ItemName(most.Key)},") + (waiting == 1 ? " waits" : " wait");
+        return Math.Min(open, fillable) is > 0 and var next ? $"{stock} in your bags. The next check puts up {next:N0}."
+            : open > 0 ? $"{stock} in your bags. None of it may go into the {Count(open, "empty slot")}."
+            : $"{stock} for a slot to open.";
     }
 
     /// <summary>Which preferred lines there is plenty of, and what it takes to buy more. Null when there are none.</summary>
@@ -235,7 +237,7 @@ public sealed partial class DashboardWindow
         if (procurement.ShoppingWaitReason is { } wait)
             return Sentence(wait);
         if (procurement.StockedHuntAt is { } hunt && configuration.Current.AutomaticProcurementEnabled)
-            return $"Your bags can fill every sale slot, so deals are only looked for every {procurement.StockedDealHuntIntervalMinutes} minutes: next {Ui.Until(hunt, now)}.";
+            return $"Plenty waits in your bags. Next search for deals {Ui.Until(hunt, now)}.";
         var next = procurement.NextTrip;
         var when = procurement.Status.NextAutomaticScan is { } at
             ? $" Leaves {(at <= now ? "after the next check" : Ui.Until(at, now))}." : " Automatic shopping is off.";
@@ -244,8 +246,7 @@ public sealed partial class DashboardWindow
         {
             TripChoice.StayHome => $"No trip, though {Ui.Short(procurement.ShoppingBudget)} gil is at hand: {Sentence(next.Reason, capital: false)}",
             TripChoice.Targeted => $"{string.Join(", ", stops.Take(4).Select(x => x.World))}" +
-                $"{(stops.Count > 4 ? $" and {stops.Count - 4} more" : string.Empty)}, hoping for about {Ui.Short((long)next.Forecast.ExpectedProfit)} gil of profit, " +
-                $"often much more or less.{when}",
+                $"{(stops.Count > 4 ? $" and {stops.Count - 4} more" : string.Empty)}, hoping for about {Ui.Short((long)next.Forecast.ExpectedProfit)} gil of profit.{when}",
             _ => Sentence(next.Reason) + when,
         };
     }

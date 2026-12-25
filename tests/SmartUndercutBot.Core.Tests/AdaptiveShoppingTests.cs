@@ -73,6 +73,22 @@ public sealed class AdaptiveShoppingTests
         Assert.Equal(isOne, Plan(0).Orders.Count > 0);
     }
 
+    [Theory]
+    // The 57,816 gil a day come from three listings of 33: 19,272 each.
+    [InlineData(25_000, false)]
+    [InlineData(19_000, true)]
+    public void AGoodDealEarnsItsGilInEveryListingItFills(int gilPerDay, bool isOne)
+    {
+        var rule = Rule(3, false);
+        rule.MarketListingUnits = 33;
+        var plan = new ProcurementPlannerService().BuildPlan(new([Market(3, 800, 1_500, 3_000)], [rule], 8_000_000, 20, 20, 20m, 100,
+            HomeWorld: "Siren", NonPreferredGilBudget: 0, Economics: ProcurementEconomicPolicy.Default with
+            {
+                GoodDealRoiPercent = 45m, GoodDealGilPerDay = gilPerDay, SecondaryCoverageDays = 3m, OpportunisticCoverageDays = 3m,
+            }));
+        Assert.Equal(isOne, plan.Orders.Count > 0);
+    }
+
     [Fact]
     public void AReallyGoodDealIsStillHeldToWhatSmallGoodsMayTake()
     {

@@ -78,7 +78,61 @@ public sealed class StockBalanceTests
         Complete(run);
         Assert.Contains(run.Game.Commands, x => x == "/li Gilgamesh");
         Assert.Equal(bought ? 1 : 0, run.Game.Bought.Count);
-        Assert.Equal(!bought, run.Log.Messages.Any(x => x.Contains("the 6 on sale would earn")));
+        Assert.Equal(!bought, run.Log.Messages.Any(x => x.Contains("PASSED OVER") && x.Contains("x6 on Gilgamesh")));
+    }
+
+    [Fact]
+    public void ATinyCheapLotDoesNotHideTheGoodOneBehindIt()
+    {
+        // The planned lot is gone. Six units and another full lot are there instead, for the same price each.
+        using var run = December24(0m, potionDays: 0m, open: 12, offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, 1)]);
+        run.Config.Current.ProcurementRules[1].PreferredStock = false;
+        var home = run.Game.LiveProvider!;
+        run.Game.LiveProvider = (world, item) => world != "Gilgamesh" ? home(world, item)
+            : item != Potion ? []
+            : run.Controller.CurrentTrip?.Buying != true ? [new LivePurchaseListing(0, item, 800, 40, At(PotionPrice, 60), 99, true, 0)]
+            : new[] { new LivePurchaseListing(0, item, 801, 41, At(PotionPrice, 60), 6, true, 0),
+                      new LivePurchaseListing(1, item, 802, 42, At(PotionPrice, 60), 99, true, 0) }
+                .Where(x => !run.Game.BoughtListingIds.Contains(x.ListingId)).ToArray();
+        Complete(run);
+        Assert.Equal(("Gilgamesh", Potion, 99u), Assert.Single(run.Game.Bought));
+    }
+
+    [Theory]
+    // One lot of potions promises about 89,000 gil, two about 178,000.
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public void WhileStockedATripHasToPromiseAHundredThousand(int lots, bool leaves)
+    {
+        using var run = December24(3.7m, potionDays: 0m, offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, lots)]);
+        Schedule(run);
+        Assert.True(run.Controller.HasAmpleResaleStock);
+        for (var i = 0; i < 2 * 60 * 6 && run.Game.Bought.Count == 0; i++) run.Tick(10);
+        Assert.Equal(leaves, run.Game.Bought.Count > 0);
+    }
+
+    [Theory]
+    // Popcorn enough for the shelves: nobody tours the worlds for prices alone, not even after a day and more.
+    [InlineData(3.7, 0, false)]
+    // Empty bags: somebody has to find out what there is.
+    [InlineData(0, 12, true)]
+    public void ATourThatOnlyReadsPricesHasToWaitWhileStocked(double popcornDays, int open, bool leaves)
+    {
+        using var run = December24((decimal)popcornDays, potionDays: 0m, gil: 5_500_000, open: open);
+        Schedule(run);
+        run.Config.Current.LastFullCircuitAt = run.Now.AddHours(-30);
+        for (var i = 0; i < 2 * 60 * 6 && !run.Game.Commands.Any(IsTravel); i++) run.Tick(10);
+        Assert.Equal(leaves, run.Game.Commands.Any(IsTravel));
+    }
+
+    [Fact]
+    public void UnitsBoughtEarlierOnTheTripAreNotTakenForThePlayersOwn()
+    {
+        using var run = December24(3.7m, potionDays: 0m, offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, 3)]);
+        Complete(run);
+        Assert.Equal(3, run.Game.Bought.Count);
+        Assert.True(run.Ledger.TryGetPending(Potion, true, out var waiting));
+        Assert.Equal((297u, 0u), (waiting!.PendingQuantity, waiting.ReserveQuantity));
     }
 
     [Theory]

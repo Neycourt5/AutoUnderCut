@@ -59,14 +59,15 @@ public sealed partial class DashboardWindow
                     static x => x.ProcurementBudget, static (x, v) => x.ProcurementBudget = v);
             Amount("Gil never spent", "Always stays in your wallet, so there is enough for a teleport home.", 0, 100_000_000,
                 static x => x.ProcurementTravelReserve, static (x, v) => x.ProcurementTravelReserve = v);
-            Amount("Gil needed for a trip", "While your bags keep every sale slot full, no trip leaves with less than this. When they no longer can, " +
-                "300,000 is enough. A trip you start by hand does not wait for it. 0: any amount will do.", 0, 100_000_000,
+            Amount("Gil needed for a trip", "While your bags can fill every open sale slot and a few more listings wait there, no trip leaves with less " +
+                "than this. Otherwise 300,000 is enough. A trip you start by hand does not wait for it. 0: any amount will do.", 0, 100_000_000,
                 static x => x.ShoppingTripMinimumGil, static (x, v) => x.ShoppingTripMinimumGil = v);
             Percent("Gil for other spare stock", "Once every sale slot is covered by stock you already hold, at most this share of your gil goes into " +
                 "spare stock outside your preferred lines. Preferred lines are not limited by it.", 0, 100,
                 static x => x.ProcurementBufferGilPercent, static (x, v) => x.ProcurementBufferGilPercent = v);
             Percent("Margin of a really good deal", "A lot of any other line with at least this margin may take all your gil, and is bought even while " +
-                "plenty waits in your bags. It also has to earn the least profit of a lot every day, in each sale slot it fills. 0: no such exception.", 0, 1_000,
+                "plenty waits in your bags. It also has to earn the least profit of a lot every day, in each sale slot it fills. The limits for " +
+                "opportunistic lines and slow goods still hold. 0: no such exception.", 0, 1_000,
                 static x => x.ProcurementGoodDealRoiPercent, static (x, v) => x.ProcurementGoodDealRoiPercent = v);
             ImGui.EndTable();
         }
@@ -217,7 +218,7 @@ public sealed partial class DashboardWindow
             .Select(x => (Margin: x, Days: Days(x))).DistinctBy(x => x.Days).ToArray();
         return steps.Length == 1
             ? $"With these numbers a preferred line is bought up to {steps[0].Days:0.#} days of stock, whatever the margin."
-            : $"With these numbers a preferred line is bought up to {string.Join(", ", steps.Select(x => $"{x.Days:0.#} days at {x.Margin:0}%"))}, " +
+            : $"With these numbers a preferred line that sells fast is bought up to {string.Join(", ", steps.Select(x => $"{x.Days:0.#} days at {x.Margin:0}%"))}, " +
               $"and never past {most:0.#}.";
     }
 
