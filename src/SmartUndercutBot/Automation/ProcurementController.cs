@@ -387,7 +387,8 @@ public sealed partial class ProcurementController : IDisposable
               $"({FreeSaleSlots} open); undercutting continues until stock sells"
         : HoldingForGil
             ? $"saving up: {ShoppingBudget:N0} of the {configuration.Current.ShoppingTripMinimumGil:N0} gil a trip needs; prices are still checked"
-        : AvailablePurchaseSlots() == 0 && !configuration.Current.ContinueShoppingWhenStocked
+        // Asked on every frame while gil is at hand, so the bags are only counted where it matters.
+        : !configuration.Current.ContinueShoppingWhenStocked && AvailablePurchaseSlots() == 0
             ? "the fixed spare-stock target is reached"
         : ShoppingBudget == 0 ? "waiting for sale income or room in the buffer budget" : null;
     public string? TravelReadinessIssue => !lifestream.IsAvailable
