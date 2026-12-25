@@ -254,7 +254,7 @@ static void AgainstTheGame((Scenario Scenario, Results[] Runs) played)
     foreach (var (figure, value, note) in Game.Books)
     {
         var made = played.Runs.Select(x => x.Figures.GetValueOrDefault(figure)).ToArray();
-        string Shown(double x) => x.ToString(Results.IsPart(figure) ? "P0" : Math.Abs(value) < 100 ? "N2" : "N0");
+        string Shown(double x) => x.ToString(Results.IsPart(figure) ? "P0" : value is > 0 and < 100 ? "N2" : "N0");
         Console.WriteLine($"{figure,-56} {Shown(value),12} {Shown(made.Average()),12}   {Shown(made.Min())} to {Shown(made.Max())}{(note.Length > 0 ? $"   ({note})" : "")}");
     }
 }
@@ -269,7 +269,7 @@ static void Offered(int seeds)
     foreach (var world in worlds)
         while (world.Now < World.Start)
             world.Step();
-    Console.WriteLine($"{"",-32} {"region",-8} {"measured",8} {"units a day",11} {"lots",5} | {"standing",8} {"units",6} {"worlds",6} {"deepest",7} {"cheapest at",11} | home price against the measured one");
+    Console.WriteLine($"{"",-32} {"region",-8} {"measured",8} {"units a day",11} {"lots",5} | {"standing",8} {"units",6} {"worlds",6} {"deepest",7} {"cheapest at",11} | {"largest world",13} {"at 45%+",7} | home price against the measured one");
     for (var i = 0; i < December.Lines.Count; i++)
         foreach (var europe in new[] { false, true })
         {
@@ -281,14 +281,18 @@ static void Offered(int seeds)
                 var lots = Enumerable.Range(0, w.Names.Length).Where(x => World.IsEuropean(x) == europe).SelectMany(x => w.AllOffers(i, x).Select(y => (World: x, Offer: y))).ToArray();
                 var day = lots.Where(x => x.Offer.Appears >= World.Start && x.Offer.Appears < World.Start + 1440).ToArray();
                 var up = lots.Where(x => x.Offer.IsUp(World.Start) && x.Offer.Price <= bar).ToArray();
+                // Of the lots that sold in one day, those on the world with the most of them, over all the days there are.
+                var days = lots.Where(x => x.Offer.Price <= bar && x.Offer.Vanishes < World.Start + scenario.Days * 1440)
+                    .GroupBy(x => (int)(x.Offer.Vanishes / 1440)).Where(x => x.Count() >= 5).ToArray();
                 return (Lots: day.Count(x => x.Offer.Price <= bar), Units: day.Where(x => x.Offer.Price <= bar).Sum(x => x.Offer.Units),
                     Up: up.Length, UpUnits: up.Sum(x => x.Offer.Units), Worlds: up.Select(x => x.World).Distinct().Count(),
                     Deepest: up.GroupBy(x => x.World).Select(x => x.Count()).DefaultIfEmpty().Max(),
-                    Share: up.Select(x => x.Offer.Price / home).DefaultIfEmpty(1).Min(), Home: home / December.Lines[i].Price);
+                    Largest: days.Sum(x => x.GroupBy(y => y.World).Max(y => y.Count())) / (double)Math.Max(1, days.Sum(x => x.Count())),
+                    Deals: day.Count(x => x.Offer.Price <= home / 1.05 / 1.45), Share: up.Select(x => x.Offer.Price / home).DefaultIfEmpty(1).Min(), Home: home / December.Lines[i].Price);
             }).ToArray();
             var measured = (europe ? December.Lines[i].Europe : December.Lines[i].America)?.UnitsUnder(1 / 1.26) ?? 0;
             Console.WriteLine($"{(europe ? "" : December.Lines[i].Name.Replace("Grade 4 Gemdraught of ", "")),-32} {(europe ? "Europe" : "America"),-8} {measured,8:N0} {rows.Average(x => x.Units),11:N0} {rows.Average(x => x.Lots),5:N0} | " +
-                $"{rows.Average(x => x.Up),8:N0} {rows.Average(x => x.UpUnits),6:N0} {rows.Average(x => x.Worlds),6:N1} {rows.Average(x => x.Deepest),7:N1} {rows.Average(x => x.Share),11:P0} | " +
+                $"{rows.Average(x => x.Up),8:N0} {rows.Average(x => x.UpUnits),6:N0} {rows.Average(x => x.Worlds),6:N1} {rows.Average(x => x.Deepest),7:N1} {rows.Average(x => x.Share),11:P0} | {rows.Average(x => x.Largest),13:P0} {rows.Average(x => x.Deals),7:N1} | " +
                 $"{rows.Average(x => x.Home),6:P1} ({rows.Select(x => x.Home).Order().ElementAt(seeds / 10):P0} to {rows.Select(x => x.Home).OrderDescending().ElementAt(seeds / 10):P0})");
         }
 }

@@ -445,9 +445,11 @@ internal sealed class World
     private static double Life(ulong key) => Luck.Uniform(Luck.Mix(key ^ 4)) < 0.2 ? Luck.Exponential(Luck.Mix(key ^ 5), 36)
         : Luck.Exponential(Luck.Mix(key ^ 5), 11 * 60);
 
-    // Listings one seller has up of the same thing on the same world, counted on Europe's boards
-    // of popcorn and two potions: often one, now and then twenty.
-    private static readonly SizeMix SellersLots = new((1, .42), (2, .15), (3, .13), (5, .15), (8, .09), (16, .06));
+    // Listings one seller has up of the same thing on the same world. On Europe's boards of popcorn
+    // and two potions it was often one and now and then twenty, and the Wide Spectrum dyes sold in
+    // such piles too. Of the other dyes, materia and reagents eight in ten sold alone.
+    private static readonly SizeMix SellersPiles = new((1, .42), (2, .15), (3, .13), (5, .15), (8, .09), (16, .06));
+    private static readonly SizeMix SellersFew = new((1, .80), (2, .10), (3, .05), (5, .03), (8, .02));
     /// <summary>The chance that a lot has the size of the seller's others: 96% for popcorn, 87 and 89% for two potions.</summary>
     private const double SameSize = 0.9;
     /// <summary>
@@ -455,10 +457,15 @@ internal sealed class World
     /// lots mostly went within the hour, five to nine in half that stay, and twenty in twice of it.
     /// </summary>
     private const double NextOfPile = 0.06;
-    /// <summary>How much more some worlds sell cheaply than others: half of a day's cheap lots come from one of them.</summary>
-    private const double Favour = 2;
+    /// <summary>
+    /// How much more some worlds sell cheaply than others: two fifths of what sells in a day comes from one of
+    /// them. In four weeks of real sales it was three in ten, but the boards of 23 December were as deep as this.
+    /// </summary>
+    private const double Favour = 1.5;
     /// <summary>The part of the sellers who ask what they like.</summary>
     private const double Alone = 0.1;
+    /// <summary>The part of the lots that are giveaways. Those who ask what they like have them all.</summary>
+    private const double Giveaways = 0.03;
     /// <summary>The chance that a world's part and its price are still the same a day later.</summary>
     private const double Lasts = 0.5;
     // How the number of cheap lots goes up and down from day to day, beside the luck of the
@@ -476,7 +483,8 @@ internal sealed class World
         var worlds = Enumerable.Range(0, Names.Length).Where(x => IsEuropean(x) == (region == 1) && Names[x] != Home).ToArray();
         var parts = new double[worlds.Length];
         var waves = Waves(i, region, supply.Opening);
-        var perStep = supply.LotsPerDay * often / SellersLots.Mean / StepsPerDay;
+        var sellers = Lines[i].Consumable || Lines[i].Name.StartsWith("Wide Spectrum", StringComparison.Ordinal) ? SellersPiles : SellersFew;
+        var perStep = supply.LotsPerDay * often / sellers.Mean / StepsPerDay;
         var changes = worlds.Select(x => Luck.Uniform(Luck.Key(seed, 70, i, x))).ToArray();
         for (var s = 0; s < Steps; s++)
         {
@@ -495,12 +503,12 @@ internal sealed class World
                 var shares = supply.Lately is { } lately && changes[picked] < asBefore ? lately : supply.Shares;
                 // Nine in ten ask what the others on that world ask. The very cheapest are among those who
                 // do not: 175 piles of popcorn like that stood on 145 worlds and days, and not on a few.
-                var (cheapest, like) = (Supply.Places[1], Luck.Uniform(Luck.Mix(key ^ 3)));
-                var mood = Luck.Uniform(Luck.Mix(key ^ 2)) >= Alone ? cheapest + (1 - cheapest) * Luck.Uniform(Lasting(61, i, world, day))
-                    : like < cheapest / Alone ? like * Alone : cheapest + (1 - cheapest) * (like - cheapest / Alone) / (1 - cheapest / Alone);
+                var like = Luck.Uniform(Luck.Mix(key ^ 3));
+                var mood = Luck.Uniform(Luck.Mix(key ^ 2)) >= Alone ? Giveaways + (1 - Giveaways) * Luck.Uniform(Lasting(61, i, world, day))
+                    : like < Giveaways / Alone ? like * Alone : Giveaways + (1 - Giveaways) * (like - Giveaways / Alone) / (1 - Giveaways / Alone);
                 var asked = (uint)Math.Max(1, Math.Round(price[s] * (shares is null ? UsualShare(mood) : Supply.Along(shares, mood))));
                 var at = (s + Luck.Uniform(Luck.Mix(key ^ 7))) * StepMinutes;
-                var count = SellersLots.Draw(Luck.Uniform(Luck.Mix(key ^ 8)));
+                var count = sellers.Draw(Luck.Uniform(Luck.Mix(key ^ 8)));
                 var size = mix.Draw(Luck.Uniform(Luck.Mix(key ^ 9)));
                 // The pile stands whole until buyers get to it and then goes lot by lot. The large ones are
                 // found the sooner for it, so that a lot stays up as long as it should on average.
