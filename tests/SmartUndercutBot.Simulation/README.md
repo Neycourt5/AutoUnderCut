@@ -11,7 +11,8 @@ same conditions. It does not forecast what a real week will earn.
 - **34 markets**, and 180 slow ones in a [comparison of their own](#goods-that-sell-slowly-at-a-steady-price),
   at home and on 31 other worlds, in steps of five minutes, for 14 days after
   eight days of warming up. Prices, daily volume, sizes bought and sizes offered are those of the
-  lines the plugin trades, from public market data of December 2026.
+  lines the plugin trades, from public market data of December 2026. Nine more situations add
+  [Europe and the player's own state](#december-2026-with-europe).
 - **Competitors** put up new stock, undercut the cheapest listing, and come back to retake the
   front. They have a lowest price of their own and do not react to who we are.
 - **Buyers** come more often in the evening. Most take the cheapest listing of a size they can
@@ -21,8 +22,8 @@ same conditions. It does not forecast what a real week will earn.
   hour, half after six.
 - **Public price reports** are minutes to hours old. The trader knows only those, its own reads
   and its own sales. It never sees the price behind a market or anything later than now.
-- **Trips** take the time they took in the recorded September sessions. Prices at home are not
-  touched while the character is away.
+- **Trips** take the time they took in the recorded September sessions, and those of December what
+  they took then. Prices at home are not touched while the character is away.
 - **Money**: 5% on purchases, 3% on sales (what the retainers paid in September).
 
 Every random number depends only on the seed and on what it is for. Two versions of the rules
@@ -41,11 +42,276 @@ Volumes are right, but a listing sells about twice as fast as it does in reality
 day are too high and the slots look emptier than they would be. The real figures are small
 samples: 137 sales watched during one afternoon, and 56 sales in September.
 
+How the situations of December compare with what the game really did stands
+[further down](#how-it-goes-about-it-against-the-game).
+
 **Not simulated:** the repricing mistakes and dropped purchases that 1.0.0.77 made in the game
 (fixed since), interrupted trips, and other traders with the same plugin. Being away costs less
 here than it does in the game.
 
+## December 2026, with Europe
+
+Nine situations play the player's own game as it was on 24 December 2026. They have the prices and
+buyers of that month and 16 more worlds, those of Chaos and Light. The other situations know
+nothing of all this and meet the same markets as before.
+
+- **Cheap stock in piles.** A seller of food, potions or Wide Spectrum dyes puts up one to sixteen
+  lots at once, nine in ten of the same size. A pile stands whole until buyers get to it and then
+  goes lot by lot. Materia, reagents and the other dyes mostly come as single lots.
+- **Cheap worlds.** The sellers of one world ask about the same, and two fifths of what sells
+  cheaply in a day comes from one world. A world stays cheap or dear for about two days. Only the
+  very cheapest lots come from single sellers anywhere.
+- **The better a lot, the sooner it is gone.** The very cheapest stay a quarter as long as an
+  ordinary cheap one, so what is left standing is mostly thin.
+- **Good and bad stretches.** The number of cheap lots goes up and down over days. The trader opens
+  in what the last two days were like, and from there it goes back to the usual.
+- **Home prices** of food and potions had fallen by up to 40% in the week before. The days before
+  the opening follow the real prices, and chance only takes over at the start.
+- **Travel**: 0.57 minutes to a world of the same data center, 0.56 to another one of the region and
+  1.89 to the other region, medians of 130 hops on 22 to 24 December, the walk to the board included.
+- **The player's state** in `snapshot`: 290,607 gil, 59 of 60 slots taken, 4,359 popcorn in the bags,
+  what each line had cost, its own sales of the two days before, and the settings of that day (no
+  sales fee, 100 of each food and potion kept back, a loss of 10% after an hour). The game runs from
+  8:45 to 22:45.
+
+| Situation | What differs from `snapshot` |
+|---|---|
+| `books` | Starts on 22 December and lasts the 1.92 days in which every gil of the game is known |
+| `lean-europe` | 15% of Europe's stock. Two of the last six weeks were like that for popcorn |
+| `rich` | 10 million gil |
+| `september` | 60 listings of materia that hardly sells, 4 million gil, no food but the 100 kept back |
+| `little-gil-europe` | 1.2 million gil, 18 open slots, empty bags |
+| `holiday` | Demand doubled on 27 and 28 December and from 3 to 5 January |
+| `price-fall` | Food and potions lose 20% after a day and stay there. They fell that much in a week on 8 to 20 of 49 days |
+| `materia-fall` | Materia loses 28% from 26 December to New Year, as it did last winter |
+
+### Where the numbers come from
+
+Everything is in [December.cs](December.cs), written by a script from the market database of
+23 December: sales of the home world and of 47 others, and their boards on that afternoon. Cheap
+enough to buy at a margin of 20%, units a day:
+
+| Line | North America, measured | here | Europe, measured | here | Lots up at one time in Europe | on worlds | most on one |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Caramel Popcorn | 2,312 | 2,224 | 8,581 | 8,065 | 62 | 5.0 | 31.4 |
+| Strength | 574 | 1,252 | 1,690 | 2,399 | 1 | 0.3 | 1.3 |
+| Dexterity | 566 | 880 | 3,666 | 2,905 | 37 | 4.7 | 18.1 |
+| Mind | 619 | 352 | 91 | 68 | 0 | 0.1 | 0.1 |
+| Intelligence | 536 | 762 | 2,678 | 2,773 | 41 | 4.3 | 22.7 |
+| Popoto Potage | 93 | 95 | 2,151 | 1,773 | 6 | 1.5 | 4.8 |
+| Nachos | 2,071 | 2,760 | 766 | 1,088 | 38 | 6.3 | 16.6 |
+| The other 27 | 13,066 | 11,695 | 8,893 | 7,939 | | | |
+
+Strength in America is too plentiful: there was next to none for two days, and here it starts to
+come back at once.
+
+- **Prices** are the lower of the last three days' and the last fortnight's median. Food and potions
+  move as they did in those two weeks, the others as in the 90 days before.
+- **What sellers at home ask** is up to 40% more than that. Their undercutting brings the front down
+  to where the plugin found it in its own price checks: 100% of the measured price for popcorn, 101
+  for Strength, 97 for Dexterity, 99 for Intelligence and potage, 108 for nachos and only 84 for
+  Mind. Lines it hardly looked at get 98%, the middle of 34 lines. A quarter of Europe's popcorn
+  costs 77 to 79% of the home price, so 2% there decide whether it is worth buying.
+- **Cheap lots**: how many sold under 90% of that day's home price in the last fortnight (four weeks
+  where those were fewer than 40), at which prices, in which sizes. Cheap stock comes in stretches
+  of weeks: America had no cheap Dexterity for 16 days, and Europe's popcorn had 7 good days, 8 dry
+  ones and 20 good ones. An average over more weeks fits none of them.
+- **How alike the prices are**: over four weeks two popcorn lots of one world and day stood close
+  together in price (rank correlation 0.69, potions 0.79 to 0.95, materia 0.6), those of two worlds
+  did not (0.04, potions mostly 0.1 to 0.4). So each world has a price of its own here.
+- **How lots come**: a seller's lots of food and potions were of one price always and of one size in
+  87 to 96% of the cases. 69% of Europe's cheap popcorn lots stood in piles of five or more. Piles
+  of five to nine were sold out in half of a single lot's usual stay, piles of twenty in twice of
+  it. Of materia, reagents and most dyes eight in ten sold alone.
+- **How much comes from one world**: of what sold cheaply in a day, the largest world had 30% on
+  average over four weeks and all lines, and has 42% here. With less, the boards would be flatter
+  than those of 23 December: 24 popcorn lots on one world, 34 and 33 of two potions.
+- **What is left standing**: on the 68 boards of these lines stood 33 of the cheapest three lots in a
+  hundred. If every lot stayed equally long, there would have been 180. Of the next seven it was half
+  as many, of the dearer half one and a half times as many. One shape for all lines is an
+  assumption, because each alone has too few lots. With it the cheapest lots standing in Europe cost
+  71, 68 and 69% of the home price for popcorn, Dexterity and Intelligence. It was 69, 66 and 69%.
+- **How long a lot stays**: the lots standing there against those sold in a day. That gives 11 hours
+  for Europe's popcorn and 33 for its Dexterity. The database shows 60 lots of a line at the most,
+  so where more stood it is too short.
+
+### What is assumed
+
+- Slow goods cost no less in Europe than elsewhere. They were often far cheaper there. The best of
+  them go as fast as those of the other lines, whose boards alone were in the data.
+- Strength is given a cost of 76% of its price. It had really cost 188%, but the game sold it at the
+  market's price all the same, and the simulated retainers would not.
+- `september` has five listings of 20 for each of twelve kinds of materia, with 30% of their usual
+  demand. Only the slot count and the gil are known.
+- Demand doubles for every line in `holiday`. That is a guess at what a patch or a holiday does.
+- Fifteen slow goods the player had up are played by others of about the same cost.
+
+### How it goes about it, against the game
+
+`-- game --seeds 20` plays the two days of the books. The game's figures come from its trade ledger
+and session logs: 20 trips, 146 lots, 86 sales. Two days are little. The range is that of 20 seeds.
+
+| | Game | Simulator | 20 seeds, lowest to highest |
+|---|--:|--:|--:|
+| Spent a day | 11,200,000 | 13,300,000 | 11,400,000 to 14,700,000 |
+| Income a day | 7,940,000 | 10,200,000 | 8,130,000 to 11,600,000 |
+| Trips a day | 10.4 | 11.0 | 7.81 to 14.1 |
+| Hours away a day | 2.5 | 2.18 | 1.73 to 2.67 |
+| Minutes a trip | 14.6 | 12.0 | 9.57 to 13.5 |
+| Worlds a trip | 3.8 | 3.96 | 2.96 to 4.6 |
+| Lots a trip | 7.3 | 7.73 | 5.07 to 9.1 |
+| Lots a day | 76.0 | 83.1 | 70.3 to 99.5 |
+| Spent a trip that bought | 1,340,000 | 1,240,000 | 843,000 to 1,460,000 |
+| Gil left by a trip that bought | 100,000 | 356,000 | 101,000 to 1,080,000 |
+| Share of trips that left with open slots | 65% | 91% | 60% to 100% |
+| Share of visits in Europe | 72% | 69% | 62% to 75% |
+| Share of lots from Europe | 92% | 82% | 72% to 91% |
+| Popcorn: share of boards with five lots or more | 70% | 22% | 9% to 50% |
+| Margin expected when buying | 39% | 40% | 35% to 45% |
+| Share of gil spent under 22% margin | 29% | 9% | 0% to 23% |
+| Share of gil spent under 30% margin with 2 days held | 32% | 31% | 6% to 50% |
+| Share of gil spent with 2 days held | 50% | 47% | 28% to 64% |
+| Stock left at cost | 16,400,000 | 17,600,000 | 14,900,000 to 19,200,000 |
+| Open slots at home | 1.08 | 4.83 | 0.42 to 11.9 |
+| Popcorn: units in the bags at the end | 4,359 | 4,061 | 1,201 to 6,868 |
+| Popcorn: spent a day | 3,750,000 | 4,570,000 | 2,540,000 to 6,600,000 |
+| Dexterity: spent a day | 2,220,000 | 1,680,000 | 592,000 to 3,260,000 |
+| Intelligence: spent a day | 1,380,000 | 1,280,000 | 399,000 to 2,960,000 |
+| Strength: spent a day | 482,000 | 808,000 | 0 to 2,540,000 |
+| Potage: spent a day | 645,000 | 707,000 | 0 to 1,700,000 |
+| Mind: spent a day | 0 | 57,300 | 0 to 440,000 |
+| Popcorn: units sold a day | 1,285 | 1,780 | 1,432 to 2,387 |
+| Popcorn: sales a listing-day | 0.72 | 5.2 | 3.89 to 7.15 |
+| Strength: units sold a day | 619 | 686 | 361 to 1,289 |
+| Strength: sales a listing-day | 1.95 | 2.53 | 1.13 to 7.96 |
+| Dexterity: units sold a day | 464 | 320 | 52.0 to 567 |
+| Dexterity: sales a listing-day | 0.53 | 0.48 | 0.12 to 1.21 |
+| Intelligence: units sold a day | 206 | 227 | 52.0 to 619 |
+| Intelligence: sales a listing-day | 0.27 | 0.36 | 0.12 to 0.97 |
+| Potage: units sold a day | 450 | 307 | 0 to 859 |
+| Potage: sales a listing-day | 3.33 | 4.15 | 0 to 26.2 |
+
+As in the game are what the gil goes into, the lots, worlds and gil of a trip, trips a day and hours
+away, that most trips leave because sale slots are open, the margin when buying, that half of the
+gil buys lines of which two days are held already and a third of it at a thin margin on top, the
+stock at cost, the popcorn left in the bags, and how fast Dexterity and Intelligence sell. Not as in
+the game:
+
+- **It earns over a quarter more a day.** Popcorn sells 1,780 units a day against 1,285. In the game
+  others were cheaper a third of the time. While its own was the cheapest it sold 1,940.
+- **A popcorn listing sells five times a day and not once.** The game had about 19 listings of 95
+  up, from a version without today's limit of nine, and here 6 or 7 of 50 share the same buyers.
+  Compare units a day, not sales a listing.
+- **Less is bought at the very lowest margins**: 9% of the gil at under 22% against 29%, which is more
+  than any of the 20 seeds. Four in five popcorn lots of the game cost 78 to 79% of the home price.
+- **Fewer deep piles of popcorn**: 22% of the boards gave five lots or more, against 7 of 10. The
+  boards are as deep as the real ones, but it buys a few lots on more of them.
+- **More open slots**, because it starts with 43 of 60 open. The game had 40 slots until the second
+  morning.
+- **Gil is left over**, 360,000 after a trip against 100,000.
+
+Over a fortnight it grows rich, which the player has not: from `snapshot` it has more gil than it
+can use after three to five days, 13 million on average, and its trips get smaller. A careful
+reading of the real books gives about 1.35 million gil of profit a day, and here it is 2.3 million.
+So compare rules with it, and do not forecast.
+
+## Old rules against new ones
+
+The rules the next version changes stand in [Rules.cs](Rules.cs), each under the name it has in the
+plugin's controllers, and behind these settings:
+
+| Setting | 1.0.0.83 | The version after it |
+|---|--:|--:|
+| `CoverageDays`: days of stock bought at the usual margin | 7 | 1.5 |
+| `MarginPointsPerDay`: points of margin on top of it for every further day | 0 (none is bought) | 10 |
+| `EnoughFillsOpenSlots`: there is enough stock when the bags can fill every open slot | no | yes |
+| `StockedTripProfit`: gil a trip must promise while there is enough stock | as any other | 100,000 |
+| `MinutesBetweenStockedTrips` | 60 | 60 |
+| `MostListingsToFillSlots`: listings of one item where a slot would stay empty | 0 (never past 9) | 20 |
+| `SlotsKeptForWholeListings`: open slots not filled with less than a whole listing | 3 | 0 |
+| `GoodDealRoiPercent`: margin from which other than pinned goods may take all the gil | 0 (never) | 45 |
+| `PinnedStockFillsSlots`: they also get it all only when nothing in the bags can fill the open slots | no | yes |
+
+`Rules=old` and `Rules=new` set them all. `versus` plays both sides on the same markets, puts them
+side by side and keeps the runs in `<name>.before.json` and `<name>.after.json`. It stops after 50
+seconds (`--seconds`) and goes on where it was when the same command is given again. After a change
+of the markets or of the rules themselves, take a new name:
+
+```powershell
+dotnet run --project tests/SmartUndercutBot.Simulation -c Release -- versus balance --before Rules=old --after Rules=new --only europe --seeds 8 --all
+```
+
+The margin that rises with the stock held and the good deals are part of the Core library. With one
+that does not have them, `Rules=new` stops with a message instead of leaving them out. To judge a
+branch from outside it, build against its Core:
+`-p:Core=<path>/src/SmartUndercutBot.Core/SmartUndercutBot.Core.csproj -o <folder>`.
+Any one of the settings can be tried alone, for example `--after EnoughFillsOpenSlots=true`, and
+`"NotBought=Jet Black,Pure White"` leaves lines out, to see how much of a result hangs on them. When
+the new version ships, its values belong in [Settings.cs](Settings.cs) as the defaults.
+
+### What came out on 25 December 2026
+
+Eight seeds each, with the Core of the branch the next version is built on. Two figures in one
+place are the old rules and the new ones:
+
+| Situation | Profit a day, old rules | new | Change | Better, of 8 | Gil spent a day | Hours away a day | Open slots at home | Popcorn in the bags | Bought thin and deep | Average gil |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| The player's state of 24 December, today's settings | 2,266,612 | 2,652,058 | +17% | 8 | 7.0M / 6.4M | 2.0 / 1.5 | 1.3 / 0.0 | 3,214 / 1,779 | 15% / 0% | 12.7M / 18.4M |
+| The two days its books cover, from 22 December | 2,267,201 | 2,574,229 | +14% | 7 | 13.0M / 13.6M | 2.1 / 2.4 | 5.5 / 0.1 | 3,333 / 2,045 | 10% / 0% | 1.4M / 3.4M |
+| The same, with a seventh of Europe's stock | 2,045,292 | 2,092,286 | +2% | 5 | 5.8M / 4.9M | 1.4 / 1.0 | 3.1 / 0.4 | 1,094 / 814 | 10% / 0% | 15.0M / 18.2M |
+| The same stock with 10 million gil | 2,321,378 | 2,679,129 | +15% | 8 | 7.3M / 6.2M | 2.2 / 1.5 | 1.2 / 0.0 | 3,649 / 1,731 | 15% / 0% | 21.8M / 28.5M |
+| Every slot taken by materia that hardly sells, 4 million gil | 1,645,934 | 1,896,975 | +15% | 7 | 6.1M / 5.4M | 1.3 / 1.2 | 0.5 / 0.0 | 1,326 / 1,646 | 8% / 1% | 3.3M / 4.2M |
+| 1.2 million gil, 18 open slots and empty bags | 2,465,845 | 2,792,448 | +13% | 7 | 7.9M / 7.4M | 1.9 / 1.6 | 1.9 / 0.1 | 1,972 / 1,452 | 10% / 0% | 8.3M / 12.2M |
+| The same, demand doubled on 27-28 December and 3-5 January | 3,078,310 | 3,325,346 | +8% | 6 | 9.1M / 8.1M | 2.4 / 1.8 | 1.5 / 0.1 | 2,879 / 1,946 | 15% / 0% | 17.9M / 21.8M |
+| The same, food and potions lose 20% after a day and stay there | 1,946,173 | 2,109,503 | +8% | 6 | 6.3M / 5.4M | 1.9 / 1.4 | 2.3 / 0.1 | 3,637 / 2,194 | 12% / 0% | 11.9M / 15.4M |
+| The same, materia loses 28% from 26 December to New Year | 2,293,026 | 2,616,508 | +14% | 8 | 7.1M / 6.2M | 1.9 / 1.4 | 1.2 / 0.0 | 3,214 / 1,801 | 14% / 0% | 12.7M / 18.1M |
+
+62 of the 72 pairs were better with the new rules. Fewer slots stay open, less time is spent
+travelling, less popcorn waits in the bags and nothing thin is bought for lines it is deep in. With
+little stock in Europe nothing is gained for certain.
+
+What each part does, in gil a day with two standard errors, over 16 pairs from `snapshot` and
+`little-gil-europe`:
+
+| Part of the new rules | Alone, against the old rules | Left out of the new rules |
+|---|--:|--:|
+| All of them | +356,000 ±127,000 | |
+| The margin rises with the days of stock held | +259,000 ±129,000 | -129,000 ±90,000 |
+| Good deals may take all the gil | +260,000 ±71,000 | -247,000 ±117,000 |
+| Fewer trips while there is enough stock | +30,000 ±51,000 | -45,000 ±62,000 |
+| More listings of one item fill open slots | -214,000 ±83,000 | -22,000 ±43,000 |
+
+- **Extra listings cost gil alone**: with every slot taken and a dozen listings in the bags, other goods
+  are not bought at all. With the good deals beside them they cost nothing.
+- **The good deals hang on two dyes**, Jet Black and Pure White at more than 400,000 gil each. Without
+  the two on both sides (`NotBought`) the new rules are still better by 184,000 ±105,000, but the
+  good deals then bring nothing (-19,000 ±73,000). The game has bought neither. It read 138 boards
+  of them in two days and saw no lot at a margin of 45%.
+- **Other numbers**, against the new rules: 1 day and 15 points +64,000 ±88,000 with a sixth less stock,
+  3 days and 5 points -157,000 ±65,000, 8 points or good deals from 35% no difference, 40% of the gil
+  for slow goods instead of 25% +71,000 ±45,000, no materia at all +17,000 ±57,000.
+- **A trip that needs 10 million gil** (`TripMinimumGil`), as the player set it that evening, never comes
+  about in `little-gil-europe` and `september`, whose shelves then run empty.
+
+### What the copies of the controllers leave out
+
+The planner, the trip planner, prices, listing sizes and the learned share are the plugin's own
+code. What is repeated in [Decisions.cs](Decisions.cs) and [Rules.cs](Rules.cs) was compared with
+the controllers on 24 December 2026. It leaves out:
+
+- buying more than planned when a board turns out cheaper than expected (6% of the lots),
+- looking at the home prices again on the way, which two of three real trips did and which costs
+  two minutes and some thin lots,
+- a smaller lot in the place of one that is gone, and lots that no longer pay by the time they are reached,
+- the hour it waits after the game is started while there is enough stock,
+- the loss clock, which the next version stops as soon as nothing of a line is on sale,
+- taking a listing down again, and the minutes the retainers need for a visit.
+
 ## 1.0.0.77 against this version
+
+All tables from here on are from before Europe, and from before the copies of the controllers were
+compared with the plugin again on 24 December 2026. Bringing those up to date moved ten of the
+situations by -3 to +4%, +1% on average.
 
 20 seeds each. The range is about two standard errors around the average change.
 
@@ -218,6 +484,20 @@ of the situations with 8 seeds each, compared with 40 slots and the usual 9 list
 Listings sell twice as fast here as in the game, so in reality slots fill up sooner and one more
 retainer is worth more than this shows.
 
+## Figures
+
+`--all` shows every figure. Beside profit and slots these tell how the trading goes:
+
+- **Trips**: how many a day, hours away, minutes, worlds and lots a trip, gil spent and left, how
+  many left with open slots and how many although there was enough stock.
+- **Thin and deep buying**: the part of the gil spent at a margin under 22, 25 or 30%, and on lines
+  of which two days or more were held already, by the planner's own reckoning.
+- **Idle stock and slots**: units in the bags, those of items that have as many listings as they
+  may, open slots, and open slots while such an item could fill them.
+- **Gil**: the least and the average.
+- With Europe also **line by line** for food and potions: units sold a day, sales a listing-day,
+  listings, units in the bags, days of stock, gil spent, and boards that gave five lots or more.
+
 ## Running it
 
 ```powershell
@@ -226,10 +506,20 @@ dotnet run --project tests/SmartUndercutBot.Simulation -c Release -- run quick.j
 dotnet run --project tests/SmartUndercutBot.Simulation -c Release -- compare now.json quick.json --all
 ```
 
-`--seeds`, `--days` and `--only ordinary,crash` narrow a run down. The situations are in
+`--seeds`, `--days` and `--only ordinary,crash` narrow a run down; `--only europe` takes the
+situations of December and `--only old` the others. The situations are in
 [Scenarios.cs](Scenarios.cs), the settings that `--set` changes in [Settings.cs](Settings.cs).
-`lines`, `why` and `board` show where the profit comes from, why lots were passed over, and how
-fast listings sell by their place on the board.
+A run stops after 50 seconds (`--seconds`) and goes on when the same command is given again. It
+uses one core at the lowest priority unless `--threads` says otherwise.
+
+| Command | Shows |
+|---|---|
+| `versus <name> --before ... --after ...` | [Two sets of rules](#old-rules-against-new-ones) on the same markets |
+| `game` | The two days its books cover, beside what comes out here |
+| `supply` | What the other worlds hold, line by line, beside what was measured |
+| `trips` | Every trip of one run, as a log would show it |
+| `lines`, `why` | Where the profit comes from, and why lots were passed over |
+| `board` | How fast listings sell by their place on the board |
 
 To compare with an older release, build the same source against that release's rules:
 
