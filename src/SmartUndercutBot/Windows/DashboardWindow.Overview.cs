@@ -83,7 +83,8 @@ public sealed partial class DashboardWindow
         var waiting = numbers.Waiting;
         Ui.Tile("Sale slots in use", numbers.Slots == 0 ? "-" : $"{numbers.SlotsInUse} / {numbers.Slots}",
             numbers.Slots == 0 ? "known after the first check"
-            : waiting > 0 ? $"{Count(waiting, "listing")} waiting in your bags" : "nothing waiting in your bags",
+            : waiting > 0 ? $"{Count(waiting, "listing")} waiting in your bags"
+            : numbers.OnlySlowGoods ? "only slow goods in your bags" : "nothing waiting in your bags",
             "How many of your retainers' sale slots held a listing at the last check. An empty slot is filled from your bags at the next check. " +
             $"It stays empty when nothing there may go up: food and potions wait for a full listing, one item has {BagListingPolicy.MostListingsToFillSlots} " +
             "at most, and past its usual number only what should sell within two weeks goes up.", width, lead: true);
@@ -98,7 +99,7 @@ public sealed partial class DashboardWindow
         ]);
         ImGui.Separator();
         ImGui.TextUnformatted("All stock should bring");
-        Ui.Tip("After the seller fee, at today's prices. An estimate that changes with the market: none of it is earned until it sells.");
+        Ui.Tip("After the seller fee, at today's prices, with the food and potions you keep for yourself. An estimate that changes with the market: none of it is earned until it sells.");
         Ui.Right(Ui.Gil(money.StockWorth));
         ImGui.TextUnformatted("Not earned yet");
         Ui.Tip("What stock of known cost should bring beyond that cost, if it sells at today's prices.");
@@ -200,13 +201,14 @@ public sealed partial class DashboardWindow
             return "Being listed now.";
         if (bagListing.Status.State == BagListingState.Failed)
             return bagListing.Status.Detail;
+        var next = Math.Min(open, fillable);
         if (waiting == 0)
-            return "No trading stock is waiting.";
+            return next > 0 ? $"Only slow goods wait in your bags. The next check puts up {next:N0}." : "No trading stock is waiting.";
         var most = bags.GroupBy(x => x.ItemId).MaxBy(x => x.Sum(y => y.WholeListings))!;
         var top = most.Sum(x => x.WholeListings);
         var stock = (top == waiting ? $"{Count(waiting, "listing")} of {ItemName(most.Key)}"
             : $"{Count(waiting, "listing")}, {top:N0} of them {ItemName(most.Key)},") + (waiting == 1 ? " waits" : " wait");
-        return Math.Min(open, fillable) is > 0 and var next ? $"{stock} in your bags. The next check puts up {next:N0}."
+        return next > 0 ? $"{stock} in your bags. The next check puts up {next:N0}{(next > waiting ? ", slow goods included" : string.Empty)}."
             : open > 0 ? $"{stock} in your bags. None of it may go into the {Count(open, "empty slot")}."
             : $"{stock} for a slot to open.";
     }
@@ -220,7 +222,7 @@ public sealed partial class DashboardWindow
         var lines = deep.Take(3).Select(x => $"{ItemName(x.ItemId)}: {x.Days:N1} days in stock. " +
             (x.MarginNeeded is not { } margin ? "No more is bought."
                 : $"More only at {margin:N0}% margin, {(x.BestOffer is { } best ? $"and {best:N0}% is the best now" : "and nothing is on offer")}."));
-        return string.Join('\n', lines) + (deep.Count > 3 ? $"\nPlenty of {deep.Count - 3} more." : string.Empty);
+        return string.Join('\n', lines) + (deep.Count > 3 ? $"\nAnd {deep.Count - 3} more." : string.Empty);
     }
 
     private string TripText()

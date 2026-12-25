@@ -492,7 +492,7 @@ One file for each session in `pluginConfigs/SmartUndercutBot/logs`. Useful words
 | `CROSS-REGION TRAVEL UNAVAILABLE` | The other region is left out for a while |
 | `STUCK AT THE CHARACTER SCREEN` | A visit to or from the other region did not come out on the other side |
 | `NO TRIP YET` | Why no trip starts. Logged when the reason changes |
-| `LEAVING with` | The gil a trip leaves with, how much of it ordinary goods may take that are not preferred, the open sale slots, and what waits in the bags |
+| `LEAVING with` | The gil a trip leaves with, the open sale slots, what waits in the bags, and how much ordinary goods may take that are not preferred |
 | `LISTING CAP`, `BAG STOCK HELD` | Stock that stays in the bags for now, and why |
 | `SOLD WHILE AWAY` | A sale booked because its gil turned up in your wallet |
 | `Settings updated from version` | What an update changed in your settings, and the copy it kept |

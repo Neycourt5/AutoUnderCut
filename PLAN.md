@@ -20,7 +20,7 @@
 - [x] E. A small cheap lot in front no longer hides the full one behind it: a lot that earns less than 25,000 gil is passed over by itself.
 - [x] F. What the player adds to a stack that was just bought is kept back for them, like the rest of their own.
 - [x] G. **The books are on disk five seconds after something happened.**
-- [x] H. **Net worth.** Stock of unknown cost that sold unseen counts, in the points before, at what so many units brought that day at most. What the player keeps of a potion gets no price from the first purchase of it. No point is taken between a new listing and the next full check, when it is in neither count. The points worked out by v1.0.0.84 are worked out again.
+- [x] H. **Net worth.** Stock of unknown cost that sold unseen counts, in the points before, at what so many units brought that day at most. What the player keeps of a potion gets no price from the first purchase of it. No point is taken between a new listing and the next full check, when it is in neither count. The points worked out by v1.0.0.84 are worked out again, and `NET WORTH` in the log says once how far that moved them.
 - [x] I. The log and the window say why an open slot stays empty, whether the gil or the listings for other goods ran out, and what `LEAVING with` really allows.
 - [x] J. The simulator buys past the plan as the plugin does, which it had left out, and plays all of this as `Rules=now`.
 - [x] K. Two settings of the old live tour, which no window showed any more, are gone with their code.
@@ -401,7 +401,7 @@ The first live sessions since v1.0.0.73 were on 2026-12-22 with v1.0.0.81 and on
 
 New in v1.0.0.85:
 
-- `LEAVING with` ends with "With so much waiting, more than 0.5 days of a preferred line takes a better margin than usual" when six listings or more wait. Then `PURCHASED` should show few potions and little popcorn at 20 to 30%.
+- `LEAVING with` ends with "With so much waiting, only 0.5 days of a preferred line are bought at its usual margin" when six listings or more wait. Then `PURCHASED` should show few potions and little popcorn at 20 to 30%.
 - That the piles get smaller over some days, and that a trip buys ordinary stock again once fewer than six listings wait, without a slot staying open in between.
 - `PASSED OVER`: only for lots that are too small, and that the full lot behind them is bought.
 - The net worth graph after the update: the points of 22 to 24 December move up by about 475,000 and the rise on the evening of the 24th is gone. Everything since stays as it was.

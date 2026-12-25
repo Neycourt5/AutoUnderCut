@@ -282,9 +282,15 @@ public sealed class WealthHistoryServiceTests
             StartedAt = start.AddDays(-1),
             Trips = [new() { Id = 1, StartedAt = start.AddHours(-2.5), EndedAt = start.AddHours(-2), Spent = 4_000 }],
         };
-        using var service = fixture.CreateService();
-        fixture.Pulse();
-        Assert.Equal([1_111ul, 2_000ul, 6_000ul, 6_000ul], service.History.Samples.Select(x => x.StockCost!.Value));
+        using (var service = fixture.CreateService())
+        {
+            fixture.Pulse();
+            Assert.Equal([1_111ul, 2_000ul, 6_000ul, 6_000ul], service.History.Samples.Select(x => x.StockCost!.Value));
+        }
+        // The gain beside the graph is another one from then on, so the log says why. Once.
+        using var next = fixture.CreateService();
+        fixture.Pulse(TimeSpan.FromMinutes(20));
+        Assert.Contains($"up to {5_667:N0} gil higher", Assert.Single(fixture.Log.Messages, x => x.StartsWith("NET WORTH")));
     }
 
     [Fact]

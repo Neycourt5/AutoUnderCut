@@ -223,7 +223,7 @@ public sealed partial class DashboardWindow
             ? $"With these numbers a preferred line is bought up to {steps[0].Days:0.#} days of stock, whatever the margin."
             : $"With these numbers a preferred line that sells fast is bought up to {string.Join(", ", steps.Select(x => $"{x.Days:0.#} days at {x.Margin:0}%"))}, " +
               $"and never past {most:0.#}." + (config.ContinueShoppingWhenStocked && less > 0
-                  ? $" While plenty waits in your bags, all but the last are {less:0.#} day{(less == 1 ? string.Empty : "s")} less." : string.Empty);
+                  ? $" While plenty waits in your bags, only {Days(usual) - less:0.#} days instead of {Days(usual):0.#} are bought at {usual:0}%." : string.Empty);
     }
 
     private const string SeasonHelp = "The day new food and potions replace the ones you trade, such as the release of an expansion. Less and less of them is " +
@@ -254,8 +254,8 @@ public sealed partial class DashboardWindow
                 "Off: every trip is a full circuit.", static x => x.TargetedTripsEnabled, static (x, v) => x.TargetedTripsEnabled = v);
             Amount("Profit worth a trip", "Nobody checks your prices while you are away, so a trip has to promise at least this much.", 0, 100_000_000,
                 static x => x.TargetedTripMinimumProfit, static (x, v) => x.TargetedTripMinimumProfit = v);
-            Amount("The same with full bags", "While your bags can fill every sale slot and more, nothing is urgent. Deals are then looked for six times less often, never more than once an hour, " +
-                    "and a trip has to promise at least this much.", 0, 100_000_000,
+            Amount("The same with full bags", "While plenty waits in your bags, a trip has to promise at least this much. If they can also fill every open sale slot, " +
+                    "deals are looked for six times less often, and at most once an hour.", 0, 100_000_000,
                 static x => x.StockedTripMinimumProfit, static (x, v) => x.StockedTripMinimumProfit = v);
             Whole("Time for a trip", "How long a trip to known deals may take.", 10, 240, "min",
                 static x => x.TargetedTripMinutes, static (x, v) => x.TargetedTripMinutes = v);
@@ -370,7 +370,7 @@ public sealed partial class DashboardWindow
     private void DrawSteadySettings()
     {
         if (!Section("Steady sellers", "Goods that sell only a few times a week, but to several buyers and at a price that has held for weeks: mounts, furniture, " +
-                "materials and the like. Each gets one listing. What was found is under Markets > Steady sellers."))
+                "materials and the like. Each gets one listing, and more only where a slot would stay empty. What was found is under Markets > Steady sellers."))
             return;
         Switch("Buy steady sellers", "Everything sold at home is gone through once a day in the background. Off: none is bought any more, and what you hold is sold off.",
             static x => x.SteadyGoodsEnabled, static (x, v) => x.SteadyGoodsEnabled = v);

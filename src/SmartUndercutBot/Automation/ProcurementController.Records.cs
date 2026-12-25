@@ -49,13 +49,16 @@ public sealed partial class ProcurementController
         TripForecastProfit = Math.Max(0m, forecastProfit);
         tripId = tradeLedger?.TripStarted(kind, worlds, (ulong)TripForecastProfit, tripStartGil) ?? 0;
         log.Add(AutomationLogLevel.Information,
-            $"LEAVING with {tripStartGil:N0} gil, of which {ShoppingBudget:N0} can be spent. Ordinary goods that are not preferred may take " +
-            $"{NonPreferredSpendableGil(newTrip: true):N0} of it in {OrdinaryPurchaseSlots()} listing(s); really good deals and slow goods do not count " +
-            $"toward that. {FreeSaleSlots} sale slot(s) are open, and {ResaleBagSlots} listing(s) wait in the bags." +
-            (leftWithPlenty ? $" With so much waiting, more than {Economics.PreferredCoverageDays:0.#} days of a preferred line takes a better margin than usual."
-                : string.Empty) +
+            $"LEAVING with {tripStartGil:N0} gil, of which {ShoppingBudget:N0} can be spent." +
             (!manualTripRequested && configuration.Current.ShoppingTripMinimumGil is var chosen && ShoppingBudget < chosen
-                ? $" That is less than the {chosen:N0} gil set for a trip, because the bags no longer keep the sale slots full." : string.Empty));
+                ? $" That is less than the {chosen:N0} gil set for a trip, which only counts while enough waits in the bags to keep the sale slots full." : string.Empty) +
+            $" {FreeSaleSlots} sale slot(s) are open, and {ResaleBagSlots} listing(s) wait in the bags." +
+            (OrdinaryPurchaseSlots() is > 0 and var ordinary
+                ? $" Goods that are not preferred may take {NonPreferredSpendableGil(newTrip: true):N0} gil in {ordinary} listing(s); really good deals and " +
+                  "slow goods do not count toward that."
+                : " Of goods that are not preferred, only really good deals and slow goods are bought.") +
+            (leftWithPlenty ? $" With so much waiting, only {Economics.PreferredCoverageDays:0.#} days of a preferred line are bought at its usual margin."
+                : string.Empty));
     }
 
     private void NoteWorldReached(string world)

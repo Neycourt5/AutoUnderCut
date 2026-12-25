@@ -126,8 +126,16 @@ public sealed class WealthHistoryService : IDisposable
                 var saved = history.Samples;
                 if (WealthRebuild.FillStockCost(saved.Select((x, i) => i < saved.Count - 1 && x.At < CostNotedSince
                         ? x with { StockCost = null } : x).ToArray(), readBooks(), now) is { } filled)
+                {
                     // What the books no longer reach back to stays as it was.
-                    history = new WealthHistory(filled.Zip(saved, (x, before) => x.StockCost is null ? before : x).ToArray());
+                    var points = filled.Zip(saved, (x, before) => x.StockCost is null ? before : x).ToArray();
+                    history = new WealthHistory(points);
+                    var moved = points.Zip(saved, (x, before) => before.StockCost is { } was ? (decimal)x.StockCost!.Value - was : 0m)
+                        .MaxBy(x => Math.Abs(x));
+                    if (moved != 0)
+                        log.Add(AutomationLogLevel.Information, $"NET WORTH: the older points of the graph were worked out again from your books. They are up to " +
+                            $"{Math.Abs(moved):N0} gil {(moved > 0 ? "higher" : "lower")} than before. Your gil, stock and profit have not changed.");
+                }
             }
             if (saveDue)
                 BeginSave();
