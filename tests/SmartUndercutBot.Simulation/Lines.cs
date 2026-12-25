@@ -16,10 +16,14 @@ public enum LineKind { Food, Potion, Dye, Materia, Reagent, Steady }
 /// <param name="Stack">How many the game puts in one stack, up to what one listing holds.</param>
 /// <param name="America">What North America's other worlds hold, where it was measured; without it the cheap lots above, one by one and anywhere.</param>
 /// <param name="Europe">What Europe's worlds hold. Only the markets of December 2026 have it.</param>
+/// <param name="AskedAtHome">
+/// What sellers at home hold it to be worth, against the price. They undercut one another from
+/// there, and this is set so that the front of the board ends up at the price that was measured.
+/// </param>
 public sealed record LineSpec(
     uint ItemId, string Name, LineKind Kind, double Price, double UnitsPerDay, SizeMix Wanted, SizeMix Rows, int Board,
     double Spread, double CheapLotsPerDay, SizeMix Lots, double Swing = 0.10, double Wander = 0.05, double Drift = 0, int Stack = 99,
-    Supply? America = null, Supply? Europe = null)
+    Supply? America = null, Supply? Europe = null, double AskedAtHome = 1)
 {
     public bool HighQuality => Kind is LineKind.Food or LineKind.Potion;
     public bool Consumable => HighQuality;

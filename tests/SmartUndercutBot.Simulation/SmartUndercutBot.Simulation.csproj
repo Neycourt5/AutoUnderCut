@@ -13,7 +13,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
-    <ServerGarbageCollection>true</ServerGarbageCollection>
+    <!-- One thread at a time: the game may be running on the same computer. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <Core>..\..\src\SmartUndercutBot.Core\SmartUndercutBot.Core.csproj</Core>
   </PropertyGroup>
   <PropertyGroup Condition="'$(OldCore)' != ''">

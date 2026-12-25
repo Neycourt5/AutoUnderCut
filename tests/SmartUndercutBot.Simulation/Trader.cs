@@ -41,8 +41,6 @@ internal sealed class Trader
     private const int BagSlots = 110;
     private const uint TravelReserve = 5_000;
     private const double ReadMinutes = 0.1;
-    private const double HopMinutes = 0.75;
-    private const double FarHopMinutes = 136d / 60;
 
     private readonly Scenario scenario;
     private readonly ulong seed;
@@ -61,6 +59,7 @@ internal sealed class Trader
     private double lastTrip = double.NegativeInfinity;
     private int emptyTrips;
     private long pendingGil;
+    private bool travelling;
 
     public Trader(Scenario scenario, World world, Settings settings, ulong seed)
     {
@@ -83,6 +82,7 @@ internal sealed class Trader
         TripReadings = new HomeReading?[lines];
         ListedMinutes = new double[lines];
         OwnSales = Enumerable.Range(0, lines).Select(_ => new List<HomeSale>()).ToArray();
+        SoldBefore = world.Lines.Select(x => scenario.History.FirstOrDefault(y => x.Name.Contains(y.Line, StringComparison.Ordinal))).ToArray();
         decisions = new(this);
         Results = new(world, scenario);
     }
@@ -102,9 +102,14 @@ internal sealed class Trader
     /// <summary>Goes up with every purchase, listing, sale and look at a market, so that nothing is worked out twice in between.</summary>
     public long Changes { get; private set; }
     public List<HomeSale>[] OwnSales { get; }
+    public SoldBefore?[] SoldBefore { get; }
     public double LastFullCircuit { get; private set; } = double.NegativeInfinity;
     public uint SpendableGil => (uint)Math.Clamp(Gil - TravelReserve, 0, uint.MaxValue);
     public int FreeSaleSlots => SaleSlots - Listings.Count;
+    /// <summary>At the retainers, where listings go up and prices follow the market.</summary>
+    public bool AtHome => Online && !travelling;
+    public double DaysHeld(int line) => decisions.DaysHeld(line);
+    public IEnumerable<(int Line, uint Units, bool WholeListing)> UnlistableUnits() => decisions.UnlistableUnits();
     public int FreeInventorySlots => BagSlots - Positions.Sum(x => (int)((x.InBags + 98) / 99));
 
     public Results Run()
@@ -135,7 +140,7 @@ internal sealed class Trader
         return Results;
     }
 
-    private bool Online => World.Now / 60 % 24 >= 24 - scenario.HoursOnline;
+    private bool Online => (World.Hour(World.Now) - (scenario.OnlineFrom ?? 24 - scenario.HoursOnline) + 24) % 24 < scenario.HoursOnline;
 
     /// <summary>The rows remembered of another world's board, and when they were seen.</summary>
     public (double SeenAt, bool Live, IReadOnlyList<Offer> Rows)? Known(int line, int world)
@@ -192,9 +197,10 @@ internal sealed class Trader
             var line = World.Lines.Select((x, i) => (x, i)).First(x => x.x.Name.Contains(start.Line, StringComparison.Ordinal)).i;
             var units = (uint)(start.Listings * start.UnitsEach + start.InBags);
             var cost = World.Lines[line].Price * start.CostShare * units;
-            Positions[line].Units = Positions[line].InBags = units;
-            Positions[line].Cost = cost;
-            PositionCostPolicy.RecordPurchase(CostRules[line], 0, units, (ulong)cost, true, decisions.Fees);
+            PositionCostPolicy.RecordPurchase(CostRules[line], Positions[line].Units, units, (ulong)cost, true, decisions.Fees);
+            Positions[line].Units += units;
+            Positions[line].InBags += units;
+            Positions[line].Cost += cost;
             for (var n = 0; n < start.Listings && Listings.Count < SaleSlots; n++)
                 Put(line, (uint)start.UnitsEach, World.Board(line).Count == 0 ? (uint)World.Fair(line) : World.Board(line)[0].Price);
         }
@@ -323,7 +329,9 @@ internal sealed class Trader
         nextShop = World.Now + Settings.MinutesBetweenTrips;
         if (decisions.NextTrip() is not { } trip)
             return;
+        travelling = true;
         var bought = Travel(trip);
+        travelling = false;
         lastTrip = World.Now;
         emptyTrips = bought > 0 ? 0 : emptyTrips + 1;
         nextShop = World.Now + Settings.MinutesBetweenTrips * decisions.Patience(emptyTrips);
@@ -332,6 +340,7 @@ internal sealed class Trader
     private int Travel(PlannedTrip trip)
     {
         var left = World.Now;
+        var (open, stocked) = (FreeSaleSlots, decisions.HasAmpleStock);
         clock = left;
         if (trip.Kind == TripKind.FullCircuit || trip.Kind == TripKind.Survey)
             LastFullCircuit = World.Now;
@@ -348,12 +357,12 @@ internal sealed class Trader
         var seen = new Dictionary<(int Line, int World), IReadOnlyList<Offer>>();
         var home = Array.IndexOf(World.Names, World.Home);
         var at = home;
-        var visited = 0;
+        var visited = new HashSet<int>();
         foreach (var (world, lines) in route.Stops)
         {
             if (!Hop(ref at, world))
                 continue;
-            visited++;
+            visited.Add(world);
             foreach (var line in lines)
             {
                 Spend(ReadMinutes);
@@ -370,15 +379,14 @@ internal sealed class Trader
 
         var orders = decisions.Purchases(seen);
         var byWorld = orders.GroupBy(x => x.WorldName).ToDictionary(x => x.Key, x => x.ToArray());
-        var bought = 0;
+        var bought = new List<Purchase>();
         var gone = 0;
-        var expected = 0m;
-        var spent = 0L;
         foreach (var name in decisions.BuyingOrder(byWorld, World.Names[at]))
         {
             var world = Array.IndexOf(World.Names, name);
             if (at != world && !Hop(ref at, world))
                 continue;
+            visited.Add(world);
             foreach (var order in byWorld[name])
             {
                 Spend(ReadMinutes);
@@ -391,24 +399,22 @@ internal sealed class Trader
                     gone++;
                     continue;
                 }
+                bought.Add(new(line, world, offer.Units, cost, (double)order.ExpectedProfit / cost * 100, DaysHeld(line)));
                 offer.BoughtAt = clock;
                 Gil -= cost;
-                spent += cost;
                 PositionCostPolicy.RecordPurchase(CostRules[line], Positions[line].Units, offer.Units, (ulong)cost, true, decisions.Fees);
                 if (Positions[line].InBags == 0)
                     decisions.FirstStackOf(line);
                 Positions[line].Units += offer.Units;
                 Positions[line].InBags += offer.Units;
                 Positions[line].Cost += cost;
-                expected += order.ExpectedProfit;
-                bought++;
                 Changes++;
             }
         }
         if (at != home)
             Spend(HopTime(at, home));
-        Results.Trip(route.Kind, clock - left, visited, bought, gone, spent, expected);
-        return bought;
+        Results.Trip(new(route.Kind, left, clock - left, visited, bought, gone, open, stocked, Gil + pendingGil));
+        return bought.Count;
     }
 
     private bool Hop(ref int at, int world)
@@ -423,7 +429,8 @@ internal sealed class Trader
         return true;
     }
 
-    private static double HopTime(int from, int to) => from / 8 == to / 8 ? HopMinutes : FarHopMinutes;
+    private double HopTime(int from, int to) => from / 8 == to / 8 ? scenario.Hops.Near
+        : World.IsEuropean(from) == World.IsEuropean(to) ? scenario.Hops.Far : scenario.Hops.Overseas;
 
     private void Spend(double minutes)
     {

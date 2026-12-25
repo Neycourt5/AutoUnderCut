@@ -67,7 +67,7 @@ internal sealed class Decisions
 #if V77
         FeeModel.Default;
 #else
-        World.Now < World.Start + 24 * 60 ? FeeModel.Default : new(World.Scenario.SellerFeePercent);
+        World.Now < World.Start + 24 * 60 && !World.Scenario.FeeKnown ? FeeModel.Default : new(World.Scenario.SellerFeePercent);
 #endif
 
     private static ProcurementRule RuleFor(LineSpec line)
@@ -235,8 +235,10 @@ internal sealed class Decisions
 #else
             var size = ListingUnits(i, KnownPrice(i));
             var expected = ListingSizePolicy.ExpectedShare(rules[i], Purchases(home), size, assumed);
-            var days = (decimal)(trader.ListedMinutes[i] / (24 * 60));
-            var measured = CaptureShareEstimator.Estimate(new(own.Count, own.Aggregate(0UL, (sum, x) => sum + x.Units), days, days),
+            var before = trader.SoldBefore[i];
+            var days = (decimal)(trader.ListedMinutes[i] / (24 * 60) + (before?.Days ?? 0));
+            var measured = CaptureShareEstimator.Estimate(new(own.Count + (before?.Sales ?? 0),
+                    own.Aggregate((ulong)(before?.Units ?? 0), (sum, x) => sum + x.Units), days, days),
                 home.UnitsPerDay, (uint)size, expected) ?? expected;
 #endif
             if (measured != assumed)
@@ -287,6 +289,18 @@ internal sealed class Decisions
         var kept = rules[line].PreferredStock ? Settings.KeptBack : 0;
         return trader.Positions[line].InBags > kept ? trader.Positions[line].InBags - kept : 0;
     }
+
+    /// <summary>Days until everything owned of a line is sold, as the planner reckons it.</summary>
+    public double DaysHeld(int line)
+    {
+        var perDay = (Latest(line)?.UnitsPerDay ?? 0) * Economics.CaptureShareFor(rules[line].ItemId, World.Lines[line].HighQuality);
+        return trader.Positions[line].Units == 0 ? 0 : perDay <= 0 ? 99 : Math.Min(99, trader.Positions[line].Units / (double)perDay);
+    }
+
+    /// <summary>What lies in the bags of items that have as many listings up as they may.</summary>
+    public IEnumerable<(int Line, uint Units, bool WholeListing)> UnlistableUnits() => trader.Listings.GroupBy(x => x.Line)
+        .Where(x => Spare(x.Key) > 0 && x.Count() >= (IsSlow(x.Key) ? 1 : Settings.MostListingsPerItem))
+        .Select(x => (x.Key, Spare(x.Key), Spare(x.Key) >= ListingUnits(x.Key, KnownPrice(x.Key))));
 
     private IReadOnlyList<StockExposure> InBags()
     {

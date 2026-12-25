@@ -116,8 +116,8 @@ internal sealed class World
     public Action<HomeSale, OwnListing>? Sold { get; set; }
 
     /// <summary>What the line goes for today; the trader never sees this.</summary>
-    public double Fair(int line) => fair[line][Math.Min(step, Steps - 1)];
-    public double FairAt(int line, double minutes) => fair[line][Math.Clamp((int)(minutes / StepMinutes), 0, Steps - 1)];
+    public double Fair(int line) => fair[line][Math.Min(step, Steps - 1)] / Lines[line].AskedAtHome;
+    public double FairAt(int line, double minutes) => fair[line][Math.Clamp((int)(minutes / StepMinutes), 0, Steps - 1)] / Lines[line].AskedAtHome;
     /// <summary>What the line really sold for at home in the day from this moment on; for judging afterwards only.</summary>
     public double WentFor(int line, double minutes)
     {
@@ -130,10 +130,13 @@ internal sealed class World
     public long Version(int line) => versions[line];
     public IReadOnlyList<HomeSale> Sales(int line) => sales[line];
 
-    public static double HourWeight(double minutes) => HourWeights[(int)(minutes / 60 % 24)];
+    /// <summary>The hour of the day, for a moment counted from the start of the markets.</summary>
+    public double Hour(double minutes) => (minutes / 60 + scenario.OpensAt) % 24;
 
     /// <summary>The lots up on another world at one moment, cheapest first.</summary>
     public IEnumerable<Offer> OffersAt(int line, int world, double at) => offers[line * Names.Length + world].Where(x => x.IsUp(at));
+
+    public IReadOnlyList<Offer> AllOffers(int line, int world) => offers[line * Names.Length + world];
 
     public IEnumerable<(int Line, int World, Offer Offer)> AllOffers()
     {
@@ -184,7 +187,7 @@ internal sealed class World
     public void Step()
     {
         var now = Now;
-        var activity = HourWeight(now) * 24;
+        var activity = HourWeights[(int)Hour(now)] * 24;
         for (var i = 0; i < Lines.Count; i++)
         {
             Competitors(i, now, activity);
@@ -361,7 +364,7 @@ internal sealed class World
             path[s] = slow + (everywhere ? 0 : fast) + Math.Max(0, day) * (line.Drift + scenario.DriftPerDay);
         }
         for (var s = 0; s < Steps; s++)
-            path[s] = Math.Max(1, line.Price * Math.Exp(path[s] - slowAtStart) *
+            path[s] = Math.Max(1, line.Price * (everywhere ? 1 : line.AskedAtHome) * Math.Exp(path[s] - slowAtStart) *
                 Shocks(line, s, x => !everywhere || x.Elsewhere ? x.Price : 1));
         return path;
     }
@@ -454,20 +457,25 @@ internal sealed class World
         var parts = new double[worlds.Length];
         var waves = Waves(i, region, supply.Opening);
         var perStep = supply.LotsPerDay * often / SellersLots.Mean / StepsPerDay;
+        var changes = worlds.Select(x => Luck.Uniform(Luck.Key(seed, 70, i, x))).ToArray();
         for (var s = 0; s < Steps; s++)
         {
             var day = s / (double)StepsPerDay;
             var from = waves[(int)day];
+            // The prices of the last days before the opening go back to the usual ones world by world.
+            var asBefore = Math.Pow(WaveLasts, Math.Max(0, day - WarmupDays));
             var arrivals = Luck.Poisson(Luck.Key(seed, 63, i, s, region), perStep * (from + (waves[(int)day + 1] - from) * (day - (int)day)));
             for (var n = 0; n < arrivals; n++)
             {
                 var key = Luck.Key(seed, 64, i, s, n * 2 + region);
                 for (var w = 0; w < worlds.Length; w++)
                     parts[w] = Math.Exp(Favour * Luck.Normal(Lasting(60, i, worlds[w], day)));
-                var world = worlds[Pick(parts, Luck.Uniform(Luck.Mix(key ^ 1)))];
+                var picked = Pick(parts, Luck.Uniform(Luck.Mix(key ^ 1)));
+                var world = worlds[picked];
+                var shares = supply.Lately is { } lately && changes[picked] < asBefore ? lately : supply.Shares;
                 // Nine in ten ask what the others on that world ask.
                 var mood = Luck.Uniform(Luck.Mix(key ^ 2)) < 0.9 ? Luck.Uniform(Lasting(61, i, world, day)) : Luck.Uniform(Luck.Mix(key ^ 3));
-                var asked = (uint)Math.Max(1, Math.Round(price[s] * (supply.Shares is null ? UsualShare(mood) : Along(supply.Shares, mood))));
+                var asked = (uint)Math.Max(1, Math.Round(price[s] * (shares is null ? UsualShare(mood) : Along(shares, mood))));
                 var at = (s + Luck.Uniform(Luck.Mix(key ^ 7))) * StepMinutes;
                 var count = SellersLots.Draw(Luck.Uniform(Luck.Mix(key ^ 8)));
                 for (var k = 0; k < count; k++)
@@ -524,7 +532,7 @@ internal sealed class World
     }
 
     /// <summary>A price share this far along the measured ones.</summary>
-    private static double Along(double[] shares, double uniform)
+    internal static double Along(double[] shares, double uniform)
     {
         double[] at = [0, .10, .25, .50, .75, 1];
         var k = 1;
