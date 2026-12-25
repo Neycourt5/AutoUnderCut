@@ -82,7 +82,7 @@ public sealed class TradeLedgerFeedTests : IDisposable
         books.TownFeesQuoted(new Dictionary<uint, decimal> { [1] = 3m }, null);
         clock.Now += TimeSpan.FromSeconds(6);
         var wait = System.Diagnostics.Stopwatch.StartNew();
-        while (!File.Exists(file) || !Saved().TownFees.ContainsKey(1))
+        while (Saved()?.TownFees.ContainsKey(1) != true)
         {
             Assert.True(wait.Elapsed < TimeSpan.FromSeconds(10), "It was not saved.");
             // It asks on every frame: while the first save still runs, the next one waits.
@@ -90,10 +90,18 @@ public sealed class TradeLedgerFeedTests : IDisposable
             Thread.Sleep(5);
         }
 
-        TradeLedgerData Saved()
+        TradeLedgerData? Saved()
         {
-            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return System.Text.Json.JsonSerializer.Deserialize<TradeLedgerData>(stream)!;
+            try
+            {
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                return System.Text.Json.JsonSerializer.Deserialize<TradeLedgerData>(stream);
+            }
+            // For a moment there is none, while the new one takes the place of the old one.
+            catch (IOException)
+            {
+                return null;
+            }
         }
     }
 
