@@ -59,7 +59,7 @@ internal sealed partial class Decisions
     /// </summary>
     public bool TimeToLeave()
     {
-        if (trader.SpendableGil < Settings.TripMinimumGil || trader.FreeInventorySlots <= 5 ||
+        if (trader.SpendableGil < TripMinimumGil || trader.FreeInventorySlots <= 5 ||
             World.Now < lastTripEnded + Settings.MinutesBetweenStockedTrips && HasAmpleStock)
             return false;
         var slots = PlannedSlots(OrdinarySlots(InBags()));
@@ -71,6 +71,10 @@ internal sealed partial class Decisions
         return more && emptyTrips == 0 || World.Now >= nextLook;
 #endif
     }
+
+    /// <summary>ProcurementController.TripMinimumGil: what is saved up for good deals does not keep empty shelves empty.</summary>
+    private uint TripMinimumGil => Settings.GilToFillShelves > 0 && Settings.GilToFillShelves < Settings.TripMinimumGil && !HasAmpleStock
+        ? Settings.GilToFillShelves : Settings.TripMinimumGil;
 
     public void Left() => (slotsAtLastStart, gilAtLastStart) = (PlannedSlots(OrdinarySlots(InBags())), trader.SpendableGil);
 
@@ -194,10 +198,15 @@ internal sealed partial class Decisions
     private ProcurementEconomicPolicy WithLaterRules(ProcurementEconomicPolicy policy)
     {
         var changed = policy with { };
-        foreach (var (rule, value) in new[] { ("MarginPointsPerDay", Settings.MarginPointsPerDay), ("GoodDealRoiPercent", Settings.GoodDealRoiPercent) })
-            if (value > 0)
-                (typeof(ProcurementEconomicPolicy).GetProperty(rule) ?? throw new InvalidOperationException(
-                    $"This build's Core knows no {rule}. See 'Old rules against new ones' in the README.")).SetValue(changed, value);
+        foreach (var (rule, value) in new[]
+        {
+            ("MarginPointsPerDay", Settings.MarginPointsPerDay), ("GoodDealRoiPercent", Settings.GoodDealRoiPercent),
+            ("GoodDealGilPerDay", Settings.GoodDealGilPerDay),
+        })
+            if (typeof(ProcurementEconomicPolicy).GetProperty(rule) is { } property)
+                property.SetValue(changed, value);
+            else if (value > 0)
+                throw new InvalidOperationException($"This build's Core knows no {rule}. See 'Old rules against new ones' in the README.");
         return changed;
     }
 

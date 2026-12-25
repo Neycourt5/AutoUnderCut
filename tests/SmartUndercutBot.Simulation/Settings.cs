@@ -56,12 +56,16 @@ internal sealed record Settings
     public double MinutesBetweenStockedTrips { get; init; } = 60;
     /// <summary>What a trip must promise while there is enough stock, where that is more than usual.</summary>
     public uint StockedTripProfit { get; init; }
+    /// <summary>The gil that is enough for a trip while there is not enough stock, where TripMinimumGil is more; zero for no such exception.</summary>
+    public uint GilToFillShelves { get; init; }
     /// <summary>The most listings of one item where a slot would stay empty; zero never goes past MostListingsPerItem.</summary>
     public int MostListingsToFillSlots { get; init; }
     /// <summary>Open slots that are not filled with less than a whole listing.</summary>
     public int SlotsKeptForWholeListings { get; init; } = 3;
     /// <summary>The margin from which a lot of other than pinned lines may take all the gil, not only their part of it; zero for none.</summary>
     public decimal GoodDealRoiPercent { get; init; }
+    /// <summary>What such a lot also has to earn a day in each listing it fills; zero looks at its margin alone.</summary>
+    public decimal GoodDealGilPerDay { get; init; }
     /// <summary>Those lines get all the gil only when nothing in the bags can fill the open slots, instead of when they cannot themselves.</summary>
     public bool PinnedStockFillsSlots { get; init; }
 
@@ -71,12 +75,14 @@ internal sealed record Settings
         "old" => this with
         {
             CoverageDays = 7m, MarginPointsPerDay = 0, EnoughFillsOpenSlots = false, StockedTripProfit = 0,
-            MostListingsToFillSlots = 0, SlotsKeptForWholeListings = 3, GoodDealRoiPercent = 0, PinnedStockFillsSlots = false,
+            MostListingsToFillSlots = 0, SlotsKeptForWholeListings = 3, GoodDealRoiPercent = 0, GoodDealGilPerDay = 0,
+            GilToFillShelves = 0, PinnedStockFillsSlots = false,
         },
         "new" => this with
         {
             CoverageDays = 1.5m, MarginPointsPerDay = 10, EnoughFillsOpenSlots = true, StockedTripProfit = 100_000,
-            MostListingsToFillSlots = 20, SlotsKeptForWholeListings = 0, GoodDealRoiPercent = 45, PinnedStockFillsSlots = true,
+            MostListingsToFillSlots = 20, SlotsKeptForWholeListings = 0, GoodDealRoiPercent = 45, GoodDealGilPerDay = 40_000,
+            GilToFillShelves = 300_000, PinnedStockFillsSlots = true,
         },
         _ => throw new ArgumentException($"There are old and new rules, but no '{name}'."),
     };

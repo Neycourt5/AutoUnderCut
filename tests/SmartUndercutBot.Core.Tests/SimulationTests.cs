@@ -222,6 +222,16 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void GilIsNotSavedUpWithAnEmptyShop()
+    {
+        // The player asks for ten million before a trip, and starts with little gil and nothing to sell.
+        var scenario = Named("little-gil-europe", 0.5);
+        var asked = scenario.Settings.With("Rules=new").With("TripMinimumGil=10000000");
+        Assert.NotEmpty(Run(scenario, settings: asked).Results.Trips);
+        Assert.Empty(Run(scenario, settings: asked.With("GilToFillShelves=0")).Results.Trips);
+    }
+
+    [Fact]
     public void MoreOfOneItemThanUsualOnlyGoesWhereASlotWouldStayEmpty()
     {
         var scenario = Named("concentrated", 1);
