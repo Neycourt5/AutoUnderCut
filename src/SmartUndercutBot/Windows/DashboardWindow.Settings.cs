@@ -59,8 +59,8 @@ public sealed partial class DashboardWindow
                     static x => x.ProcurementBudget, static (x, v) => x.ProcurementBudget = v);
             Amount("Gil never spent", "Always stays in your wallet, so there is enough for a teleport home.", 0, 100_000_000,
                 static x => x.ProcurementTravelReserve, static (x, v) => x.ProcurementTravelReserve = v);
-            Amount("Gil needed for a trip", "No trip leaves with less than this to spend. More than 1,000,000 only counts while your bags can keep " +
-                "the sale slots full: without stock there is nothing to save up with. 0: any amount will do.", 0, 100_000_000,
+            Amount("Gil needed for a trip", "While your bags keep every sale slot full, no trip leaves with less than this. When they no longer can, " +
+                "300,000 is enough. A trip you start by hand does not wait for it. 0: any amount will do.", 0, 100_000_000,
                 static x => x.ShoppingTripMinimumGil, static (x, v) => x.ShoppingTripMinimumGil = v);
             Percent("Gil for other spare stock", "Once every sale slot is covered by stock you already hold, at most this share of your gil goes into " +
                 "spare stock outside your preferred lines. Preferred lines are not limited by it.", 0, 100,

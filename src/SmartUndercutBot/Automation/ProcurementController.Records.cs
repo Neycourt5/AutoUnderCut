@@ -49,7 +49,9 @@ public sealed partial class ProcurementController
         tripId = tradeLedger?.TripStarted(kind, worlds, (ulong)TripForecastProfit, tripStartGil) ?? 0;
         log.Add(AutomationLogLevel.Information,
             $"LEAVING with {tripStartGil:N0} gil, of which {ShoppingBudget:N0} can be spent, {NonPreferredSpendableGil(newTrip: true):N0} " +
-            $"on other than preferred stock. {FreeSaleSlots} sale slot(s) are open, and {ResaleBagSlots} listing(s) wait in the bags.");
+            $"on other than preferred stock. {FreeSaleSlots} sale slot(s) are open, and {ResaleBagSlots} listing(s) wait in the bags." +
+            (!manualTripRequested && configuration.Current.ShoppingTripMinimumGil is var chosen && ShoppingBudget < chosen
+                ? $" That is less than the {chosen:N0} gil set for a trip, because the bags no longer keep the sale slots full." : string.Empty));
     }
 
     private void NoteWorldReached(string world)

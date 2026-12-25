@@ -372,18 +372,21 @@ public sealed partial class ProcurementController : IDisposable
     /// </summary>
     public bool HoldingForGil => ShoppingBudget < TripMinimumGil;
 
-    /// <summary>The most a trip waits for while there is not enough stock to live on.</summary>
-    private const uint MostToSaveUpWithoutStock = 1_000_000;
+    /// <summary>What is enough for a trip while the bags cannot keep the shelves full: two or three lots.</summary>
+    private const uint GilToFillShelves = 300_000;
 
     /// <summary>
-    /// The least gil the next trip leaves with. A player who asks for more than usual saves up for
-    /// good deals, and those can wait while the bags keep the shelves full. Without stock they
-    /// cannot: there is nothing left to sell, so the gil would never come together.
+    /// The least gil the next trip leaves with. What the player asks for is saved up for good deals,
+    /// and those can wait while the bags keep the shelves full. Empty shelves cannot: with nothing
+    /// left to sell the gil would never come together.
     /// </summary>
     public uint TripMinimumGil => configuration.Current.ShoppingTripMinimumGil is var chosen &&
-        (chosen <= MostToSaveUpWithoutStock || HasAmpleResaleStock) ? chosen : MostToSaveUpWithoutStock;
+        (chosen <= GilToFillShelves || HasAmpleResaleStock) ? chosen : GilToFillShelves;
 
-    public string? ShoppingWaitReason => configuration.SaveProblem is not null
+    public string? ShoppingWaitReason => WaitReason(byHand: false);
+
+    /// <param name="byHand">A trip the player asked for does not wait for more gil or more room.</param>
+    private string? WaitReason(bool byHand) => configuration.SaveProblem is not null
         ? "waiting until the settings file can be written, because every purchase is noted there first"
         : !lifestream.IsAvailable ? "waiting for Lifestream, which is not running"
         : OutdatedLifestream is { } version
@@ -393,11 +396,12 @@ public sealed partial class ProcurementController : IDisposable
         : !vnavmesh.IsReady ? "waiting for vnavmesh, which is not ready"
         : repricing.LastKnownFreeSaleSlots is null ? "waiting for a complete retainer check"
         : market.FreeInventorySlots <= configuration.Current.ProcurementInventoryReserve ? "waiting for free bag space"
-        : HoldingForSaleSlots
+        : !byHand && HoldingForSaleSlots
             ? $"holding for {configuration.Current.ShoppingTripMinimumFreeSaleSlots} free sale slots " +
               $"({FreeSaleSlots} open); undercutting continues until stock sells"
-        : HoldingForGil
-            ? $"saving up: {ShoppingBudget:N0} of the {TripMinimumGil:N0} gil a trip needs; prices are still checked"
+        : !byHand && HoldingForGil
+            ? $"saving up: {ShoppingBudget:N0} of the {TripMinimumGil:N0} gil a trip needs" +
+              (HasAmpleResaleStock ? ", while your bags keep the sale slots full" : " to fill the sale slots")
         // Asked on every frame while gil is at hand, so the bags are only counted where it matters.
         : !configuration.Current.ContinueShoppingWhenStocked && AvailablePurchaseSlots() == 0
             ? "the fixed spare-stock target is reached"

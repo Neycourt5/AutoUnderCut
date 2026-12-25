@@ -68,6 +68,8 @@ Start repeats this until you stop it:
   asked to bring the character home. After that, or after two visits in a row that did not start,
   the other region is left out for six hours. Square Enix calls this travel temporary; when it
   ends, the plugin carries on with the home region.
+- A trip waits until there is a million gil to spend, or the amount you set. That is for good deals.
+  When your bags can no longer keep the sale slots full, 300,000 is enough.
 - **Buy the plan** and **Tour every world** on the Shopping tab travel whenever you press them.
   The tour only reads boards and buys nothing. Oceania is never visited.
 

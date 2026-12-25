@@ -129,10 +129,12 @@ public sealed class StockBalanceTests
     // The player saves up for ten million, with popcorn in the bags for whatever sells.
     [InlineData(3.7, 1, 3_600_000, 10_000_000, true)]
     // Empty bags and twelve open slots, and sixty of sixty with nothing to follow: nobody saves up with an empty shop.
-    [InlineData(0, 12, 1_200_000, 1_000_000, false)]
-    [InlineData(0, 0, 4_000_000, 1_000_000, false)]
-    [InlineData(0, 12, 600_000, 1_000_000, true)]
-    public void MoreGilThanUsualIsOnlySavedUpWhileThereIsStockToSell(double popcornDays, int open, int gil, int needed, bool waits)
+    [InlineData(0, 12, 1_200_000, 300_000, false)]
+    [InlineData(0, 0, 4_000_000, 300_000, false)]
+    // Five thousand always stay in the wallet.
+    [InlineData(0, 12, 305_000, 300_000, false)]
+    [InlineData(0, 12, 304_999, 300_000, true)]
+    public void GilIsOnlySavedUpWhileThereIsStockToSell(double popcornDays, int open, int gil, int needed, bool waits)
     {
         using var run = December24((decimal)popcornDays, potionDays: 0m, gil: (uint)gil, open: open,
             offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, 20)]);
@@ -142,11 +144,34 @@ public sealed class StockBalanceTests
         Assert.Equal(waits, run.Controller.ShoppingWaitReason?.Contains($"of the {needed:N0} gil") == true);
         for (var i = 0; i < 2 * 60 * 6 && run.Game.Bought.Count == 0; i++) run.Tick(10);
         Assert.Equal(waits, run.Game.Bought.Count == 0);
+        Assert.Equal(!waits, run.Log.Messages.Any(x => x.Contains("LEAVING") && x.Contains("less than the 10,000,000 gil set for a trip")));
         // The number itself is the player's.
         Assert.Equal(10_000_000u, run.Config.Current.ShoppingTripMinimumGil);
 
-        run.Config.Current.ShoppingTripMinimumGil = 300_000;
-        Assert.Equal(300_000u, run.Controller.TripMinimumGil);
+        run.Config.Current.ShoppingTripMinimumGil = 200_000;
+        Assert.Equal(200_000u, run.Controller.TripMinimumGil);
+    }
+
+    [Fact]
+    public void SlowGoodsAreChosenForTheTripThatWillReallyLeave()
+    {
+        using var saving = December24(3.7m, potionDays: 0m, gil: 1_205_000);
+        saving.Config.Current.ShoppingTripMinimumGil = 10_000_000;
+        Assert.Equal(2_500_000m, saving.Controller.SteadyGilForATrip);
+        using var empty = December24(0m, potionDays: 0m, gil: 1_205_000, open: 12);
+        empty.Config.Current.ShoppingTripMinimumGil = 10_000_000;
+        Assert.Equal(300_000m, empty.Controller.SteadyGilForATrip);
+    }
+
+    [Fact]
+    public void ATripThePlayerStartsDoesNotWaitForGil()
+    {
+        using var run = December24(3.7m, potionDays: 0m, gil: 3_600_000, offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, 4)]);
+        run.Config.Current.ShoppingTripMinimumGil = 10_000_000;
+        Assert.True(run.Controller.HoldingForGil);
+        Complete(run);
+        Assert.Equal(4, run.Game.Bought.Count(x => x.Item == Potion));
+        Assert.DoesNotContain(run.Log.Messages, x => x.Contains("gil set for a trip"));
     }
 
     [Theory]
@@ -217,6 +242,12 @@ public sealed class StockBalanceTests
         Assert.Equal((true, 25m, new DateTime(2027, 2, 2)), (config.SteadyGoodsEnabled, config.SteadyGoodsMaximumPercent, config.SteadyGoodsBuyUntil!.Value));
         Assert.Equal((true, true, true, true, true), (config.AutomationEnabled, config.AllowAutomaticWrites, config.AutomaticProcurementEnabled,
             config.AllowAutomaticPurchases, config.AllowAutomaticListing));
+
+        // What the player asks for before a trip is theirs, however much it is.
+        AsSavedByVersion49(config);
+        config.ShoppingTripMinimumGil = 10_000_000;
+        config.Normalize();
+        Assert.Equal((50, 10_000_000u), (config.Version, config.ShoppingTripMinimumGil));
 
         // Once: what the player sets afterwards stays, the old number included.
         config.ProcurementPreferredCoverageDays = 7m;

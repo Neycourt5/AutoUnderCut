@@ -535,11 +535,12 @@ public sealed partial class ProcurementController
             .ThenBy(x => x.TourPriority)
             .ThenBy(x => x.ItemName, StringComparer.OrdinalIgnoreCase).ToList();
         tripRules = stockHuntRules.ToList();
-        if (stockHuntRules.Count == 0 || ShoppingWaitReason is not null)
+        var wait = WaitReason(manualTripRequested);
+        if (stockHuntRules.Count == 0 || wait is not null)
         {
             detail = stockHuntRules.Count == 0
                 ? "No recent home-world sales for the configured flips. Retainer checks and price searches will retry."
-                : $"Price search finished; buying is {ShoppingWaitReason}. Retainer checks continue.";
+                : $"Price search finished; buying is {wait}. Retainer checks continue.";
             priorityShopping = false;
             log.Add(AutomationLogLevel.Information, detail);
             return;

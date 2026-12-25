@@ -279,7 +279,7 @@ public sealed partial class DashboardWindow
         if (clearing.Length > 0)
             notices.Add(new(Ui.Blue, $"Sold at a loss, as you chose, and not bought again until it is gone: " +
                 $"{Names(clearing.Select(x => Ui.Item(x.ItemName, x.IsHighQuality)).ToArray())}.", Tab.Stock));
-        if (procurement.HoldingForGil && StockOverview.BelowCost(stock.Except(clearing)) is { Brings: > 0 } below)
+        if (procurement.HoldingForGil && !procurement.HasAmpleResaleStock && StockOverview.BelowCost(stock.Except(clearing)) is { Brings: > 0 } below)
             notices.Add(new(Ui.Blue, $"Trips wait for gil. Stock worth less than it cost should still bring about {Ui.Gil(below.Brings)} gil, " +
                 $"{Ui.Gil(below.Loss)} less than you paid. Stock > Take the loss sells it for that.", Tab.Stock));
         if (fees is { WeeklySaving: >= 10_000 })
