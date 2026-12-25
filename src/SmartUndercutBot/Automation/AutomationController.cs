@@ -1650,7 +1650,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         }
 
         log.Add(AutomationLogLevel.Information,
-            $"{entry.Listing.ItemName}: live lowest {currentDecision.LowestMarketPrice:N0}; target {currentDecision.TargetPrice:N0} gil.");
+            $"{entry.Listing.ItemName}: {entry.Listing.CurrentPrice:N0} -> {currentDecision.TargetPrice:N0} gil; live lowest " +
+            $"{FormatPrice(currentDecision.LowestMarketPrice)}. {currentDecision.Reason}");
 
         if (!configuration.Current.AllowAutomaticWrites)
         {
