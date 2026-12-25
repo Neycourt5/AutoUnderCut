@@ -29,8 +29,8 @@ public sealed partial class DashboardWindow
         new("Item"),
         new("Group", 96, false, "Preferred: the lines your portfolio is built on. Secondary: other markets with real value and demand. " +
             "Opportunistic: small or slow deals, capped so they cannot take over your slots."),
-        new("Result", 58),
-        new("Profit", 78, true, "Expected from the best lot seen, after both fees."),
+        new("Result", 74),
+        new("Profit", 78, true, "Expected after both fees: from all lots together where it buys, from the best lot where it skips."),
         new("Return", 54, true, "Profit against what the lot costs."),
         new("Sells in", 58, true, "How long until it has sold, counting what you already hold in front of it."),
         new("Sold / day", 66, true, "Units the whole home market buys in a day."),
@@ -188,8 +188,9 @@ public sealed partial class DashboardWindow
                 .Select(x => new Cell[]
                 {
                     Ui.Item(x.ItemName, x.IsHighQuality), new(TierName(x.Tier), x.Tier),
-                    new(x.Selected ? "Buy" : "Skip", x.Selected ? 0 : 1, x.Selected ? Ui.Good : Ui.Muted),
-                    Cell.Gil(x.ExpectedProfit), new($"{x.RoiPercent:N0}%", x.RoiPercent), new(Ui.Days(x.DaysToSell), x.DaysToSell),
+                    new(!x.Selected ? "Skip" : x.Lots > 1 ? $"Buy {x.Lots} lots" : "Buy", x.Selected ? 0 : 1, x.Selected ? Ui.Good : Ui.Muted,
+                        x.LotsCost == 0 ? string.Empty : $"{Count(x.Lots, "lot")} {(x.Selected ? "planned" : "seen")} for {Ui.Gil(x.LotsCost)} gil together."),
+                    Cell.Gil(x.Selected ? (long)x.LotsProfit : x.ExpectedProfit), new($"{x.RoiPercent:N0}%", x.RoiPercent), new(Ui.Days(x.DaysToSell), x.DaysToSell),
                     new($"{x.SalesPerDay:N0}", x.SalesPerDay), Sentence(x.Reason),
                 }));
         decisionTable.Draw("Nothing to show yet. The reasons are kept each time a purchase plan is made.",

@@ -43,6 +43,22 @@ public sealed class PortfolioAllocationTests
     };
 
     [Fact]
+    public void OneRowPerItemSaysHowManyLotsItStandsFor()
+    {
+        PortfolioDecision Lot(uint item, string name, bool selected, ulong cost, uint profit) =>
+            new(item, name, true, PortfolioTier.Core, selected, selected ? "selected" : "no gil left", 100m, profit, 21m, 1m, cost + profit, cost);
+
+        var rows = PortfolioDecision.PerItem([
+            Lot(1, "Caramel Popcorn", true, 165_000, 34_000), Lot(1, "Caramel Popcorn", true, 164_000, 35_000),
+            Lot(1, "Caramel Popcorn", false, 166_000, 33_000), Lot(2, "Gemdraught", true, 156_000, 50_000)]);
+
+        Assert.Equal([(2u, 1, 156_000ul, 50_000ul), (1u, 2, 329_000ul, 69_000ul), (1u, 1, 166_000ul, 33_000ul)],
+            rows.Select(x => (x.ItemId, x.Lots, x.LotsCost, x.LotsProfit)));
+        Assert.Contains("the best of 2 lots costing 329,000 together for 69,000 profit", rows[1].ToString());
+        Assert.DoesNotContain("together", rows[0].ToString());
+    }
+
+    [Fact]
     public void ProfitableJunkCannotCrowdOutTheCuratedConsumables()
     {
         var markets = new List<ProcurementMarketItem>();

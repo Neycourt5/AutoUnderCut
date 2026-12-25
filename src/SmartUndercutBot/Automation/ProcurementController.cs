@@ -3212,17 +3212,10 @@ public sealed partial class ProcurementController : IDisposable
     /// <summary>The last plan's reasoning, newest first, for the dashboard.</summary>
     public IReadOnlyList<PortfolioDecision> PortfolioDecisions => portfolioDecisions;
 
-    // Explain the allocation in the session log. One line per item and quality,
-    // so a hundred rejected listings of the same dye do not bury the reasoning.
+    // Explain the allocation in the session log.
     private void LogPortfolioDecisions(string prefix, ProcurementPlan plan)
     {
-        var rows = plan.DecisionLog
-            .GroupBy(x => (x.ItemId, x.IsHighQuality, x.Selected))
-            .Select(g => g.OrderByDescending(x => x.ExpectedProfit).First())
-            .OrderByDescending(x => x.Selected)
-            .ThenBy(x => PortfolioPolicy.Rank(x.Tier))
-            .ThenByDescending(x => x.ExpectedProfit)
-            .ToArray();
+        var rows = PortfolioDecision.PerItem(plan.DecisionLog);
         portfolioDecisions = rows;
         if (rows.Length == 0)
             return;

@@ -85,8 +85,29 @@ public sealed record PortfolioDecision(
     // the inventory queued ahead of this stack, weighted by the market's class.
     decimal MarginalGilPerDay = 0m,
     decimal MarginalDaysToClear = 0m,
-    decimal AllocationScore = 0m)
+    decimal AllocationScore = 0m,
+    // Set when one row stands for several lots: how many, and what they come to together.
+    int Lots = 1,
+    ulong LotsCost = 0,
+    ulong LotsProfit = 0)
 {
+    /// <summary>
+    /// One row per item, quality and outcome, so a hundred refused listings of one dye do
+    /// not bury the reasoning. The row is the best lot's and says how many it stands for.
+    /// </summary>
+    public static PortfolioDecision[] PerItem(IEnumerable<PortfolioDecision> decisions) => decisions
+        .GroupBy(x => (x.ItemId, x.IsHighQuality, x.Selected))
+        .Select(lots => lots.OrderByDescending(x => x.ExpectedProfit).First() with
+        {
+            Lots = lots.Count(),
+            LotsCost = lots.Aggregate(0ul, (sum, x) => sum + x.LandedCost),
+            LotsProfit = lots.Aggregate(0ul, (sum, x) => sum + x.ExpectedProfit),
+        })
+        .OrderByDescending(x => x.Selected)
+        .ThenBy(x => PortfolioPolicy.Rank(x.Tier))
+        .ThenByDescending(x => x.ExpectedProfit)
+        .ToArray();
+
     /// <summary>
     /// The decision line as it appears in the log. It has to answer "why did this
     /// win?" on its own, so it carries the money, the margin, the demand and how
@@ -95,7 +116,9 @@ public sealed record PortfolioDecision(
     public override string ToString()
     {
         var head = $"{(Selected ? "BUY" : "SKIP")} {ItemName}{(IsHighQuality ? " HQ" : string.Empty)}" +
-                   $"{(Quantity > 0 ? $" x{Quantity}" : string.Empty)} [{Tier.ToString().ToUpperInvariant()}]";
+                   $"{(Quantity > 0 ? $" x{Quantity}" : string.Empty)} [{Tier.ToString().ToUpperInvariant()}]" +
+                   (Lots <= 1 ? string.Empty
+                       : $", the best of {Lots} lots costing {LotsCost:N0} together for {LotsProfit:N0} profit");
         var money = LandedCost > 0
             ? $"cost {LandedCost:N0}, sale {ExpectedNetProceeds:N0} net, profit {ExpectedProfit:N0} " +
               $"({RoiPercent:N1}% ROI)"

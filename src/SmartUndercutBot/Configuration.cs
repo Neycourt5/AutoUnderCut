@@ -266,7 +266,7 @@ public sealed class Configuration : IPluginConfiguration
     public int PriorityItemsPerWorld { get; set; } = 14;
     // Empty means "use the market-board command", which is the original behaviour.
     public string SummoningBellTravelCommand { get; set; } = string.Empty;
-    public bool LiveWorldStockHuntEnabled { get; set; } = true;
+    public bool LiveWorldStockHuntEnabled { get; set; }
     public int LiveWorldStockThresholdPerItem { get; set; } = 199;
     public int LiveWorldStockHuntMaximumItems { get; set; } = 8;
     public int LiveWorldStockHuntCooldownMinutes { get; set; } = 360;
