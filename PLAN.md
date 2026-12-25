@@ -1,3 +1,63 @@
+# Completed: full slots first, gil kept for good deals, and a net worth graph (v1.0.0.84)
+
+Started 2026-12-24. The user saw 600 Dexterity potions and 3,000 popcorn in their bags, three empty sale slots and a wallet that was spent whenever it reached a million. They asked that all 60 slots be kept filled from the bags, that gil be kept, and that really good deals come before more of the same, and had it researched by a large group of independent agents (75 of them). While that was going on they asked for a clear graph of their net worth on the Overview.
+
+## What the research found
+
+Read from the player's own log, books and settings of 22 to 24 December, and then given to readers whose job was to prove it wrong:
+
+- **A loop.** One item may have nine listings. Popcorn and two potions had theirs, so a few slots stayed open beside four thousand popcorn in the bags. "There is enough stock" asked for no open slot at all, so one open slot switched it off, sent a trip out with the whole wallet and lifted the limit on other spare stock. The trip bought popcorn at 20 to 22%, which could not be listed either, and the slot stayed open. 13 of 20 trips left for that reason.
+- **Depth, not price, was the mistake.** 7.15 of the 7.20 million gil that went into popcorn bought more of it while two days or more were held already.
+- **Limits refused the good offers, not a lack of gil.** Intelligence potions at 134% were turned down in the plan that bought popcorn at 22%.
+- 200 of 2,451 slot hours stood empty. Four fifths of them were one night, after the game had crashed in the graphics driver.
+- The old wealth graph counted stock at the prices asked for it, so it rose with every purchase.
+- On the evening of 24 December nine stacks sold while the plugin was stopped, and their gil was taken off the retainers by hand. The books wrote off 773 units instead of booking 1,716,366 gil. Every one of the nine is in the home world's public sales history.
+
+## What was done
+
+- [x] A. **Slots are filled from the bags.** Every item first gets its usual listings, nine at most. A slot that would stay empty then takes whatever earns most a day: what is left of an item, or one more listing of an item that has its nine, up to 20, if all of it should sell within two weeks (`BagListingPolicy`). Stock bought on a trip no longer blocks the rest of that item in the bags.
+- [x] B. **More of the same only at a better margin.** A preferred line is bought up to a day and a half of stock at the usual margin, not a week. Every further day takes ten points more, and ten days are the most (`ProcurementEconomicPolicy.CoverageDaysFor`). The plan, the sweep, the look before a world is visited and the last check at the board all ask the same question. "How much to stock up" under Settings > Stock levels is the one choice for it.
+- [x] C. **"Enough stock" asks what the bags can fill**, not whether a slot is open. While there is enough, a trip is looked for once an hour and has to promise 100,000 gil.
+- [x] D. **The gil a trip needs** counts while there is enough stock. Without it 300,000 is enough, so a high number can no longer keep the shelves empty. A trip started by hand waits for neither.
+- [x] E. **Really good deals** may use all the gil: a margin of 45% or more on something that earns the least profit of a lot every day in each slot it fills. Before, no other good was bought at all while twelve listings waited in the bags, and all of them were as soon as one slot was open.
+- [x] F. **Net worth over time** on the Overview: gil plus stock at what it cost. Days before the update are worked out once from the books (`WealthRebuild`). Results > Wealth shows the same stock at today's prices beside it.
+- [x] G. **Sales while the plugin was stopped** are booked when wallet and retainers together hold their gil, instead of being written off.
+- [x] H. **Prices.** A read of the board that saw none but our own listings waits for the next page. The rival was often on it, and the price was left alone as if nobody else sold the item (780 times in two days).
+- [x] I. The 25,000 gil a lot has to earn are checked again at the board, on the units that are really there.
+- [x] J. **Materia XI and XII** is not bought from the last day of the slow goods on, 2 February 2027. At the last expansion the best grades held their price until the launch and lost 28 to 47% in the four weeks after it.
+- [x] K. **Settings version 50.** An untouched "7 days" for preferred lines becomes 1.5; a number the player chose stays. The first start after an update keeps a dated copy of the old settings and says in the log and on the Overview what changed. "Goal for preferred lines" and "Shop by world tour" are gone: the first did nothing, the second stopped all buying.
+- [x] L. The window says what is waiting in the bags and why, which margin more of an item takes and what the best offer is, why gil is waiting, and what the last trip left with, spent and hoped for.
+- [x] M. The log keeps warnings, actions and details apart, so fifteen minutes of board reads no longer push the warnings out. The wealth history is written in the background, and the two game hooks and five regular updates catch their own exceptions.
+- [x] N. Two readings of the market: a list of sales that was cut off on a busy day is noticed, and a slow line is no longer given up over a dip of a few percent.
+- [x] O. The simulator has December's 16 European worlds, their lots and prices, and plays old rules against new ones with the same luck.
+
+## Validation
+
+- [x] NNNN tests pass, NNN more than for v1.0.0.83. The Release build has no warnings.
+- [x] The loop of 24 December is a test: the player's bags, listings, settings and the offers of that hour, from the saved settings of version 49 on. The old rules buy the popcorn, the new ones do not, fill all 60 slots and still buy what is really good.
+- [x] Seven rival designs were replayed on 36 days of real sales by a referee that none of them had written. All of them beat the old rules, by 9 to 17%, and by 4 to 9% without two dear dyes the game never sold us that cheaply. What was built is what they agree on, because none could be told from the next. With little gil the gain shrinks to about nothing.
+- [x] Simulator with December's markets: NN
+- [x] The settings upgrade was rehearsed on a copy of the live file.
+- [x] The changed parts of the dashboard were drawn without the game.
+- [ ] Not run in the game. What to look for is under "To look at in the first live session" below.
+
+None of this is a forecast. The replay and the simulator earn more than the game does, so they only say which rule is better.
+
+## Left out, and why
+
+- **A repair of the books for 24 December.** Net profit of that day stays 370,990 gil too low. Putting one player's sales into the plugin's code would be wrong, and the file is theirs.
+- **Other pricing for listings that are up.** Passing over small lots in front gained 1% at two hours of sales in the simulator and lost 2% at four and 18% at sixteen.
+- **A fixed amount of gil that is never spent.** It made every plan poorer and changed nothing the player had complained about.
+- **Gear.** Still the best next project, and still blocked by the Armoury Chest (see v1.0.0.83 below).
+- **Reading more into the learned share** (hours in which the cost floor held the price above the market; stock that sold unseen): within the noise, and it fades within a week.
+- **Popcorn in 99s instead of 50s.** No difference could be proven, and 50 was the player's choice.
+- **An end date for food and potions.** The next expansion opens on 19 February 2027. The setting exists and is empty, because the day is the player's to choose.
+- **Trips every two hours instead of every hour** while there is enough stock. One referee gained a little by it, the other lost 4%.
+
+## Publication
+
+- [ ] Not released yet.
+
 # Completed: steady sellers, taking a loss, and boards that ignore a click (v1.0.0.83)
 
 Started 2026-12-23. The user asked whether the plugin trades the best goods for making gil, had it researched by independent agents who then argued over each other's results, and answered the proposal with "Build it". While it was being built they added that old, dear stock should be sellable at a loss, so that its gil can go into something better.
@@ -285,6 +345,16 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 ## To look at in the first live session
 
 The first live sessions since v1.0.0.73 were on 2026-12-22 with v1.0.0.81 and on 2026-12-23 with v1.0.0.82. What they proved is listed under v1.0.0.82 and v1.0.0.83 above. Still open, all of it in the session log unless noted:
+
+New in v1.0.0.84:
+
+- `Settings updated from version 49 to 50`: once, with what changed and where the old settings are.
+- `SOLD WHILE AWAY`: at the first check, for whatever sold while the plugin was stopped. If gil was taken off the retainers by hand before that, whether its sales are still booked.
+- **60 of 60**: whether a slot is still open after a pass while the bags hold something for it. `BAG STOCK HELD` and `LISTING CAP` say why.
+- How many listings of popcorn go up beyond nine, and how fast they sell. The replay says extra listings of one item add next to nothing, so they are only for slots that would stay empty.
+- `SKIPPED BUY` with "days of stock are held already": that what is refused at a board really is more of the same.
+- `LEAVING with`: how much gil, how many open slots, and how often a day.
+- The net worth graph on the first evening: that buying leaves it level, and a sale moves it by what it earned.
 
 New in v1.0.0.83:
 
