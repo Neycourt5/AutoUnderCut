@@ -55,6 +55,8 @@ public sealed class BagListingTests
     // Hardly any popcorn sells, so more of it would lie there for weeks while slots are open.
     [InlineData(9, 6, 100, "and one more would not sell within 14 days")]
     [InlineData(20, 6, 2_287, "as many as it may have")]
+    // An open slot would not help it either.
+    [InlineData(20, 1, 2_287, "as many as it may have")]
     public void TheLogSaysWhyStockStaysInTheBags(int up, int open, int perDay, string reason)
     {
         using var bell = Shelves(open, up, perDay);

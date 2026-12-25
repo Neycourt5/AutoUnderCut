@@ -1048,8 +1048,9 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         {
             if (listingCapNoted.Add(entry.ItemId))
                 log.Add(AutomationLogLevel.Information,
-                    $"LISTING CAP {entry.ItemName}: {listings} listing(s) are on sale and {limit} is its usual limit. " +
-                    "More of it only goes up where a slot would stay empty.");
+                    $"LISTING CAP {entry.ItemName}: {listings} listing(s) are on sale" + (listings >= BagListingPolicy.MostListingsToFillSlots
+                        ? ", as many as it may have."
+                        : $" and {limit} is its usual limit. More of it only goes up where a slot would stay empty."));
             return null;
         }
         var units = here.Where(x => x.ItemId == entry.ItemId && x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity) +

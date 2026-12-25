@@ -444,8 +444,8 @@ public sealed class BagListingController : IBagListing, IDisposable
         ? $"No stack of it is enough for a listing of {line.Size} at {line.UnitPrice:N0} gil, and " +
           (line.FullOnly ? "food and potions only go up in whole ones." : "no open slot is left for a smaller one.")
         : $"It has {line.ListingsUp} listing(s) up, " + (
-          openSlots <= 0 ? "as many as one item usually gets, and no open slot is left for more."
-          : line.ListingsUp >= BagListingPolicy.MostListingsToFillSlots ? "as many as it may have."
+          line.ListingsUp >= BagListingPolicy.MostListingsToFillSlots ? "as many as it may have."
+          : openSlots <= 0 ? "at least as many as it usually gets, and no open slot is left for more."
           : $"and one more would not sell within {line.FillerDays:0} days.");
 
     private void TryAutomaticStart()

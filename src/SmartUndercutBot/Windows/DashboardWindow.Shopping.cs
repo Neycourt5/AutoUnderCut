@@ -110,7 +110,7 @@ public sealed partial class DashboardWindow
         var held = procurement.PortfolioSummary;
         return held.CapacitySlots == 0 ? gil
             : $"{gil}\n\nListings on sale and in your bags together:\nPreferred lines: {held.CoreSlots}\nSecondary lines: {held.SecondarySlots}\n" +
-              $"Opportunistic lines: {held.OpportunisticSlots}, none bought from {held.OpportunisticCap} on\nSlow goods: {held.SteadySlots}, none bought from {held.SteadyCap} on";
+              $"Opportunistic lines: {held.OpportunisticSlots}, none bought from {held.OpportunisticCap} on\nSlow goods: {held.SteadySlots} different ones, no new one from {held.SteadyCap} on";
     }
 
     private void Ask(string label, Action what, string help)

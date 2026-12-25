@@ -375,8 +375,8 @@ public sealed partial class DashboardWindow
         Switch("Buy steady sellers", "Everything sold at home is gone through once a day in the background. Off: none is bought any more, and what you hold is sold off.",
             static x => x.SteadyGoodsEnabled, static (x, v) => x.SteadyGoodsEnabled = v);
         if (configuration.Current.SteadyGoodsEnabled)
-            Percent("Most they may take", "Of a trip's gil, of all you have put into stock and gil together, and of your sale slots. At 25% that is 15 listings " +
-                "with three retainers. The rest stays with the busy lines.",
+            Percent("Most they may take", "Of a trip's gil, of all you have put into stock and gil together, and of your sale slots. At 25% that is 15 different goods " +
+                "with three retainers. Each counts once, even if a second listing of it fills an empty slot. The rest stays with the busy lines.",
                 0, 100, static x => x.SteadyGoodsMaximumPercent, static (x, v) => x.SteadyGoodsMaximumPercent = v);
         Day("Bought until", "They take days to sell, so buying stops three weeks before the next expansion, when many prices fall. Materia XI and XII " +
             "are not bought from that day on either. What you hold then is sold off. Type it as 2027-02-02. Empty: no such day.",

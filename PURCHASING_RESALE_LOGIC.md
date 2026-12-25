@@ -429,7 +429,8 @@ listing, however little it is. For goods
 that are bought singly, 20% of the sales are expected to be ours until our own record says otherwise:
 that is what single listings of other sellers won. A first lot must sell within ten days.
 Together these goods take 25%† of a trip's gil, 25%† of all gil and stock taken together, and 25%† of
-the sale slots, 15 of 60. Stock waiting in the bags does not count as slots.
+the sale slots, 15 of 60. Each of these goods counts once there, even if a second listing of it fills an
+empty slot. Stock waiting in the bags does not count as slots.
 
 **What is yours stays yours.** The plugin sells as many units as it has on record as bought. Any more
 of that item in your bags are kept back, and the log says `KEPT FOR YOU`. That includes what turns up
