@@ -878,7 +878,6 @@ public sealed class ProcurementControllerTests
     {
         using var run = new Route();
         run.Config.Current.AutomaticProcurementEnabled = true;
-        run.Config.Current.LiveWorldStockHuntEnabled = false;
         run.Config.Current.ProcurementBagBufferStacks = 0;
         run.Repricing.LastKnownFreeSaleSlots = 5;
         // Five bought-but-unlisted stacks reserve every free sale slot.
@@ -1270,7 +1269,6 @@ public sealed class ProcurementControllerTests
     {
         using var run = new Route();
         run.Config.Current.EnableStockAutomation();
-        run.Config.Current.LiveWorldStockHuntEnabled = false;
         run.Config.Current.ProcurementBagBufferStacks = 2;
         run.Game.AutomaticWorldArrival = true;
         run.Game.AutomaticPurchaseConfirmation = true;
@@ -1287,7 +1285,6 @@ public sealed class ProcurementControllerTests
     {
         using var run = new Route();
         run.Config.Current.EnableStockAutomation();
-        run.Config.Current.LiveWorldStockHuntEnabled = false;
         run.Config.Current.ProcurementBagBufferStacks = 2;
         run.Repricing.LastKnownFreeSaleSlots = 0;
         // Two stacks are already bought and waiting, which fills the buffer.

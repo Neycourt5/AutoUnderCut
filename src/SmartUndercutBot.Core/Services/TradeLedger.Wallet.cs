@@ -84,11 +84,11 @@ public sealed partial class TradeLedger
     private List<LedgerSale> ProveFromMoney(IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), long> missing,
         IReadOnlyList<long> rises, List<ulong> retainers, DateTimeOffset now)
     {
-        // Only stacks that were already missing at the last count: what went since is not yet
-        // confirmed gone, and must not take the place of one that is.
         var sold = new List<LedgerSale>();
         if (rises.Count == 0 || missing.Count == 0)
             return sold;
+        // Only stacks that were already missing at the last count: what went since is not yet
+        // confirmed gone, and must not take the place of one that is.
         var gone = retainers.SelectMany(id => data.Retainers[id].Unpaid.Select(x => new Gone(id, data.Retainers[id], x, ProvenFee(id, now))))
             .Where(x => x.Listing.UnitPrice > 0 && x.Listing.LastSeenAt <= data.Looks[^2].At).ToList();
         // An announced sale is in the books already, although its gil never showed on a retainer.

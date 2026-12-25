@@ -141,6 +141,9 @@ public static class ResaleStockPolicy
     /// </summary>
     public static bool ListsLeftovers(ProcurementRule? rule) => rule is { LiquidateOnly: true } or { Steady: true };
 
+    /// <summary>Food and potions only go up in whole listings, unless the line is a slow one.</summary>
+    public static bool ListsWholeOnly(ProcurementRule? rule, string name) => rule?.Steady != true && IsCuratedConsumable(name);
+
     /// <summary>How many listings of a line go up before those of any other are held back for it.</summary>
     /// <param name="perItem">The most any one item usually gets.</param>
     public static int UsualListings(ProcurementRule? rule, int perItem) =>

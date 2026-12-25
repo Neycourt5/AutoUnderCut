@@ -249,7 +249,7 @@ public sealed partial class DashboardWindow
                 "Off: every trip is a full circuit.", static x => x.TargetedTripsEnabled, static (x, v) => x.TargetedTripsEnabled = v);
             Amount("Profit worth a trip", "Nobody checks your prices while you are away, so a trip has to promise at least this much.", 0, 100_000_000,
                 static x => x.TargetedTripMinimumProfit, static (x, v) => x.TargetedTripMinimumProfit = v);
-            Amount("The same with full bags", "While your bags can fill every sale slot and more, nothing is urgent. Deals are then looked for once an hour, " +
+            Amount("The same with full bags", "While your bags can fill every sale slot and more, nothing is urgent. Deals are then looked for six times less often, never more than once an hour, " +
                     "and a trip has to promise at least this much.", 0, 100_000_000,
                 static x => x.StockedTripMinimumProfit, static (x, v) => x.StockedTripMinimumProfit = v);
             Whole("Time for a trip", "How long a trip to known deals may take.", 10, 240, "min",

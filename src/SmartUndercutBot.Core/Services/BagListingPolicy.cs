@@ -6,12 +6,12 @@ namespace SmartUndercutBot.Core.Services;
 /// <param name="Size">Units a listing should hold.</param>
 /// <param name="SlotsLeft">Listings this item may still add under its usual limit.</param>
 /// <param name="FullOnly">Food and potions: only whole listings, the rest waits for more.</param>
-/// <param name="SellOff">Whatever there is goes up, however little (<see cref="ResaleStockPolicy.ListsLeftovers"/>).</param>
+/// <param name="ListsLeftovers">Whatever there is goes up, however little (<see cref="ResaleStockPolicy.ListsLeftovers"/>).</param>
 /// <param name="ListingsUp">Listings the item has on all retainers together.</param>
 /// <param name="MayPassLimit">Whether more than its usual listings may go up while sale slots would otherwise stand empty.</param>
 public sealed record BagLine(
     uint ItemId, bool IsHighQuality, IReadOnlyList<uint> BagStacks, uint Surplus, int Size, int SlotsLeft,
-    uint UnitPrice, decimal OwnUnitsPerDay, ulong UnitsListed, bool FullOnly, bool SellOff,
+    uint UnitPrice, decimal OwnUnitsPerDay, ulong UnitsListed, bool FullOnly, bool ListsLeftovers,
     int ListingsUp = 0, bool MayPassLimit = false);
 
 /// <param name="Listings">Listings to make, the last of them smaller when units are left over.</param>
@@ -96,7 +96,7 @@ public static class BagListingPolicy
             get
             {
                 if (!AtLimit)
-                    return Line.FullOnly || Line.SellOff ? 0 : Rest;
+                    return Line.FullOnly || Line.ListsLeftovers ? 0 : Rest;
                 return Line.MayPassLimit && Available >= size && FillersFor(Line.ListingsUp + Listings, Line.UnitsListed + Units,
                     Available, (int)size, Line.OwnUnitsPerDay) > 0 ? NextWhole : 0;
             }
@@ -110,7 +110,7 @@ public static class BagListingPolicy
         {
             while (!AtLimit && Available >= size)
                 Take(NextWhole);
-            if (Line.SellOff && Rest is > 0 and var rest)
+            if (Line.ListsLeftovers && Rest is > 0 and var rest)
                 Take(rest);
         }
 

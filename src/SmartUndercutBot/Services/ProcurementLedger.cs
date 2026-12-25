@@ -19,7 +19,7 @@ public sealed record ProcurementLedgerEntry(
     // Units a day our own listings are expected to sell; zero when nothing is known.
     decimal OwnUnitsPerDay = 0m,
     // More than the item's usual listings may go up, into slots nothing else can fill.
-    bool FillsEmptySlots = false)
+    bool MayPassLimit = false)
 {
     public uint PendingQuantity => ListingsCreated < MaximumListingSlots && PurchasedQuantity > ListedQuantity
         ? PurchasedQuantity - ListedQuantity : 0;
@@ -94,7 +94,7 @@ public sealed class ProcurementLedger
         bool requireFullStacks = true,
         int? maximumListingSlots = null,
         decimal ownUnitsPerDay = 0m,
-        bool fillsEmptySlots = false)
+        bool mayPassLimit = false)
     {
         lock (sync)
             entries[(itemId, isHighQuality)] = new(
@@ -110,7 +110,7 @@ public sealed class ProcurementLedger
                 true,
                 maximumListingSlots ?? (int)(((long)quantity + Math.Max(1, targetStackSize) - 1) / Math.Max(1, targetStackSize)),
                 OwnUnitsPerDay: ownUnitsPerDay,
-                FillsEmptySlots: fillsEmptySlots);
+                MayPassLimit: mayPassLimit);
     }
 
     public void ClearBagStockQueue()

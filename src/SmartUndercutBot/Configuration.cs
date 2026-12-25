@@ -281,10 +281,8 @@ public sealed class Configuration : IPluginConfiguration
     public int PriorityItemsPerWorld { get; set; } = 14;
     // Empty means "use the market-board command", which is the original behaviour.
     public string SummoningBellTravelCommand { get; set; } = string.Empty;
-    public bool LiveWorldStockHuntEnabled { get; set; }
     public int LiveWorldStockThresholdPerItem { get; set; } = 199;
     public int LiveWorldStockHuntMaximumItems { get; set; } = 8;
-    public int LiveWorldStockHuntCooldownMinutes { get; set; } = 360;
     public int GuidedTourMaximumWorlds { get; set; } = 6;
     public List<ProcurementRule> ProcurementRules { get; set; } = [];
     public PricingRule GlobalRule { get; set; } = new();
@@ -446,7 +444,7 @@ public sealed class Configuration : IPluginConfiguration
     [IgnoreDataMember]
     public bool KeepsRetainersStocked => AutomationEnabled && ProcessAllRetainers && RepeatBellRuns &&
         AllowAutomaticWrites && AutomaticProcurementEnabled && AllowAutomaticPurchases &&
-        AllowAutomaticListing && AutomaticCuratedBagListingEnabled && !LiveWorldStockHuntEnabled;
+        AllowAutomaticListing && AutomaticCuratedBagListingEnabled;
 
     public void EnableStockAutomation()
     {
@@ -460,8 +458,6 @@ public sealed class Configuration : IPluginConfiguration
         AllowAutomaticListing = true;
         AutomaticCuratedBagListingEnabled = true;
         AutomaticallyCollectRetainerGil = true;
-        // Use targeted routes for recurring refills. Full live tours remain a manual option.
-        LiveWorldStockHuntEnabled = false;
     }
 
     public void DisableStockAutomation()
@@ -686,11 +682,8 @@ public sealed class Configuration : IPluginConfiguration
         }
         if (Version < 15)
         {
-            LiveWorldStockHuntEnabled = true;
             if (LiveWorldStockThresholdPerItem == 0)
                 LiveWorldStockThresholdPerItem = 199;
-            if (LiveWorldStockHuntCooldownMinutes == 0)
-                LiveWorldStockHuntCooldownMinutes = 360;
             Version = 15;
         }
         if (Version < 16)
@@ -701,7 +694,6 @@ public sealed class Configuration : IPluginConfiguration
             // client revisions. Disarm it on upgrade; the guided Universalis
             // route remains available without this switch.
             AllowAutomaticPurchases = false;
-            LiveWorldStockHuntEnabled = false;
             Version = 16;
         }
         if (Version < 17)
@@ -1123,7 +1115,6 @@ public sealed class Configuration : IPluginConfiguration
         ProcurementTargetSaleSlots = Math.Clamp(ProcurementTargetSaleSlots, 1, 200);
         ProcurementInventoryReserve = Math.Clamp(ProcurementInventoryReserve, 1, 100);
         LiveWorldStockThresholdPerItem = Math.Clamp(LiveWorldStockThresholdPerItem, 1, 9999);
-        LiveWorldStockHuntCooldownMinutes = Math.Clamp(LiveWorldStockHuntCooldownMinutes, 60, 10_080);
         GuidedTourMaximumWorlds = Math.Clamp(GuidedTourMaximumWorlds, 1, 20);
         ShoppingTripMinimumFreeSaleSlots = Math.Clamp(ShoppingTripMinimumFreeSaleSlots, 0, 60);
         ShoppingTripMinimumGil = Math.Min(ShoppingTripMinimumGil, 100_000_000u);

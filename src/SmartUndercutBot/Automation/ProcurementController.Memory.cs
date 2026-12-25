@@ -62,8 +62,9 @@ public sealed partial class ProcurementController
                 continue;
             var days = units / (perDay * policy.CaptureShareFor(item, quality));
             var usual = PortfolioPolicy.UsualRoiPercent(policy, rule, perDay, KnownUnitPrice(item, quality), (uint)Math.Max(1, rule.TargetStackSize));
+            var needed = days >= policy.MaximumConsumableCoverageDays ? null : policy.MarginToHoldMoreThan(days, PortfolioTier.Core, usual);
             if (days >= policy.CoverageDaysFor(PortfolioTier.Core))
-                deep.Add(new(item, quality, days, policy.MarginToHoldMoreThan(days, PortfolioTier.Core, usual), BestOffer(rule, quality)));
+                deep.Add(new(item, quality, days, needed, BestOffer(rule, quality)));
         }
         return deep.OrderByDescending(x => x.Days).ToArray();
     }

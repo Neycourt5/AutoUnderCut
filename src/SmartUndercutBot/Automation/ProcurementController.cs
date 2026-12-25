@@ -83,7 +83,6 @@ public sealed partial class ProcurementController : IDisposable
     private DateTimeOffset deadline;
     private DateTimeOffset nextActionAt;
     private DateTimeOffset nextAutomaticScan;
-    private DateTimeOffset nextLiveStockHunt;
     private DateTimeOffset lastDealHuntAt;
     private DateTimeOffset resumeStoppedRouteAt = DateTimeOffset.MaxValue;
     private int worldIndex;
@@ -235,7 +234,6 @@ public sealed partial class ProcurementController : IDisposable
         this.log = log;
         this.timeProvider = timeProvider ?? TimeProvider.System;
         nextAutomaticScan = this.timeProvider.GetUtcNow().AddMinutes(configuration.Current.ProcurementIntervalMinutes);
-        nextLiveStockHunt = this.timeProvider.GetUtcNow();
         lastDealHuntAt = this.timeProvider.GetUtcNow();
         ResumePendingPurchase();
         framework.Update += OnFrameworkUpdate;
@@ -422,8 +420,7 @@ public sealed partial class ProcurementController : IDisposable
     {
         get
         {
-            var scheduled = configuration.Current.LiveWorldStockHuntEnabled ? nextLiveStockHunt : nextAutomaticScan;
-            return HasAmpleResaleStock && NextStockedDealHunt > scheduled ? NextStockedDealHunt : scheduled;
+            return HasAmpleResaleStock && NextStockedDealHunt > nextAutomaticScan ? NextStockedDealHunt : nextAutomaticScan;
         }
     }
 
@@ -989,7 +986,6 @@ public sealed partial class ProcurementController : IDisposable
         stockHuntRuleIndex = 0;
         currentStockHuntRule = null;
         stockHuntScanning = true;
-        nextLiveStockHunt = timeProvider.GetUtcNow().AddMinutes(configuration.Current.LiveWorldStockHuntCooldownMinutes);
         lastDealHuntAt = timeProvider.GetUtcNow();
         detail = $"Starting live stock hunt for {stockHuntRules.Count} configured item(s) (maximum 8) across {stockHuntWorlds.Count} worlds.";
         log.Add(AutomationLogLevel.Information, detail);
@@ -1934,7 +1930,7 @@ public sealed partial class ProcurementController : IDisposable
             x.IsHighQuality == live.IsHighQuality).Sum(x => (long)x.Quantity);
         var expectedNetProceeds = (decimal)configuration.Current.Fees.NetProceeds(currentOrder.TargetSalePrice, live.Quantity);
         var margin = FeeModel.NetRoiPercent((ulong)expectedNetProceeds, totalCost);
-        if (HasRoomFor(currentOrder, live.Quantity, margin, ownedUnits) is { } full)
+        if (WhyNoMore(currentOrder, live.Quantity, margin, ownedUnits) is { } full)
         {
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: {full}");
             return;
@@ -2837,19 +2833,6 @@ public sealed partial class ProcurementController : IDisposable
         if (HoldingForResaleStock)
             return;
 
-        if (configuration.Current.LiveWorldStockHuntEnabled)
-        {
-            if (configuration.Current.AllowAutomaticPurchases &&
-                timeProvider.GetUtcNow() >= nextLiveStockHunt && HasScoutableStock())
-                StartLiveStockHunt();
-
-            // Live-market mode deliberately does not fall through to an automatic
-            // Universalis plan. Universalis remains available through its manual
-            // scan button, while unattended procurement uses only visible in-game
-            // searches and revalidates every purchase against the selected listing.
-            return;
-        }
-
         // A completed retainer pass gives us an authoritative free-slot count. Scan
         // immediately when that capacity changes (a listing sold), otherwise use the
         // configured periodic interval while the character remains idle at the bell.
@@ -2889,10 +2872,6 @@ public sealed partial class ProcurementController : IDisposable
         if (hold is not null)
             log.Add(AutomationLogLevel.Information, $"NO TRIP YET: {hold.TrimEnd('.')}.");
     }
-
-    private bool HasScoutableStock() => ResaleStockPolicy.SelectTourRules(
-        configuration.Current.ProcurementRules, ShouldScoutRule,
-        configuration.Current.LiveWorldStockHuntMaximumItems).Count > 0;
 
     private bool ShouldScoutRule(ProcurementRule rule) =>
         configuration.Current.ContinueShoppingWhenStocked || IsBelowStockThreshold(rule);
@@ -3330,7 +3309,7 @@ public sealed partial class ProcurementController : IDisposable
                 slots = Math.Max(slots, (int)Math.Min(entry.PendingQuantity, (long)entry.MaximumListingSlots - entry.ListingsCreated));
             if (quantity == 0)
                 continue;
-            var onlyWhole = rule?.Steady != true && ResaleStockPolicy.IsCuratedConsumable(rule?.ItemName ?? entry?.ItemName ?? string.Empty);
+            var onlyWhole = ResaleStockPolicy.ListsWholeOnly(rule, rule?.ItemName ?? entry?.ItemName ?? string.Empty);
             stock.Add(new(key.ItemId, key.IsHighQuality, quantity, slots) { WholeListings = onlyWhole ? (int)Math.Min(slots, quantity / size) : slots });
         }
         return stock;

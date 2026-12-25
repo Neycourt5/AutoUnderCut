@@ -218,6 +218,16 @@ public sealed class StockBalanceTests
     }
 
     [Fact]
+    public void NoMarginIsPromisedForFoodPastTheSeasonCap()
+    {
+        using var run = December24(8m, potionDays: 0m);
+        run.Config.Current.ConsumableSeasonEnds = run.Now.UtcDateTime.AddDays(6);
+        var line = run.Controller.DeepLines().Single();
+        // Food is never bought past five days now, and eight are held.
+        Assert.True(line.MarginNeeded is null, $"{line.Days:N1} days held, asks for {line.MarginNeeded:N0}%");
+    }
+
+    [Fact]
     public void ThePlayerIsToldHowMuchThereIsAndWhatMoreOfItTakes()
     {
         using var run = December24(3.7m, potionDays: 7.3m);

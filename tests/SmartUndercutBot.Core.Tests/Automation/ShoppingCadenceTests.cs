@@ -28,14 +28,12 @@ public sealed class ShoppingCadenceTests
     }
 
     [Theory]
-    [InlineData(false, 0)]
-    [InlineData(true, 0)]
+    [InlineData(0)]
     // Three slots that the bags fill at the next check are no reason to leave at once either.
-    [InlineData(false, 3)]
-    public void FullShelvesAndBackupStockStillDepartWhenTheSlowerHuntIsDue(bool live, int open)
+    [InlineData(3)]
+    public void FullShelvesAndBackupStockStillDepartWhenTheSlowerHuntIsDue(int open)
     {
         using var run = StockedRoute();
-        run.Config.Current.LiveWorldStockHuntEnabled = live;
         if (open > 0)
         {
             run.Repricing.LastKnownFreeSaleSlots = open;
@@ -50,7 +48,7 @@ public sealed class ShoppingCadenceTests
         run.Tick(1);
         for (var i = 0; i < 10 && run.Game.Commands.Count == 0; i++) run.Tick(2);
         Assert.True(run.Controller.IsActive);
-        Assert.Equal(live ? 0 : 1, run.Game.Scans);
+        Assert.Equal(1, run.Game.Scans);
         Assert.NotEmpty(run.Game.Commands);
     }
 

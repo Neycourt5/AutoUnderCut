@@ -274,15 +274,13 @@ public sealed class BargainSweepTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public void ExistingRelistingStockDoesNotBlockShoppingWithOpenShelves(bool preferred, bool liveTour)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExistingRelistingStockDoesNotBlockShoppingWithOpenShelves(bool preferred)
     {
         using var run = BulkRoute(97, 25);
         run.Config.Current.EnableStockAutomation();
         run.Config.Current.ProcurementRules[0].PreferredStock = preferred;
-        run.Config.Current.LiveWorldStockHuntEnabled = liveTour;
         run.Config.Current.ShoppingTripMinimumGil = 1_000_000;
         run.Config.Current.ShoppingTripMinimumFreeSaleSlots = 10;
         // Eleven stacks for thirteen slots: however much is waiting, some of them would stay empty.
@@ -293,7 +291,7 @@ public sealed class BargainSweepTests
         Assert.Null(run.Controller.ShoppingWaitReason);
         run.Tick();
         Assert.True(run.Controller.IsActive);
-        Assert.Equal(liveTour ? 0 : 1, run.Game.Scans);
+        Assert.Equal(1, run.Game.Scans);
     }
 
     [Theory]

@@ -61,7 +61,7 @@ public sealed partial class ProcurementController
     {
         if (RuledOut(order, owned) is { } reason)
             return reason;
-        return HasRoomFor(order, 1, order.NetRoiPercent,
+        return WhyNoMore(order, 1, order.NetRoiPercent,
             (ulong)owned.Where(x => x.ItemId == order.ItemId && x.IsHighQuality == order.IsHighQuality).Sum(x => (long)x.Quantity));
     }
 
@@ -69,7 +69,7 @@ public sealed partial class ProcurementController
     /// Why no more of a line is bought at this margin, or null. How much of it may be held
     /// depends on how good the offer is, so what counts here is the price that is really asked.
     /// </summary>
-    private string? HasRoomFor(ProcurementOrder order, uint units, decimal marginPercent, ulong held)
+    private string? WhyNoMore(ProcurementOrder order, uint units, decimal marginPercent, ulong held)
     {
         var policy = PolicyFor(order);
         // An order whose rule is gone is turned down by the other checks.

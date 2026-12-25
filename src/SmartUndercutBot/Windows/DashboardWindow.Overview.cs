@@ -235,7 +235,7 @@ public sealed partial class DashboardWindow
         if (procurement.ShoppingWaitReason is { } wait)
             return Sentence(wait);
         if (procurement.StockedHuntAt is { } hunt && configuration.Current.AutomaticProcurementEnabled)
-            return $"Your bags can fill every sale slot, so deals are only looked for once an hour: next {Ui.Until(hunt, now)}.";
+            return $"Your bags can fill every sale slot, so deals are only looked for every {procurement.StockedDealHuntIntervalMinutes} minutes: next {Ui.Until(hunt, now)}.";
         var next = procurement.NextTrip;
         var when = procurement.Status.NextAutomaticScan is { } at
             ? $" Leaves {(at <= now ? "after the next check" : Ui.Until(at, now))}." : " Automatic shopping is off.";

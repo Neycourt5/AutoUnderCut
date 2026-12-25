@@ -481,7 +481,7 @@ public sealed class BagListingController : IBagListing, IDisposable
                 // keep was there before it.
                 if (ledger.TryGetPending(group.Key.ItemId, group.Key.IsHighQuality, out var waiting) && waiting is { IsBagStock: false })
                     reserve = Math.Min(reserve, waiting.ReserveQuantity);
-                var fullStacks = ResaleStockPolicy.IsCuratedConsumable(group.Key.ItemName) && buyRule?.Steady != true;
+                var fullStacks = ResaleStockPolicy.ListsWholeOnly(buyRule, group.Key.ItemName);
                 var key = (group.Key.ItemId, group.Key.IsHighQuality);
                 // The size its buyers take, raised until a listing is worth its slot. It has
                 // to be the final size here: the units that may go up follow from it.

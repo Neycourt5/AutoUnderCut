@@ -1037,7 +1037,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         var elsewhere = portfolioListings.Values.Where(x => x.RetainerId != activeId && x.ItemId == entry.ItemId).ToArray();
         var listings = here.Count(x => x.ItemId == entry.ItemId) + elsewhere.Length;
         var pastLimit = listings >= limit;
-        if (pastLimit && !(fillOnlyRun && entry.FillsEmptySlots && listings < BagListingPolicy.MostListingsToFillSlots))
+        if (pastLimit && !(fillOnlyRun && entry.MayPassLimit && listings < BagListingPolicy.MostListingsToFillSlots))
         {
             if (listingCapNoted.Add(entry.ItemId))
                 log.Add(AutomationLogLevel.Information,
