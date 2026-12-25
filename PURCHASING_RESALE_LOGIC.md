@@ -313,7 +313,16 @@ averaged in, and it is cleared when the last tracked unit is sold.
 - Gil that no listing explains is shown as that after three visits, and does not hide the sales
   after it. It happens when a city changes its fee and sales from before and after the change are
   found at the same visit, or when a listing goes up and sells between two visits.
-- Stock that is gone without a sale is shown as that, not as profit or loss.
+- Gil you took off a retainer before a check saw it is in your wallet. At the second count that
+  finds stock gone, the books compare wallet and retainer gil with the count before the stock went
+  missing, less their own purchases, travel and booked sales. A vanished listing is booked as sold
+  if it was already missing at the count before, its units are gone from the bags too and the
+  unexplained rise covers its price after the fee:
+  all of them with at most 5,000 gil short (less than the cheapest stack) and 10% over, or some of
+  them to the gil. Otherwise nothing is booked. Stock moved to a chest or saddlebag on the same
+  evening that gil of about its value came from elsewhere would pass as sold.
+- Stock that is gone without a sale is shown as that, not as profit or loss. A sale of it proven by
+  the next count after all takes the write-off back.
 - Unsold stock is shown at cost. What it might bring is a separate estimate at today's price.
 
 Cash figures (income, spent on stock) and profit are therefore different numbers. Most of what is

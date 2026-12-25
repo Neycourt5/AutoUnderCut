@@ -21,6 +21,11 @@ public enum SaleEvidence
     /// This is how sales made while the game was closed are recognised.
     /// </summary>
     RetainerGil = 1,
+    /// <summary>
+    /// A listing disappeared, its units are gone from the bags too, and the wallet rose by what
+    /// it was listed at. For gil taken off the retainers by hand.
+    /// </summary>
+    Wallet = 2,
 }
 
 /// <summary>Units still held from one acquisition. The oldest units are taken to sell first.</summary>
@@ -189,6 +194,28 @@ public sealed record RetainerState
     /// since. If it was more, nothing explains the rest so far, and this is what it held last.
     /// </summary>
     public long? SeenGil { get; set; }
+    /// <summary>What it held at the last look, less what was collected since. Null in older files.</summary>
+    public uint? Gil { get; set; }
+}
+
+/// <summary>The gil of the character and its retainers when all stock was last counted.</summary>
+public sealed record MoneyLook
+{
+    public DateTimeOffset At { get; set; }
+    public long Money { get; set; }
+    /// <summary>What the books themselves moved since: sales booked, less purchases and travel.</summary>
+    public long Explained { get; set; }
+    /// <summary>What had come in unexplained since the look before this one.</summary>
+    public long Rise { get; set; }
+    public List<ulong> Retainers { get; set; } = [];
+}
+
+/// <summary>Stock the last count wrote off, kept until the next one in case its sale is proven.</summary>
+public sealed record WriteOff
+{
+    public DateTimeOffset At { get; set; }
+    public string Day { get; set; } = string.Empty;
+    public List<CostLot> Lots { get; set; } = [];
 }
 
 /// <summary>A sale message whose stack has not been seen to be gone yet.</summary>
@@ -221,6 +248,8 @@ public sealed class TradeLedgerData
     public Dictionary<ulong, SellerFeeReading> RetainerFees { get; set; } = [];
     public Dictionary<uint, SellerFeeReading> TownFees { get; set; } = [];
     public Dictionary<string, long> HoldingGaps { get; set; } = [];
+    public List<MoneyLook> Looks { get; set; } = [];
+    public WriteOff? LastWriteOff { get; set; }
     public DateTimeOffset? LastPassAt { get; set; }
     public int LastOccupiedSlots { get; set; }
     public long NextTripId { get; set; } = 1;

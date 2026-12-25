@@ -11,14 +11,15 @@ namespace SmartUndercutBot.Core.Services;
 /// <list type="bullet">
 /// <item>Profit is claimed only on units whose cost is on record. Everything else that
 /// sold is reported as income of unknown cost.</item>
-/// <item>A sale needs proof: the game's own message, or a vanished listing whose exact
-/// proceeds turned up in its retainer's gil. Nothing is inferred from a missing slot.</item>
+/// <item>A sale needs proof: the game's own message, a vanished listing whose exact proceeds
+/// turned up in its retainer's gil, or stock that is gone and was paid into the wallet.
+/// Nothing is inferred from a missing slot.</item>
 /// <item>Stock that disappears without a sale is written off visibly, not quietly
 /// turned into profit or loss.</item>
 /// </list>
 /// Everything here is bookkeeping. It never decides to buy or sell anything.
 /// </summary>
-public sealed class TradeLedger
+public sealed partial class TradeLedger
 {
     /// <summary>How long individual sales are kept. Day totals are kept far longer.</summary>
     public static readonly TimeSpan SaleLife = TimeSpan.FromDays(35);
@@ -47,6 +48,7 @@ public sealed class TradeLedger
     public TradeLedger(TradeLedgerData? saved = null, TimeZoneInfo? localTime = null)
     {
         data = saved ?? new();
+        data.Looks ??= [];
         this.localTime = localTime ?? TimeZoneInfo.Local;
     }
 
@@ -74,6 +76,7 @@ public sealed class TradeLedger
             day.Purchases++;
             day.UnitsBought += units;
             day.Spent += cost;
+            Explain(-(long)cost);
             if (Trip(tripId) is { } trip)
             {
                 trip.Purchases++;
@@ -94,28 +97,51 @@ public sealed class TradeLedger
     /// purchase in the middle of a count looks exactly like missing or extra stock.
     /// </summary>
     /// <param name="savedCosts">Average unit cost and the units it covers, by item.</param>
+    /// <param name="wallet">The character's own gil, or zero when it cannot be read.</param>
+    /// <param name="paid">Receives the sales the wallet proved.</param>
     /// <returns>Units written off because they left without a recorded sale.</returns>
     public long Reconcile(IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), HeldStock> held, DateTimeOffset now,
-        IReadOnlyDictionary<uint, (uint UnitCost, uint Units)>? savedCosts = null)
+        IReadOnlyDictionary<uint, (uint UnitCost, uint Units)>? savedCosts = null, uint wallet = 0,
+        List<LedgerSale>? paid = null)
     {
         ArgumentNullException.ThrowIfNull(held);
         lock (sync)
         {
+            var money = CountMoney(wallet);
             if (!data.Opened)
             {
                 Open(held, now, savedCosts);
+                RememberMoney(money, now);
                 return 0;
             }
+            data.LastWriteOff = null;
             var writtenOff = 0L;
             var tracked = data.Lots.GroupBy(x => (x.ItemId, x.IsHighQuality))
                 .ToDictionary(x => x.Key, x => x.Sum(y => (long)y.Units));
+            // What is about to be written off may have been sold, and paid into the wallet.
+            var missing = tracked.Keys.Select(key => (key, Units: Math.Min(
+                    tracked[key] - (held.GetValueOrDefault(key)?.Units ?? 0), -data.HoldingGaps.GetValueOrDefault(GapKey(key)))))
+                .Where(x => x.Units > 0).ToDictionary(x => x.key, x => x.Units);
+            var sold = money is var (total, retainers)
+                ? ProveFromMoney(missing, Rises(total, retainers, now), retainers, now)
+                : [];
+            paid?.AddRange(sold);
+            foreach (var line in sold.GroupBy(x => (x.ItemId, x.IsHighQuality)))
+            {
+                var units = line.Sum(x => (long)x.Quantity);
+                tracked[line.Key] -= units;
+                data.HoldingGaps[GapKey(line.Key)] += units;
+            }
             foreach (var key in tracked.Keys.Union(held.Keys).ToArray())
             {
                 var gap = (held.GetValueOrDefault(key)?.Units ?? 0) - tracked.GetValueOrDefault(key);
                 var name = GapKey(key);
                 var before = data.HoldingGaps.GetValueOrDefault(name);
                 if (gap == before && gap == 0)
+                {
+                    data.HoldingGaps.Remove(name);
                     continue;
+                }
                 var confirmed = Math.Sign(gap) == Math.Sign(before) ? Math.Sign(gap) * Math.Min(Math.Abs(gap), Math.Abs(before)) : 0;
                 if (confirmed > 0)
                     data.Lots.Add(UnknownLot(key, held[key].ItemName, (uint)Math.Min(uint.MaxValue, confirmed), now));
@@ -125,6 +151,7 @@ public sealed class TradeLedger
                     var day = Day(now);
                     day.UnitsGone += (ulong)taken.Sum(x => (long)x.Units);
                     day.CostGone += taken.Aggregate(0UL, (sum, x) => sum + x.Cost);
+                    (data.LastWriteOff ??= new() { At = now, Day = DayKey(DateOf(now)) }).Lots.AddRange(taken);
                     writtenOff += -confirmed;
                 }
                 if (gap - confirmed == 0)
@@ -133,6 +160,7 @@ public sealed class TradeLedger
                     data.HoldingGaps[name] = gap - confirmed;
                 Changed(now);
             }
+            RememberMoney(money, now);
             return writtenOff;
         }
     }
@@ -196,8 +224,11 @@ public sealed class TradeLedger
             return null;
         lock (sync)
         {
+            // A sale the wallet proved may have assumed an older fee, so any rate on its price is it.
             var known = data.Sales.FindLastIndex(x => !x.MessageSeen && x.ItemId == sale.ItemId &&
-                x.IsHighQuality == sale.IsHighQuality && x.Quantity == sale.Quantity && x.GilAfterFees == sale.GilAfterFees &&
+                x.IsHighQuality == sale.IsHighQuality && x.Quantity == sale.Quantity &&
+                (x.GilAfterFees == sale.GilAfterFees || x.Evidence == SaleEvidence.Wallet &&
+                    SaleReconciler.FeeFor(x.AskingUnitPrice, x.Quantity, sale.GilAfterFees) is not null) &&
                 (sale.At - x.At).Duration() <= LateMessageWindow);
             if (known >= 0)
             {
@@ -259,7 +290,7 @@ public sealed class TradeLedger
             {
                 data.Retainers[retainerId] = new()
                 {
-                    At = now, TownId = townId, ExplainedGil = gil,
+                    At = now, TownId = townId, ExplainedGil = gil, Gil = gil,
                     Listings = current.Select(x => x with { AgeKnown = false }).ToList(),
                 };
                 Changed(now);
@@ -358,12 +389,14 @@ public sealed class TradeLedger
                 {
                     unexplained = (ulong)residual;
                     Day(now).UnexplainedIncome += unexplained;
+                    Explain((long)unexplained);
                 }
                 state.ExplainedGil = gil;
                 state.SeenGil = null;
                 state.UnsettledVisits = 0;
             }
             state.At = now;
+            state.Gil = gil;
             Changed(now);
             return new(found, confirmed, fee, unexplained, withdrawn);
         }
@@ -379,6 +412,8 @@ public sealed class TradeLedger
             if (data.Retainers.TryGetValue(retainerId, out var state))
             {
                 state.ExplainedGil -= amount;
+                if (state.Gil is { } held)
+                    state.Gil = held - Math.Min(held, amount);
                 if (state.SeenGil is { } seen)
                     state.SeenGil = Math.Max(0, seen - amount);
             }
@@ -530,6 +565,8 @@ public sealed class TradeLedger
         ulong gilAfterFees, SaleEvidence evidence, TrackedListing? listing, decimal? fee, DateTimeOffset soldAround,
         bool messageSeen = true)
     {
+        UndoWriteOff(listing);
+        Explain((long)gilAfterFees);
         var parts = Take(itemId, highQuality, quantity);
         var costed = parts.Where(x => x.Source != CostSource.Unknown).ToArray();
         var planned = parts.Where(x => x.ExpectedUnitPrice > 0).ToArray();
@@ -708,6 +745,7 @@ public sealed class TradeLedger
             day.Trips++;
             day.TripMinutes += (decimal)(now - trip.StartedAt).TotalMinutes;
             day.TripOtherGil += otherGil;
+            Explain(-(long)otherGil);
             Changed(now);
         }
     }
@@ -882,6 +920,8 @@ public sealed class TradeLedger
                 OpenMessages = [.. data.OpenMessages],
                 RetainerFees = new(data.RetainerFees), TownFees = new(data.TownFees),
                 HoldingGaps = new(data.HoldingGaps),
+                Looks = data.Looks.Select(x => x with { Retainers = [.. x.Retainers] }).ToList(),
+                LastWriteOff = data.LastWriteOff is { } off ? off with { Lots = off.Lots.Select(x => x with { }).ToList() } : null,
                 LastPassAt = data.LastPassAt, LastOccupiedSlots = data.LastOccupiedSlots, NextTripId = data.NextTripId,
             };
     }

@@ -39,6 +39,39 @@ public sealed class TradeLedgerFeedTests : IDisposable
     }
 
     [Fact]
+    public void StockSoldWhileAwayWithTheGilTakenByHandIsBookedFromTheWallet()
+    {
+        using var run = Stocked();
+        run.Game.PlayerWallet = 50_000;
+        // What the plugin does after a full check.
+        run.Bot.AllRetainersChecked += (listings, wallet) => run.Books!.PassCompleted(listings,
+            run.Game.Listings.GroupBy(x => (x.ItemId, x.IsHighQuality))
+                .ToDictionary(x => x.Key, x => new HeldStock("Popoto Potage", x.Sum(y => (long)y.Quantity))),
+            new Dictionary<uint, (uint, uint)>(), wallet);
+        run.Books!.TownFeesQuoted(new Dictionary<uint, decimal> { [1] = 5m }, null);
+        run.Game.RetainerTowns[1] = 1;
+        run.Bot.StartNow();
+        run.CompletePass();
+        run.Tick(600);
+        run.CompletePass();
+
+        // One stack sells overnight and the player takes all the gil off the retainer.
+        run.Game.Listings.RemoveAt(0);
+        run.Game.PlayerWallet += 1_000 + (uint)SaleReconciler.Proceeds(5_300, 99, 5m) - 600;
+        run.Game.RetainerWallets[1] = 0;
+        run.Tick(8 * 3_600);
+        run.CompletePass();
+        Assert.Empty(run.Books.Books.SalesSince(run.Now.AddDays(-1)));
+        run.Tick(600);
+        run.CompletePass();
+
+        var sale = Assert.Single(run.Books.Books.SalesSince(run.Now.AddDays(-1)));
+        Assert.Equal((SaleEvidence.Wallet, 99u, 498_465UL), (sale.Evidence, sale.Quantity, sale.GilAfterFees));
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("SOLD WHILE AWAY Popoto Potage HQ x99 for") && x.Contains("your gil rose"));
+        Assert.DoesNotContain(run.Log.Messages, x => x.Contains("left without a recorded sale"));
+    }
+
+    [Fact]
     public void ASlotRefilledInTheSameVisitDoesNotHideTheSale()
     {
         using var run = Stocked();
