@@ -126,6 +126,30 @@ public sealed class StockBalanceTests
     }
 
     [Theory]
+    // The player saves up for ten million, with popcorn in the bags for whatever sells.
+    [InlineData(3.7, 1, 3_600_000, 10_000_000, true)]
+    // Empty bags and twelve open slots, and sixty of sixty with nothing to follow: nobody saves up with an empty shop.
+    [InlineData(0, 12, 1_200_000, 1_000_000, false)]
+    [InlineData(0, 0, 4_000_000, 1_000_000, false)]
+    [InlineData(0, 12, 600_000, 1_000_000, true)]
+    public void MoreGilThanUsualIsOnlySavedUpWhileThereIsStockToSell(double popcornDays, int open, int gil, int needed, bool waits)
+    {
+        using var run = December24((decimal)popcornDays, potionDays: 0m, gil: (uint)gil, open: open,
+            offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, 20)]);
+        Schedule(run);
+        run.Config.Current.ShoppingTripMinimumGil = 10_000_000;
+        Assert.Equal(((uint)needed, waits), (run.Controller.TripMinimumGil, run.Controller.HoldingForGil));
+        Assert.Equal(waits, run.Controller.ShoppingWaitReason?.Contains($"of the {needed:N0} gil") == true);
+        for (var i = 0; i < 2 * 60 * 6 && run.Game.Bought.Count == 0; i++) run.Tick(10);
+        Assert.Equal(waits, run.Game.Bought.Count == 0);
+        // The number itself is the player's.
+        Assert.Equal(10_000_000u, run.Config.Current.ShoppingTripMinimumGil);
+
+        run.Config.Current.ShoppingTripMinimumGil = 300_000;
+        Assert.Equal(300_000u, run.Controller.TripMinimumGil);
+    }
+
+    [Theory]
     [InlineData(1)]
     [InlineData(3)]
     [InlineData(13)]

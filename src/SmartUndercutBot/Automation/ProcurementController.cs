@@ -370,7 +370,18 @@ public sealed partial class ProcurementController : IDisposable
     /// route waits for a war chest. Measured on what the trip could actually spend,
     /// not the raw wallet, so the travel reserve and buffer cap still apply.
     /// </summary>
-    public bool HoldingForGil => ShoppingBudget < configuration.Current.ShoppingTripMinimumGil;
+    public bool HoldingForGil => ShoppingBudget < TripMinimumGil;
+
+    /// <summary>The most a trip waits for while there is not enough stock to live on.</summary>
+    private const uint MostToSaveUpWithoutStock = 1_000_000;
+
+    /// <summary>
+    /// The least gil the next trip leaves with. A player who asks for more than usual saves up for
+    /// good deals, and those can wait while the bags keep the shelves full. Without stock they
+    /// cannot: there is nothing left to sell, so the gil would never come together.
+    /// </summary>
+    public uint TripMinimumGil => configuration.Current.ShoppingTripMinimumGil is var chosen &&
+        (chosen <= MostToSaveUpWithoutStock || HasAmpleResaleStock) ? chosen : MostToSaveUpWithoutStock;
 
     public string? ShoppingWaitReason => configuration.SaveProblem is not null
         ? "waiting until the settings file can be written, because every purchase is noted there first"
@@ -386,7 +397,7 @@ public sealed partial class ProcurementController : IDisposable
             ? $"holding for {configuration.Current.ShoppingTripMinimumFreeSaleSlots} free sale slots " +
               $"({FreeSaleSlots} open); undercutting continues until stock sells"
         : HoldingForGil
-            ? $"saving up: {ShoppingBudget:N0} of the {configuration.Current.ShoppingTripMinimumGil:N0} gil a trip needs; prices are still checked"
+            ? $"saving up: {ShoppingBudget:N0} of the {TripMinimumGil:N0} gil a trip needs; prices are still checked"
         // Asked on every frame while gil is at hand, so the bags are only counted where it matters.
         : !configuration.Current.ContinueShoppingWhenStocked && AvailablePurchaseSlots() == 0
             ? "the fixed spare-stock target is reached"
@@ -3014,7 +3025,7 @@ public sealed partial class ProcurementController : IDisposable
     /// having less than that right now says nothing about it.
     /// </summary>
     public decimal SteadyGilForATrip => SteadyGoodsPolicy.GilLeft(
-        Math.Max(SpendableGil(newTrip: true), configuration.Current.ShoppingTripMinimumGil), configuration.Current.PortfolioGates);
+        Math.Max(SpendableGil(newTrip: true), TripMinimumGil), configuration.Current.PortfolioGates);
 
     private uint NonPreferredSpendableGil(bool newTrip = false)
     {
