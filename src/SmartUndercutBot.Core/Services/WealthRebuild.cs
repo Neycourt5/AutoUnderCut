@@ -78,10 +78,13 @@ public static class WealthRebuild
                 .OrderByDescending(x => x.Unexplained).ThenByDescending(x => x.Index).FirstOrDefault();
             if (best.Index == 0)
                 continue;
+            result[best.Index] += day.CostGone;
             // Units of unknown cost were written off at nothing. What came in beyond the margin of
             // that day's sales was paid for them, and like in a sale they count at what they brought.
-            var margin = day.CostOfSales > 0 ? (decimal)day.CostedRevenue / day.CostOfSales : 1m;
-            result[best.Index] += day.CostGone + Math.Max(0m, best.Unexplained - day.CostGone * margin);
+            // Never more than so many units brought that day: other income of the player is not theirs.
+            if (day is { UnitsSold: > 0, CostOfSales: > 0 })
+                result[best.Index] += Math.Max(0m, Math.Min(best.Unexplained, (decimal)day.Revenue * day.UnitsGone / day.UnitsSold) -
+                    (decimal)day.CostGone * day.CostedRevenue / day.CostOfSales);
         }
         return result;
     }

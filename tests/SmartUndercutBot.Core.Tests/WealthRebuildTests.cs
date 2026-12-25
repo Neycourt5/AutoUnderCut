@@ -70,15 +70,22 @@ public sealed class WealthRebuildTests
         var books = Books([Sale(1, 100_000, 80_000)]);
         ulong?[] After(ulong gone) => [571_578ul + 14_000_000 + gone + 80_000, 671_578ul + 14_000_000 + gone, 16_387_944, 16_387_944];
         WealthSample[] points = [Point(0, 571_578), Point(2, 671_578), Point(6, 2_387_944), Point(7, 2_387_944, 14_000_000)];
+        DayRecord Day(ulong unitsGone, ulong costGone, ulong costedRevenue) => new()
+        {
+            UnitsGone = unitsGone, CostGone = costGone, UnitsSold = 2_000, Revenue = 7_000_000, CostedRevenue = costedRevenue, CostOfSales = 4_000_000,
+        };
         // At the margin of that day's sales the 848,384 brought all of the 1,716,366.
-        books.Days["2026-12-23"] = new() { CostGone = 848_384, CostedRevenue = 210, CostOfSales = 100 };
+        books.Days["2026-12-23"] = Day(773, 848_384, 8_400_000);
         Assert.Equal(After(848_384), Fill(books, points));
         // At half that margin they brought 1,272,576. The rest was paid for stock nobody knows the cost of.
-        books.Days["2026-12-23"] = new() { CostGone = 848_384, CostedRevenue = 150, CostOfSales = 100 };
+        books.Days["2026-12-23"] = Day(773, 848_384, 6_000_000);
         Assert.Equal(After(848_384 + 443_790), Fill(books, points));
-        // With no sales to go by, no gain is made up.
-        books.Days["2026-12-23"] = new() { CostGone = 848_384 };
-        Assert.Equal(After(1_716_366), Fill(books, points));
+        // One potion was drunk, and the gil came from somewhere else: a unit brought 3,500 that day, not a million.
+        books.Days["2026-12-23"] = Day(1, 1_000, 6_000_000);
+        Assert.Equal(After(1_000 + 2_000), Fill(books, points));
+        // With no sales to go by, nothing is made up.
+        books.Days["2026-12-23"] = new() { UnitsGone = 773, CostGone = 848_384 };
+        Assert.Equal(After(848_384), Fill(books, points));
     }
 
     [Fact]
