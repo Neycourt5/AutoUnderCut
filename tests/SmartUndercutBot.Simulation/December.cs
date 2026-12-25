@@ -9,8 +9,8 @@ namespace SmartUndercutBot.Simulation;
 /// </param>
 /// <param name="Lots">Units in each.</param>
 /// <param name="Hours">
-/// How long one stays up on average: the lots that stood there at one moment against the lots sold
-/// in a day, with one lot that stays as long as usual counted in. Usual is what 109 markets showed.
+/// How long one worth buying stays up on average: the lots that stood there at one moment against the
+/// lots sold in a day, with one lot that stays as long as usual counted in. Usual is what 109 markets showed.
 /// </param>
 /// <param name="Lately">Their prices in the last two days alone, for popcorn and nachos, whose home price hardly moved.</param>
 public sealed record Supply(double LotsPerDay, double Opening, double[]? Shares, SizeMix Lots, double Hours = Supply.UsualHours, double[]? Lately = null)
@@ -28,6 +28,17 @@ public sealed record Supply(double LotsPerDay, double Opening, double[]? Shares,
             k++;
         return shares[k - 1] + (shares[k] - shares[k - 1]) * (part - Places[k - 1]) / (Places[k] - Places[k - 1]);
     }
+
+    // The better a lot, the sooner it is gone. On the 68 boards of these lines stood a fifth as many of the
+    // cheapest 3 in a hundred as if every lot stayed alike, half as many of the next 7, and more of the dear half.
+    private static readonly (double To, double Stay)[] StayByPlace = [(.03, .18), (.10, .54), (.25, .78), (.50, .87), (1, 1.49)];
+
+    /// <summary>How long a lot this far along the prices stays up, against the average of all of them.</summary>
+    public static double Stays(double part) => StayByPlace.First(x => part <= x.To).Stay;
+
+    /// <summary>The same for the lots worth buying (a margin of 20%), which <see cref="Hours"/> is about.</summary>
+    public static double StaysWhenCheap(Func<double, double> priceAt) => Enumerable.Range(0, 1_000).Select(x => (x + .5) / 1_000)
+        .TakeWhile((x, k) => k < 100 || priceAt(x) <= 1 / 1.26).Average(Stays);
 
     /// <summary>Units a day at or under a part of the home price, at the opening.</summary>
     public double UnitsUnder(double share) => LotsPerDay * Opening * Lots.Mean *

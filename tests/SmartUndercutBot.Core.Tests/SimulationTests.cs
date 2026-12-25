@@ -160,6 +160,17 @@ public sealed class SimulationTests
     }
 
     [Fact]
+    public void AVeryCheapLotIsGoneSoonerThanAnOrdinaryOne()
+    {
+        // On the real boards stood a fifth as many of the cheapest lots as if every lot stayed alike.
+        var popcorn = December.Lines.Where(x => x.Name.Contains("Popcorn", StringComparison.Ordinal)).ToArray();
+        var lots = Enumerable.Range(1, 20).Select(seed => new World(Named("snapshot", 1), popcorn, (ulong)seed))
+            .SelectMany(world => world.AllOffers().Where(x => World.IsEuropean(x.World)).Select(x => x.Offer)).OrderBy(x => x.Price).ToArray();
+        double Stay(IEnumerable<Offer> some) => some.Average(x => x.Vanishes - x.Appears);
+        Assert.InRange(Stay(lots.Take(lots.Length / 50)) / Stay(lots.Skip(lots.Length / 4).Take(lots.Length / 4)), .1, .5);
+    }
+
+    [Fact]
     public void TheMarketsOfDecemberOpenAtThePricesThePlayerSaw()
     {
         // The home price is not left to chance until the trader starts: popcorn as it was, Mind a sixth under its price of the days before.

@@ -406,6 +406,7 @@ internal sealed class World
             Stacks(i, near, region: 0, scenario.CheapLots, price, found, ref number);
         if (line.Europe is { } far && scenario.Europe > 0)
             Stacks(i, far, region: 1, scenario.CheapLots * scenario.Europe, price, found, ref number);
+        var worth = Supply.StaysWhenCheap(UsualShare);
         for (var s = 0; s < Steps && line.America is null; s++)
         {
             var arrivals = Luck.Poisson(Luck.Key(seed, 30, i, s), line.CheapLotsPerDay * scenario.CheapLots / StepsPerDay);
@@ -417,9 +418,10 @@ internal sealed class World
                 // Nine tenths of the usual price is common, half of it is rare.
                 // Slow goods are often cheaper than that elsewhere. They are kept to it all the
                 // same: it gives the margin that buying them came to on real sales.
-                var share = UsualShare(Luck.Uniform(Luck.Mix(key ^ 2)));
+                var part = Luck.Uniform(Luck.Mix(key ^ 2));
+                var share = UsualShare(part);
                 var at = (s + Luck.Uniform(Luck.Mix(key ^ 3))) * StepMinutes;
-                var life = Life(key);
+                var life = Life(key) * (scenario.Europe > 0 ? Supply.Stays(part) / worth : 1);
                 found[world].Add(new(((long)i << 32) + ++number, (uint)Math.Max(1, Math.Round(price[s] * share)),
                     (uint)mix.Draw(Luck.Uniform(Luck.Mix(key ^ 6))), at, at + life * scenario.LotLife));
             }
@@ -486,6 +488,10 @@ internal sealed class World
         var sellers = Lines[i].Consumable || Lines[i].Name.StartsWith("Wide Spectrum", StringComparison.Ordinal) ? SellersPiles : SellersFew;
         var perStep = supply.LotsPerDay * often / sellers.Mean / StepsPerDay;
         var changes = worlds.Select(x => Luck.Uniform(Luck.Key(seed, 70, i, x))).ToArray();
+        // Hours is about the lots worth buying: with these a lot at each price stays as long as it should beside them.
+        static double PriceAt(double[]? shares, double part) => shares is null ? UsualShare(part) : Supply.Along(shares, part);
+        var hours = supply.Hours / Supply.StaysWhenCheap(x => PriceAt(supply.Shares, x));
+        var hoursLately = supply.Hours / Supply.StaysWhenCheap(x => PriceAt(supply.Lately ?? supply.Shares, x));
         for (var s = 0; s < Steps; s++)
         {
             var day = s / (double)StepsPerDay;
@@ -500,21 +506,22 @@ internal sealed class World
                     parts[w] = Math.Exp(Favour * Luck.Normal(Lasting(60, i, worlds[w], day)));
                 var picked = Pick(parts, Luck.Uniform(Luck.Mix(key ^ 1)));
                 var world = worlds[picked];
-                var shares = supply.Lately is { } lately && changes[picked] < asBefore ? lately : supply.Shares;
+                var lately = changes[picked] < asBefore;
+                var shares = lately ? supply.Lately ?? supply.Shares : supply.Shares;
                 // Nine in ten ask what the others on that world ask. The very cheapest are among those who
                 // do not: 175 piles of popcorn like that stood on 145 worlds and days, and not on a few.
                 var like = Luck.Uniform(Luck.Mix(key ^ 3));
                 var mood = Luck.Uniform(Luck.Mix(key ^ 2)) >= Alone ? Giveaways + (1 - Giveaways) * Luck.Uniform(Lasting(61, i, world, day))
                     : like < Giveaways / Alone ? like * Alone : Giveaways + (1 - Giveaways) * (like - Giveaways / Alone) / (1 - Giveaways / Alone);
-                var asked = (uint)Math.Max(1, Math.Round(price[s] * (shares is null ? UsualShare(mood) : Supply.Along(shares, mood))));
+                var asked = (uint)Math.Max(1, Math.Round(price[s] * PriceAt(shares, mood)));
                 var at = (s + Luck.Uniform(Luck.Mix(key ^ 7))) * StepMinutes;
                 var count = sellers.Draw(Luck.Uniform(Luck.Mix(key ^ 8)));
                 var size = mix.Draw(Luck.Uniform(Luck.Mix(key ^ 9)));
                 // The pile stands whole until buyers get to it and then goes lot by lot. The large ones are
                 // found the sooner for it, so that a lot stays up as long as it should on average.
-                var longer = supply.Hours / Supply.UsualHours * scenario.LotLife;
-                var gone = at + Life(key) * longer * (1 - NextOfPile * (count - 1) / 2);
-                for (var k = 0; k < count; k++, gone += NextOfPile * supply.Hours * 60 * scenario.LotLife)
+                var stays = (lately ? hoursLately : hours) * Supply.Stays(mood) * scenario.LotLife;
+                var gone = at + Life(key) * stays / Supply.UsualHours * (1 - NextOfPile * (count - 1) / 2);
+                for (var k = 0; k < count; k++, gone += NextOfPile * stays * 60)
                 {
                     var own = Luck.Key(seed, 65, (long)key, k);
                     found[world].Add(new(((long)i << 32) + ++number, asked,
