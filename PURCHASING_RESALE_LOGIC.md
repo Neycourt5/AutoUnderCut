@@ -119,7 +119,7 @@ days of what **your own listings** sell: units sold at home a day, times your sh
 |---|--:|--:|
 | Careful | 1 day | 15 points |
 | Balanced | 1.5 days | 10 points |
-| Eager | 3 days | 5 points |
+| Eager | 2 days | 8 points |
 
 | Tier | What belongs to it | Weight in the ranking | Limit |
 |---|---|--:|---|
