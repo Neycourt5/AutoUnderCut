@@ -44,6 +44,11 @@ public sealed record MoneyPlacement(
 {
     public ulong Gil => Wallet + RetainerGil;
     public ulong StockCost => ListedCost + BagCost;
+    /// <summary>
+    /// Net worth: gil, stock at what it cost, and stock of unknown cost at today's price. Buying does
+    /// not change it and a sale moves it by what it earned.
+    /// </summary>
+    public ulong Worth => Gil + StockCost + WorthOfUnknownCost;
     /// <summary>The share of the trading money that is working as stock.</summary>
     public decimal? WorkingPercent => Gil + StockCost == 0 ? null : StockCost * 100m / (Gil + StockCost);
 }

@@ -83,6 +83,8 @@ public sealed class StockOverviewTests
         Assert.Equal(380_000UL + 95_000, money.StockWorth);
         Assert.Equal(180_000, money.Unrealized);
         Assert.Equal(95_000UL, money.WorthOfUnknownCost);
+        // Net worth takes the potions at their cost and the food, which nobody knows the cost of, at today's price.
+        Assert.Equal(800_000UL + 200_000 + 95_000, money.Worth);
         Assert.Null(StockOverview.Place(0, 0, []).WorkingPercent);
     }
 

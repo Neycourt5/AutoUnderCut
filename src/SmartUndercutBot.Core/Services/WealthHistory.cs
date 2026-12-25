@@ -1,8 +1,20 @@
+using System.Text.Json.Serialization;
 using SmartUndercutBot.Core.Models;
 
 namespace SmartUndercutBot.Core.Services;
 
-public sealed record WealthSample(DateTimeOffset At, ulong Gil, ulong ListedNet, ulong Total, ulong BagNet = 0);
+/// <param name="Total">Gil and everything held for trade at today's prices, after fees.</param>
+/// <param name="StockCost">What that stock had cost; the part nobody knows the cost of counts at today's price. Null for a point saved
+/// before this was recorded.</param>
+public sealed record WealthSample(DateTimeOffset At, ulong Gil, ulong ListedNet, ulong Total, ulong BagNet = 0, ulong? StockCost = null)
+{
+    /// <summary>
+    /// Gil plus what the stock had cost. Buying leaves it as it is, because gil only turns into stock,
+    /// and a sale moves it by what it earned. The total at today's prices would rise with every purchase.
+    /// </summary>
+    [JsonIgnore]
+    public ulong? Worth => StockCost is { } cost ? Gil + cost : null;
+}
 
 /// <summary>
 /// A thinned time series of account wealth, recorded from completed retainer
@@ -51,23 +63,6 @@ public sealed class WealthHistory
         samples.Add(sample);
         Thin();
         return true;
-    }
-
-    /// <summary>Samples inside the window, oldest first. A zero or negative window returns everything.</summary>
-    public IReadOnlyList<WealthSample> Within(TimeSpan window, DateTimeOffset now) =>
-        window <= TimeSpan.Zero
-            ? samples.ToArray()
-            : samples.Where(x => x.At >= now - window).ToArray();
-
-    /// <summary>Change between the first and last sample of a window, or null when there is nothing to compare.</summary>
-    public (long Change, TimeSpan Span)? ChangeOver(TimeSpan window, DateTimeOffset now)
-    {
-        var range = Within(window, now);
-        if (range.Count < 2)
-            return null;
-        var first = range[0];
-        var last = range[^1];
-        return ((long)last.Total - (long)first.Total, last.At - first.At);
     }
 
     public static WealthSample? FromValuation(PortfolioValuation valuation, DateTimeOffset at)

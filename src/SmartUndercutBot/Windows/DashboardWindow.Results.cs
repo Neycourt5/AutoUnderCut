@@ -159,37 +159,17 @@ public sealed partial class DashboardWindow
 
     // ---- Wealth ---------------------------------------------------------------
 
-    private static readonly (string Label, TimeSpan Window)[] WealthRanges =
-    [
-        ("24 hours", TimeSpan.FromHours(24)),
-        ("7 days", TimeSpan.FromDays(7)),
-        ("30 days", TimeSpan.FromDays(30)),
-        ("Everything", TimeSpan.Zero),
-    ];
-
-    private static readonly string[] WealthRangeNames = WealthRanges.Select(x => x.Label).ToArray();
-    private int wealthRange = 1;
-
     private void DrawWealth()
     {
-        ImGui.SetNextItemWidth(140 * Ui.Scale);
-        ImGui.Combo("Range", ref wealthRange, WealthRangeNames, WealthRangeNames.Length);
-        Ui.Help("Gil plus everything held for trade at today's prices, after fees. It rises and falls with the market, so a change is not the same as " +
-            "gil earned: that is on the Overview and under Days.");
+        Ui.Switch(WorthRangeNames, ref worthRange);
+        Ui.Help(WorthMeaning + " The gray line is the same with your stock at that day's prices: it rises as soon as you buy, before anything has sold.");
         ImGui.SameLine();
         ImGui.BeginDisabled(!ImGui.GetIO().KeyCtrl);
         if (ImGui.SmallButton("Clear"))
             wealthHistory.Clear();
         ImGui.EndDisabled();
         Ui.Tip("Hold Ctrl and click to throw this graph's points away and start again. The trade books are not touched.");
-
-        var samples = wealthHistory.History.Within(WealthRanges[wealthRange].Window, now);
-        if (samples.Count == 0)
-            Ui.Wrapped(wealthHistory.History.Samples.Count == 0
-                ? "The first point is saved after a complete retainer check."
-                : "No points in this range.", Ui.Muted);
-        else
-            DrawWealthLine(samples);
+        DrawWorth("##wealth", 200 * Ui.Scale, atPrices: true);
 
         var portfolio = Numbers.Portfolio;
         Ui.Heading("How the estimate is made up");
@@ -217,67 +197,5 @@ public sealed partial class DashboardWindow
             ImGui.TableNextColumn();
             Ui.Figure(Ui.Gil(value));
         }
-    }
-
-    private void DrawWealthLine(IReadOnlyList<WealthSample> samples)
-    {
-        var lowest = samples.Min(x => x.Total);
-        var highest = samples.Max(x => x.Total);
-        var scale = Ui.Scale;
-        var font = ImGui.GetTextLineHeight();
-        var size = new Vector2(Math.Max(160 * scale, ImGui.GetContentRegionAvail().X), 170 * scale);
-        var origin = ImGui.GetCursorScreenPos();
-        ImGui.InvisibleButton("##wealth", size);
-        var hovered = ImGui.IsItemHovered();
-        var draw = ImGui.GetWindowDrawList();
-        var axis = Math.Max(ImGui.CalcTextSize(Ui.Short((long)highest)).X, ImGui.CalcTextSize(Ui.Short((long)lowest)).X) + 8 * scale;
-        var start = origin + new Vector2(axis, font / 2);
-        var room = size - new Vector2(axis + 6 * scale, font * 2.2f);
-        // Real times, not equal steps: a gap between two sessions has to look like one.
-        var seconds = (samples[^1].At - samples[0].At).TotalSeconds;
-        var range = Math.Max((double)(highest - lowest), 1);
-        Vector2 At(WealthSample sample) => start + new Vector2(
-            (float)(seconds > 0 ? (sample.At - samples[0].At).TotalSeconds / seconds : 0.5) * room.X,
-            (float)(1 - (sample.Total - (double)lowest) / range) * room.Y);
-
-        foreach (var (value, y) in new[] { (highest, start.Y), (lowest, start.Y + room.Y) })
-        {
-            draw.AddLine(new(start.X, y), new(start.X + room.X, y), ImGui.GetColorU32(Ui.Line), scale);
-            var label = Ui.Short((long)value);
-            ImGui.AddText(draw, new(start.X - 8 * scale - ImGui.CalcTextSize(label).X, y - font / 2), ImGui.GetColorU32(Ui.Muted), label);
-            if (highest == lowest)
-                break;
-        }
-        var from = Ui.When(samples[0].At);
-        var to = Ui.When(samples[^1].At);
-        ImGui.AddText(draw, new(start.X, origin.Y + size.Y - font), ImGui.GetColorU32(Ui.Muted), from);
-        if (samples.Count > 1)
-            ImGui.AddText(draw, new(start.X + room.X - ImGui.CalcTextSize(to).X, origin.Y + size.Y - font), ImGui.GetColorU32(Ui.Muted), to);
-
-        var mouse = ImGui.GetMousePos().X;
-        var closest = samples[0];
-        for (var i = 0; i < samples.Count; i++)
-        {
-            if (i > 0)
-                draw.AddLine(At(samples[i - 1]), At(samples[i]), ImGui.GetColorU32(Ui.Blue), 2 * scale);
-            if (Math.Abs(At(samples[i]).X - mouse) < Math.Abs(At(closest).X - mouse))
-                closest = samples[i];
-        }
-        draw.AddCircleFilled(At(samples[^1]), 4 * scale, ImGui.GetColorU32(Ui.Blue));
-        if (hovered)
-        {
-            var point = At(closest);
-            draw.AddLine(new(point.X, start.Y), new(point.X, start.Y + room.Y), ImGui.GetColorU32(Ui.Line), scale);
-            draw.AddCircleFilled(point, 4 * scale, ImGui.GetColorU32(Ui.Blue));
-            ImGui.SetTooltip($"{closest.At.LocalDateTime:g}\nTogether {Ui.Gil(closest.Total)}\nGil {Ui.Gil(closest.Gil)}\n" +
-                $"Listings {Ui.Gil(closest.ListedNet)}\nBags {Ui.Gil(closest.BagNet)}");
-        }
-
-        var text = $"Now {Ui.Gil(samples[^1].Total)} gil.";
-        if (wealthHistory.History.ChangeOver(WealthRanges[wealthRange].Window, now) is { } change)
-            text += $" {(change.Change >= 0 ? "Up" : "Down")} {Ui.Gil(Math.Abs(change.Change))} in {Ui.Span(change.Span)}" +
-                // An hour says nothing about a day.
-                (change.Span >= TimeSpan.FromDays(1) ? $", about {Ui.Gil((decimal)Math.Abs(change.Change / change.Span.TotalDays))} a day, prices included." : ".");
-        Ui.Wrapped(text);
     }
 }

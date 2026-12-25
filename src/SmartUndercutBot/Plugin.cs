@@ -157,7 +157,9 @@ public sealed class Plugin : IDalamudPlugin
                 characterId: () => PlayerState.IsLoaded ? PlayerState.ContentId : 0,
                 // On a trip the gil is already spent while part of the stock is not priced yet.
                 canRecord: () => retainerListings.IsPlayerInventoryReady && !automation.IsActive && !bagListing.IsBusy &&
-                                 !procurement.IsActive));
+                                 !procurement.IsActive,
+                readStockCost: StockCost,
+                readBooks: () => tradeLedger.Books.ToData()));
             marketScan = cleanup.Track(new MarketScanService(
                 new MarketScanSource(universalis, marketStatistics),
                 configuration,
@@ -459,6 +461,11 @@ public sealed class Plugin : IDalamudPlugin
             automation.RequestEarlyCheck(
                 $"Sold {sale.ItemName}{(sale.IsHighQuality ? " HQ" : string.Empty)} x{sale.Quantity}; refilling the slot.");
     }
+
+    // What everything held for trade had cost, as the Overview counts it. Null until all retainers have been checked.
+    private ulong? StockCost() => procurement.HeldTradeStock() is not { } held ? null
+        : StockOverview.Place(0, 0, StockOverview.Build(held, tradeLedger.Books.Positions(), automation.KnownListings,
+            automation.KnownBagStock, [], (_, _) => 0m, DateTimeOffset.UtcNow)).Worth;
 
     private void OnAllRetainersChecked(int listings) =>
         tradeLedger.PassCompleted(listings, procurement.HeldTradeStock(), procurement.SavedPositionCosts());

@@ -24,19 +24,10 @@ public sealed partial class DashboardWindow
         var room = ImGui.GetContentRegionAvail().X - gap;
         var left = MathF.Floor(room * 0.56f);
 
-        Ui.BeginRow("money");
-        Ui.BeginPanel("Net profit by day", left, ProfitMeaning);
-        Ui.Bars("##days", numbers.Days, 168 * Ui.Scale);
-        Ui.EndPanel();
-        ImGui.SameLine();
-        Ui.BeginPanel("Where your gil is", room - left,
-            "Stock is shown at what it cost, not at what it might bring. Your own items and stock of unknown cost are not in the bar.");
-        DrawPlacement(numbers.Money);
-        Ui.EndPanel();
-
-        Ui.BeginRow("running");
-        Ui.BeginPanel("Results", left);
-        DrawPeriods(numbers);
+        Ui.BeginRow("worth");
+        Ui.BeginPanel("Net worth", left, WorthMeaning);
+        Ui.PanelSwitch(WorthRangeNames, ref worthRange);
+        DrawWorth("##worth", 160 * Ui.Scale, atPrices: false);
         Ui.EndPanel();
         ImGui.SameLine();
         Ui.BeginPanel("Now and next", room - left);
@@ -53,6 +44,21 @@ public sealed partial class DashboardWindow
                 openTab = tab;
             Ui.Tip($"Click to open {tab}.");
         }
+        Ui.EndPanel();
+
+        Ui.BeginRow("money");
+        Ui.BeginPanel("Net profit by day", left, ProfitMeaning);
+        Ui.Bars("##days", numbers.Days, 168 * Ui.Scale);
+        Ui.EndPanel();
+        ImGui.SameLine();
+        Ui.BeginPanel("Where your gil is", room - left,
+            "Stock is shown at what it cost, not at what it might bring. Your own items and stock of unknown cost are not in the bar.");
+        DrawPlacement(numbers.Money);
+        Ui.EndPanel();
+
+        Ui.BeginRow("results");
+        Ui.BeginPanel("Results", ImGui.GetContentRegionAvail().X);
+        DrawPeriods(numbers);
         Ui.EndPanel();
     }
 

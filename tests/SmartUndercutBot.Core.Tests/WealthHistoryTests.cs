@@ -36,7 +36,6 @@ public sealed class WealthHistoryTests
 
         Assert.Equal([0, 10, 25, 40, 55, 60],
             history.Samples.Select(x => (int)(x.At - Start).TotalMinutes));
-        Assert.Equal(60, history.ChangeOver(TimeSpan.Zero, Start.AddHours(1))!.Value.Change);
     }
 
     [Fact]
@@ -93,23 +92,24 @@ public sealed class WealthHistoryTests
     }
 
     [Fact]
-    public void AWindowReportsItsChangeAndSpan()
+    public void BuyingLeavesNetWorthAsItIsAndOnlyTheSaleMovesIt()
     {
-        var history = new WealthHistory();
-        var interval = TimeSpan.FromMinutes(15);
-        history.Record(Sample(0, 1_000), interval);
-        history.Record(Sample(60, 4_000), interval);
-        history.Record(Sample(120, 3_000), interval);
+        var before = Sample(0, 0) with { Gil = 1_000_000, StockCost = 5_000_000 };
+        var bought = before with { Gil = 200_000, StockCost = 5_800_000 };
+        var sold = bought with { Gil = 1_250_000, StockCost = 5_000_000 };
+        Assert.Equal(6_000_000ul, before.Worth);
+        Assert.Equal(before.Worth, bought.Worth);
+        Assert.Equal(6_250_000ul, sold.Worth);
+    }
 
-        var change = history.ChangeOver(TimeSpan.FromHours(24), Start.AddMinutes(120));
-        Assert.NotNull(change);
-        Assert.Equal(2_000, change.Value.Change);
-        Assert.Equal(TimeSpan.FromMinutes(120), change.Value.Span);
-
-        // A window holding fewer than two points has nothing to compare.
-        Assert.Null(history.ChangeOver(TimeSpan.FromMinutes(30), Start.AddMinutes(120)));
-        // Losses report as negative rather than underflowing the unsigned totals.
-        Assert.True(history.ChangeOver(TimeSpan.FromMinutes(90), Start.AddMinutes(120))!.Value.Change < 0);
+    [Fact]
+    public void TheCostOfTheStockIsSavedAndWhatFollowsFromItIsNot()
+    {
+        var saved = System.Text.Json.JsonSerializer.Serialize(Sample(0, 1_000) with { StockCost = 700 });
+        Assert.DoesNotContain("\"Worth\"", saved);
+        Assert.Equal(1_200ul, System.Text.Json.JsonSerializer.Deserialize<WealthSample>(saved)!.Worth);
+        // Points saved before the cost was recorded.
+        Assert.Null(Sample(0, 1_000).Worth);
     }
 
     [Fact]

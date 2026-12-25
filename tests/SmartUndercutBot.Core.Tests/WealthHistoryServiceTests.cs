@@ -204,6 +204,68 @@ public sealed class WealthHistoryServiceTests
     }
 
     [Fact]
+    public void TheCostOfTheStockIsReadWithEveryPoint()
+    {
+        using var fixture = new Fixture { StockCost = () => 6_000 };
+        using var service = fixture.CreateService();
+        fixture.Pulse();
+        Assert.Equal(6_500ul, Assert.Single(service.History.Samples).Worth);
+        // Until all retainers have been checked nobody knows it. The point is still worth having.
+        fixture.StockCost = () => null;
+        fixture.Valuation = fixture.Valuation with { CurrentGil = 900, ProjectedWealthMarketAligned = 9_400 };
+        fixture.Pulse(TimeSpan.FromMinutes(20));
+        Assert.Equal([6_500ul, null], service.History.Samples.Select(x => x.Worth));
+    }
+
+    [Fact]
+    public void ListingsLastSeenHoursAgoMakeNoNewPoint()
+    {
+        using var fixture = new Fixture();
+        using var service = fixture.CreateService();
+        fixture.Pulse();
+        // The listing has sold in the meantime, and the player has already taken its gil.
+        fixture.Valuation = fixture.Valuation with { CurrentGil = 9_000, ProjectedWealthMarketAligned = 17_500 };
+        fixture.Pulse(TimeSpan.FromHours(4));
+        Assert.Equal(9_000ul, Assert.Single(service.History.Samples).Total);
+
+        fixture.Valuation = fixture.Valuation with
+        {
+            CompletedAt = fixture.Clock.GetUtcNow(), EstimatedNetMarketAligned = 0, ProjectedWealthMarketAligned = 9_000,
+        };
+        fixture.Pulse(TimeSpan.FromSeconds(6));
+        Assert.Equal([9_000ul, 9_000ul], service.History.Samples.Select(x => x.Total));
+    }
+
+    [Fact]
+    public void PointsFromBeforeTheUpdateGetTheirCostFromTheBooks()
+    {
+        using var fixture = new Fixture { StockCost = () => 6_000 };
+        var start = fixture.Clock.GetUtcNow();
+        File.WriteAllText(fixture.HistoryFile, JsonSerializer.Serialize(new[]
+        {
+            new WealthSample(start.AddHours(-3), 4_500, 4_000, 8_500), new WealthSample(start.AddHours(-1), 500, 8_500, 9_000),
+        }));
+        var asked = 0;
+        fixture.Books = () =>
+        {
+            asked++;
+            return new()
+            {
+                StartedAt = start.AddDays(-1),
+                Trips = [new() { Id = 1, StartedAt = start.AddHours(-2.5), EndedAt = start.AddHours(-2), Spent = 4_000 }],
+            };
+        };
+        using var service = fixture.CreateService();
+        fixture.Pulse();
+        Assert.Equal([2_000ul, 6_000ul, 6_000ul], service.History.Samples.Select(x => x.StockCost!.Value));
+        Assert.All(service.History.Samples, x => Assert.Equal(6_500ul, x.Worth));
+
+        fixture.Valuation = fixture.Valuation with { CurrentGil = 900, ProjectedWealthMarketAligned = 9_400 };
+        fixture.Pulse(TimeSpan.FromMinutes(20));
+        Assert.Equal(1, asked);
+    }
+
+    [Fact]
     public void ClearStartsAgainFromTheSavedEstimateWithoutRequiringAnotherScan()
     {
         using var fixture = new Fixture();
@@ -239,7 +301,10 @@ public sealed class WealthHistoryServiceTests
 
         public WealthHistoryService CreateService() => new(
             framework, () => Valuation, Log, directory, Clock,
-            UseCharacters ? () => Character : null, () => Ready, RunWrite);
+            UseCharacters ? () => Character : null, () => Ready, RunWrite, () => StockCost?.Invoke(), Books);
+
+        public Func<ulong?>? StockCost { get; set; }
+        public Func<TradeLedgerData>? Books { get; set; }
 
         /// <summary>Saves run at once unless a test wants to see them under way.</summary>
         public Func<Func<string?>, Task<string?>> RunWrite { get; set; } = write => Task.FromResult(write());

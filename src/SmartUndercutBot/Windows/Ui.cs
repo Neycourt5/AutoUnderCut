@@ -264,6 +264,31 @@ internal static class Ui
         ImGui.EndChild();
     }
 
+    /// <summary>Small buttons in a row, one of them pressed.</summary>
+    public static void Switch(IReadOnlyList<string> names, ref int chosen)
+    {
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (i > 0)
+                ImGui.SameLine(0, 2 * Scale);
+            ImGui.PushStyleColor(ImGuiCol.Button, i == chosen ? Line : Vector4.Zero);
+            ImGui.PushStyleColor(ImGuiCol.Text, i == chosen ? Text : Muted);
+            if (ImGui.SmallButton(names[i]))
+                chosen = i;
+            ImGui.PopStyleColor(2);
+        }
+    }
+
+    /// <summary>The same on the title line of the panel that was just begun, against its right edge.</summary>
+    public static void PanelSwitch(IReadOnlyList<string> names, ref int chosen)
+    {
+        var next = ImGui.GetCursorPos();
+        var width = names.Sum(x => ImGui.CalcTextSize(x).X + ImGui.GetStyle().FramePadding.X * 2) + 2 * Scale * (names.Count - 1);
+        ImGui.SetCursorPos(new Vector2(next.X + ImGui.GetContentRegionAvail().X - width, 10 * Scale));
+        Switch(names, ref chosen);
+        ImGui.SetCursorPos(next);
+    }
+
     /// <summary>The width of one of several equal columns in the space that is left.</summary>
     public static float Column(int columns) =>
         (ImGui.GetContentRegionAvail().X - ImGui.GetStyle().ItemSpacing.X * (columns - 1)) / columns;
@@ -293,6 +318,27 @@ internal static class Ui
         ImGui.AddText(draw, ImGui.GetFont(), large, text + new Vector2(0, font * 1.25f), ImGui.GetColorU32(color ?? Text), value);
         ImGui.AddText(draw, new Vector2(text.X, at.Y + size.Y - font - 9 * scale), ImGui.GetColorU32(Muted), note);
         draw.PopClipRect();
+    }
+
+    /// <summary>A large figure, with a few words beside it or, where there is no room, below it.</summary>
+    public static void Headline(string value, string note, Vector4? noteColor = null)
+    {
+        var font = ImGui.GetFontSize();
+        var large = font * 1.6f;
+        var at = ImGui.GetCursorScreenPos();
+        var width = ImGui.CalcTextSize(value).X * large / font;
+        var beside = width + 10 * Scale + ImGui.CalcTextSize(note).X <= ImGui.GetContentRegionAvail().X;
+        ImGui.Dummy(new Vector2(width, large));
+        ImGui.AddText(ImGui.GetWindowDrawList(), ImGui.GetFont(), large, at, ImGui.GetColorU32(Text), value);
+        if (note.Length == 0)
+            return;
+        if (beside)
+        {
+            ImGui.SameLine(0, 10 * Scale);
+            // On one base line with the figure.
+            ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (large - font) * 0.8f);
+        }
+        Wrapped(note, noteColor ?? Muted);
     }
 
     public readonly record struct Part(string Name, ulong Value, string Detail);
@@ -369,7 +415,7 @@ internal static class Ui
             ImGui.AddText(draw, at + new Vector2(0, height / 2 - font), ImGui.GetColorU32(Muted), "Fills in as sales are recorded.");
             return;
         }
-        var step = NiceStep(Math.Max(Math.Max(0, values.Max()) - (double)Math.Min(0, values.Min()), 3));
+        var step = ChartScale.Step(Math.Max(Math.Max(0, values.Max()) - (double)Math.Min(0, values.Min()), 3));
         var top = Math.Ceiling(Math.Max(0, values.Max()) / step) * step;
         var bottom = Math.Floor(Math.Min(0, values.Min()) / step) * step;
         if (top <= bottom)
@@ -414,14 +460,6 @@ internal static class Ui
             if (over)
                 ImGui.SetTooltip(bars[i].Tip);
         }
-    }
-
-    // Three or four round steps up the axis.
-    private static double NiceStep(double range)
-    {
-        var rough = range / 3;
-        var power = Math.Pow(10, Math.Floor(Math.Log10(rough)));
-        return Math.Max(1, (rough / power) switch { <= 1 => 1, <= 2 => 2, <= 2.5 => 2.5, <= 5 => 5, _ => 10 } * power);
     }
 
     /// <summary>How full something is, with the figure written on it.</summary>

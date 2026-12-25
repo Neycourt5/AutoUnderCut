@@ -12,11 +12,16 @@ public sealed class WealthHistoryService : IDisposable
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
     // The newest point is refined every few seconds while gil changes hands. The file can wait.
     private static readonly TimeSpan SaveInterval = TimeSpan.FromMinutes(5);
+    // Listings last seen longer ago than this may have sold since, with their gil already in the
+    // wallet. Added up, they would count twice. Longer than any trip, after which they are looked at.
+    private static readonly TimeSpan FreshCheck = TimeSpan.FromHours(2);
 
     private readonly IFramework framework;
     private readonly Func<PortfolioValuation> readValuation;
     private readonly Func<ulong>? characterId;
     private readonly Func<bool>? canRecord;
+    private readonly Func<ulong?>? readStockCost;
+    private readonly Func<TradeLedgerData>? readBooks;
     private readonly AutomationLog log;
     private readonly string? configDirectory;
     private readonly TimeProvider time;
@@ -28,6 +33,8 @@ public sealed class WealthHistoryService : IDisposable
     private DateTimeOffset lastSavedAt;
     private bool dirty;
     private bool primaryValidated;
+    // Whether the books have been asked about the points saved without a cost.
+    private bool olderPointsFilled;
     // The write under way; its result is what went wrong, or null.
     private Task<string?>? writing;
 
@@ -35,6 +42,8 @@ public sealed class WealthHistoryService : IDisposable
     /// How a routine save is run, a background thread unless given. Waiting for the disk took up to
     /// a second on the game's own thread, a second in which the game stood still.
     /// </param>
+    /// <param name="readStockCost">What everything held for trade had cost, or null while that is not known.</param>
+    /// <param name="readBooks">The trade books, to work out the same for points saved without it.</param>
     public WealthHistoryService(
         IFramework framework,
         Func<PortfolioValuation> readValuation,
@@ -43,7 +52,9 @@ public sealed class WealthHistoryService : IDisposable
         TimeProvider? timeProvider = null,
         Func<ulong>? characterId = null,
         Func<bool>? canRecord = null,
-        Func<Func<string?>, Task<string?>>? runWrite = null)
+        Func<Func<string?>, Task<string?>>? runWrite = null,
+        Func<ulong?>? readStockCost = null,
+        Func<TradeLedgerData>? readBooks = null)
     {
         this.framework = framework;
         this.readValuation = readValuation;
@@ -52,6 +63,8 @@ public sealed class WealthHistoryService : IDisposable
         this.characterId = characterId;
         this.canRecord = canRecord;
         this.runWrite = runWrite ?? Task.Run;
+        this.readStockCost = readStockCost;
+        this.readBooks = readBooks;
         time = timeProvider ?? TimeProvider.System;
         if (characterId is null)
         {
@@ -90,19 +103,26 @@ public sealed class WealthHistoryService : IDisposable
                 return;
 
             var valuation = readValuation();
-            if (valuation.CompletedAt is not { } completed ||
+            if (valuation.CompletedAt is not { } completed || now - completed > FreshCheck ||
                 WealthHistory.FromValuation(valuation, now) is not { } sample)
                 return;
-            // A saved full estimate remains useful while the bell is closed.
-            // Revisit it when its components change, even if CompletedAt is old.
+            // A full estimate remains useful while the bell is closed.
+            // Revisit it when its components change, even if CompletedAt is a while ago.
             if (history.Samples.LastOrDefault() is { } previous &&
                 previous.Gil == sample.Gil && previous.ListedNet == sample.ListedNet &&
                 previous.BagNet == sample.BagNet && previous.Total == sample.Total &&
                 completed <= previous.At)
                 return;
+            sample = sample with { StockCost = readStockCost?.Invoke() };
             if (!history.Record(sample, MinimumInterval))
                 return;
             dirty = true;
+            if (!olderPointsFilled && sample.StockCost is not null && readBooks is not null)
+            {
+                olderPointsFilled = true;
+                if (WealthRebuild.FillStockCost(history.Samples, readBooks(), now) is { } filled)
+                    history = new WealthHistory(filled);
+            }
             if (saveDue)
                 BeginSave();
         }
@@ -153,6 +173,7 @@ public sealed class WealthHistoryService : IDisposable
         file = destination;
         history = new WealthHistory(Load(file));
         activeCharacter = id;
+        olderPointsFilled = false;
         nextPoll = lastSavedAt = default;
         return true;
     }
