@@ -796,6 +796,10 @@ public sealed class RetainerAutomationTests
         for (var i = 0; i < 200 && run.Bot.State != AutomationState.WaitingForScheduledRun; i++) run.Tick(1);
         Assert.Equal(4, run.Game.Commits.Count);
         Assert.Equal(new[] { 10u, 20u }, run.Game.RequestedItems.Order());
+        // The read is told whom to look for, so that a page full of our own does not end it.
+        Assert.NotNull(run.Game.IsRival);
+        Assert.False(run.Game.IsRival(new(900, 5, false, "Test Retainer", 1, 1)));
+        Assert.True(run.Game.IsRival(new(900, 5, false, "Somebody", 99, 2)));
     }
 
     [Fact]
@@ -1394,8 +1398,10 @@ public sealed class RetainerAutomationTests
         }
         public override bool TryReadListing(short slot, out RetainerListing? listing)
         { listing = ReadCurrentListings().FirstOrDefault(x => x.Slot == slot); return listing is not null; }
-        public Task<MarketSnapshot> GetSnapshotAsync(uint id, CancellationToken token)
+        public Func<MarketListing, bool>? IsRival { get; private set; }
+        public Task<MarketSnapshot> GetSnapshotAsync(uint id, Func<MarketListing, bool>? isRival, CancellationToken token)
         {
+            IsRival = isRival;
             RequestedItems.Add(id);
             requestedItem = id;
             request = new();

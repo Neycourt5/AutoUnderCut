@@ -31,17 +31,7 @@ public sealed class PricingStrategyService : IPricingStrategyService
             return Decision(PriceDecisionKind.InvalidData, listing, null, floor,
                 "Its lowest price is above the highest price the game allows.");
         var ownedRetainers = context.OwnedRetainerIds;
-        var competitors = market.Listings
-            .Where(x => x.Quantity > 0)
-            .Where(x => x.PricePerUnit is > 0 and <= MaximumListingPrice)
-            .Where(x => IsQualityAllowed(x.IsHighQuality, listing.IsHighQuality, rule.QualityFilter))
-            .Where(x => x.RetainerId == 0 ||
-                        (ownedRetainers is not null
-                            ? !ownedRetainers.Contains(x.RetainerId)
-                            : x.RetainerId != listing.RetainerId))
-            .Where(x => x.RetainerId != 0 || string.IsNullOrWhiteSpace(x.RetainerName) ||
-                        !string.Equals(x.RetainerName, listing.RetainerName, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+        var competitors = market.Listings.Where(x => IsRival(x, listing, rule, ownedRetainers)).ToArray();
 
         if (competitors.Length == 0)
             return RaiseAsSoleSeller(context) ??
@@ -283,6 +273,15 @@ public sealed class PricingStrategyService : IPricingStrategyService
         var percentageMatch = rule.PercentageTolerance > 0 && percent <= rule.PercentageTolerance;
         return absoluteMatch || percentageMatch;
     }
+
+    /// <summary>Whether a row on the board competes with this listing: somebody else's, in a quality that counts.</summary>
+    public static bool IsRival(MarketListing row, RetainerListing listing, PricingRule rule, IReadOnlySet<ulong>? ownedRetainers) =>
+        row.Quantity > 0 && row.PricePerUnit is > 0 and <= MaximumListingPrice &&
+        IsQualityAllowed(row.IsHighQuality, listing.IsHighQuality, rule.QualityFilter) &&
+        (row.RetainerId != 0
+            ? ownedRetainers is not null ? !ownedRetainers.Contains(row.RetainerId) : row.RetainerId != listing.RetainerId
+            : string.IsNullOrWhiteSpace(row.RetainerName) ||
+              !string.Equals(row.RetainerName, listing.RetainerName, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsQualityAllowed(bool marketHq, bool listingHq, QualityFilterMode mode) => mode switch
     {

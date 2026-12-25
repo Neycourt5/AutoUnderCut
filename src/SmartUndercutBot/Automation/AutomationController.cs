@@ -1377,7 +1377,15 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         marketRequestAttempts++;
         // Visible order can differ from RetainerMarket inventory order. Until the
         // editor is mapped, let the actual Compare Prices reply identify the item.
-        marketTask = marketData.GetSnapshotAsync(currentRowMapped ? entry.Listing.ItemId : 0, sessionCancellation!.Token);
+        Func<MarketListing, bool>? isRival = null;
+        if (currentRowMapped)
+        {
+            // Asked on another thread, so with copies.
+            var rule = configuration.Current.GetEffectiveRule(entry.Listing.ItemId);
+            var own = retainerListings.OwnedRetainerIds.ToHashSet();
+            isRival = row => PricingStrategyService.IsRival(row, entry.Listing, rule, own);
+        }
+        marketTask = marketData.GetSnapshotAsync(currentRowMapped ? entry.Listing.ItemId : 0, isRival, sessionCancellation!.Token);
         if (!retainerListings.RequestComparePrices())
         {
             if (returnToAutoListingAfterCurrent)

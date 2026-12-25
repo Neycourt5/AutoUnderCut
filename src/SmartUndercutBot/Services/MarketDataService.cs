@@ -1,6 +1,7 @@
 using Dalamud.Game.Network.Structures;
 using Dalamud.Plugin.Services;
 using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
 
 namespace SmartUndercutBot.Services;
 
@@ -25,13 +26,14 @@ public sealed class MarketDataService : IMarketDataService, IDisposable
         marketBoard.HistoryReceived += OnHistoryReceived;
     }
 
-    public async Task<MarketSnapshot> GetSnapshotAsync(uint itemId, CancellationToken cancellationToken)
+    public async Task<MarketSnapshot> GetSnapshotAsync(uint itemId, Func<MarketListing, bool>? isRival,
+        CancellationToken cancellationToken)
     {
         PendingRequest request;
         lock (sync)
         {
             pending?.Cancel();
-            request = new PendingRequest(itemId);
+            request = new PendingRequest(itemId, isRival);
             pending = request;
         }
 
@@ -158,10 +160,10 @@ public sealed class MarketDataService : IMarketDataService, IDisposable
             completedRequestIds.Remove(completedRequestOrder.Dequeue());
     }
 
-    private sealed class PendingRequest(uint itemId)
+    private sealed class PendingRequest(uint itemId, Func<MarketListing, bool>? isRival)
     {
-        private static readonly TimeSpan PacketQuietPeriod = TimeSpan.FromMilliseconds(350);
         private readonly object packetSync = new();
+        private bool rivalSeen = isRival is null;
         private readonly HashSet<MarketListing> accumulatedListings = [];
         private int packetGeneration;
 
@@ -187,6 +189,7 @@ public sealed class MarketDataService : IMarketDataService, IDisposable
         public void AddOfferingsPacket(int requestId, IReadOnlyList<MarketListing> listings)
         {
             int generation;
+            TimeSpan quiet;
             lock (packetSync)
             {
                 if (Offerings.Task.IsCompleted)
@@ -198,14 +201,16 @@ public sealed class MarketDataService : IMarketDataService, IDisposable
                 RowsSeen += listings.Count;
                 foreach (var listing in listings)
                     accumulatedListings.Add(listing);
+                rivalSeen = rivalSeen || listings.Any(isRival!);
+                quiet = MarketReadPolicy.QuietAfter(listings.Count, RowsSeen, rivalSeen);
                 generation = ++packetGeneration;
             }
-            _ = CompleteAfterQuietPeriodAsync(generation);
+            _ = CompleteAfterQuietPeriodAsync(generation, quiet);
         }
 
-        private async Task CompleteAfterQuietPeriodAsync(int generation)
+        private async Task CompleteAfterQuietPeriodAsync(int generation, TimeSpan quiet)
         {
-            await Task.Delay(PacketQuietPeriod).ConfigureAwait(false);
+            await Task.Delay(quiet).ConfigureAwait(false);
             lock (packetSync)
             {
                 if (generation != packetGeneration || Offerings.Task.IsCompleted)

@@ -4,7 +4,8 @@ namespace SmartUndercutBot.Services;
 
 public interface IMarketDataService
 {
-    Task<MarketSnapshot> GetSnapshotAsync(uint itemId, CancellationToken cancellationToken);
+    /// <param name="isRival">Tells a competitor's listing. Without it the read ends at the first pause.</param>
+    Task<MarketSnapshot> GetSnapshotAsync(uint itemId, Func<MarketListing, bool>? isRival, CancellationToken cancellationToken);
     void ClearCache();
     // What the last request actually observed, so a timeout can say whether any
     // market packet arrived at all rather than just "timed out".
