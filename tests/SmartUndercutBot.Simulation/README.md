@@ -234,7 +234,8 @@ plugin's controllers, and behind these settings:
 | `GoodDealGilPerDay`: what such a lot also has to earn a day in each listing it fills | | 25,000 |
 | `PinnedStockFillsSlots`: they also get it all only when nothing in the bags can fill the open slots | no | yes |
 
-`Rules=old` and `Rules=new` set them all. `versus` plays both sides on the same markets, puts them
+`Rules=old` and `Rules=new` set them all, and `Rules=now` those of 1.0.0.85
+[on top](#what-100085-changed). `versus` plays both sides on the same markets, puts them
 side by side and keeps the runs in `<name>.before.json` and `<name>.after.json`. It stops after 50
 seconds (`--seconds`) and goes on where it was when the same command is given again. After a change
 of the markets or of the rules themselves, take a new name:
@@ -250,7 +251,7 @@ branch from outside it, build against its Core:
 Any one of the settings can be tried alone, for example `--after EnoughFillsOpenSlots=true`, and
 `"NotBought=Jet Black,Pure White"` leaves lines out, to see how much of a result hangs on them. The
 defaults in [Settings.cs](Settings.cs) are still those of 1.0.0.83, which the older tables below were
-made with. `Rules=new` is what ships.
+made with. `Rules=now` is what ships.
 
 ### What came out on 25 December 2026
 
@@ -305,7 +306,7 @@ The planner, the trip planner, prices, listing sizes and the learned share are t
 code. What is repeated in [Decisions.cs](Decisions.cs) and [Rules.cs](Rules.cs) was compared with
 the controllers on 24 December 2026. It leaves out:
 
-- buying more than planned on a board, unless `Sweeps=always` is set (see below),
+- buying more than planned on a board, unless `Sweeps=true` or `Rules=now` is set,
 - looking at the home prices again on the way, which two of three real trips did and which costs
   two minutes and some thin lots,
 - a smaller lot in the place of one that is gone, and lots that no longer pay by the time they are reached,
@@ -313,25 +314,51 @@ the controllers on 24 December 2026. It leaves out:
 - the loss clock, which 1.0.0.84 stops as soon as nothing of a line is on sale,
 - taking a listing down again, and the minutes the retainers need for a visit.
 
-### Past the plan, and stricter buying while enough waits
+### What 1.0.0.85 changed
 
-The plugin goes on buying a pinned line on a board it planned to buy from, up to the dearest price of
-the plan, until the days of stock, the gil or the bags stop it. How many listings the trip had room
-for does not count. On 25 December 2026 it took 14 stacks of a potion at 24% where 8 were planned,
-with 56 listings waiting in the bags. These settings repeat that and try out what could follow; as
-they stand they change nothing:
+`Rules=now` sets everything of `Rules=new` and these:
 
-| Setting | Off | What it does |
-|---|--:|---|
-| `Sweeps` | off | `always` buys past the plan as 1.0.0.84 does, `unstocked` only while there is not enough stock |
-| `StockedCoverageDays` | 0 | days of a pinned line bought at the usual margin while there is enough stock |
-| `StockedMarginPoints` | 0 | points a pinned line needs on top of its usual margin then |
-| `StockedMarginFromDays` | 0 | days of the line that are bought without those points |
-| `StockedListings` | 0 | these three and `unstocked` count from so many listings waiting in the bags, open slots or not |
-| `EnoughAtTheLimit` | false | there is also enough stock when nothing that waits may have another listing |
+| Setting | 1.0.0.84 | 1.0.0.85 |
+|---|--:|--:|
+| `Sweeps`: pinned lines are bought past the plan on a board it was made for, up to the dearest price of the plan | yes | yes |
+| `PlentyListings`: so many listings in the bags are plenty, though a slot in twenty is open that they may not fill | | 6 |
+| `PlentyCoverageDays`: days of a pinned line bought at the usual margin while plenty waits | 1.5 | 0.5 |
+| `ToursWithPlenty`: a tour that only reads prices leaves while plenty waits | yes | no |
+| `GoodDealsNeedNoRoom`: really good deals are bought past the listings a trip may bring home | no | yes |
+| `SlowFillerDays`: days in which more than one listing of a slow good has to sell to fill an empty slot | never | 7 |
 
-`StockedMarginPoints` needs a Core library with a rule of that name. Without one the run stops with a
-message.
+The plugin always bought past the plan, but the simulator left it out until now, and `Rules=new` still
+does. That was how the first real trip of 1.0.0.84 took 14 stacks of a potion at 24% where 8 were
+planned, with 56 listings waiting in the bags. To compare with what 1.0.0.84 really does:
+
+```powershell
+dotnet run --project tests/SmartUndercutBot.Simulation -c Release -- versus plenty --before Rules=new --before Sweeps=true --after Rules=now --only europe --seeds 8 --all
+```
+
+Without the two dyes, 72 pairs, the average of each figure over all of them:
+
+| | 1.0.0.84 | 1.0.0.85 |
+|---|--:|--:|
+| Profit | | +0.5% ±1.1, better in 37 |
+| Popcorn in the bags | 1,778 | 1,117 |
+| Gemdraughts in the bags | 2,316 | 1,836 |
+| Gil spent a day | 6.9 million | 6.3 million |
+| Gil at hand | 14.5 million | 16.6 million |
+| Part of it spent under 30% with two days of the line held | 4.2% | 0.8% |
+| Open slots | 0.14 | 0.12 |
+| Listings of slow goods, on average and at most | 12, 15 | 13, 18 |
+
+So it earns the same with smaller piles and more gil at hand for a good deal. What else was tried,
+each against the same 1.0.0.84 on `snapshot`, `books`, `rich` and `little-gil-europe`, 16 pairs:
+
+- **A better margin instead of fewer days**: 5, 10 or 25 points more for every lot while plenty waits
+  change the profit by -2, -4 and -11%. A line that had sold out stayed away. Asked only of a line of
+  which half a day is held, it is +2, 0 and -4%.
+- **One day instead of half a day**: +1%, and the piles shrink half as much. A quarter of a day: -1%.
+- **Nothing past the plan while there is enough stock**: +1%, and the piles stay.
+- **60 listings of one item instead of 20 where a slot would stay empty**: -1%.
+
+All of these are within the noise except the ones that cost 4% or more.
 
 ## 1.0.0.77 against this version
 

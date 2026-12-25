@@ -1,3 +1,53 @@
+# Completed: little at a thin margin while plenty waits, and what the first day in the game showed (v1.0.0.85)
+
+2026-12-25, the day v1.0.0.84 was released. The user left the house with it running and asked that the review go on and a patched version follow the same day. So this one is about what the release really did in its first hours, checked against its log, its books and its saved files.
+
+## What the first live session showed
+
+- **The slots.** The first check recorded 18 sales, collected 2.26 million gil and filled all 60 from the bags. After that it was 60 of 60 except for three minutes in which one buyer took five listings, one slot that nothing was allowed to fill for a quarter of an hour, and 14 seconds at noon.
+- **The first trip bought too much at a thin margin.** Popcorn had its 20 listings, and nothing else in the bags could take the one open slot. That switched "enough stock" off although 56 listings waited. The plan had chosen 8 stacks of a potion at 24%, and on that board 14 were bought, because buying past the plan only asks how many days of stock are held. 55 Command Materia XI at 81% were refused in the same plan, since the potions had filled the listings of the trip, with four million gil left over.
+- **The second trip** left with 4.0 million gil, took three really good deals for 433,860 and came home. That is what was wanted.
+- **The game crashed** two minutes after the first check, in the graphics driver through ReShade and not through the plugin, as on 23 December. The books on disk were up to a minute old, and two sales worth 474,784 gil could not be told any more. They stay gil that no listing explains, and that day's profit stays 170,389 too low.
+- **The net worth graph** rose by 474,702 in the evening of 24 December, which never happened. Stock whose cost is not on record had sold unseen, and the points before counted it for nothing.
+- Every other gil of the day has its place, no price went under its cost, the settings upgrade changed what it was meant to, and the plugin logged no warning and no error.
+
+## What was done
+
+- [x] A. **Little at a thin margin while plenty waits.** With six listings or more in the bags (for 60 slots) a preferred line is bought at the usual margin only up to half a day of stock, a third of what is usual. Every further day takes ten points more, as before. Up to three open slots that the bags may not fill do not change that, and a trip keeps to what was true when it left (`PlentyWaits`, `ProcurementEconomicPolicy.WhilePlentyWaits`).
+- [x] B. Such a slot is also no reason any more to leave for less than 100,000 gil. No world is toured for its prices alone while plenty waits.
+- [x] C. **Really good deals of preferred and ordinary lines come along** when a trip has filled its listings.
+- [x] D. **Slow goods may fill a slot that would stay empty** with more than their one listing, if all of it sells within a week.
+- [x] E. A small cheap lot in front no longer hides the full one behind it: a lot that earns less than 25,000 gil is passed over by itself.
+- [x] F. What the player adds to a stack that was just bought is kept back for them, like the rest of their own.
+- [x] G. **The books are on disk five seconds after something happened.**
+- [x] H. **Net worth.** Stock of unknown cost that sold unseen counts, in the points before, at what so many units brought that day at most. What the player keeps of a potion gets no price from the first purchase of it. No point is taken between a new listing and the next full check, when it is in neither count. The points worked out by v1.0.0.84 are worked out again.
+- [x] I. The log and the window say why an open slot stays empty, whether the gil or the listings for other goods ran out, and what `LEAVING with` really allows.
+- [x] J. The simulator buys past the plan as the plugin does, which it had left out, and plays all of this as `Rules=now`.
+- [x] K. Two settings of the old live tour, which no window showed any more, are gone with their code.
+
+Settings stay at version 50. No margin, limit or price rule changed.
+
+## Validation
+
+- [x] NNN tests pass, NNN more than for v1.0.0.84. The Release build has no warnings.
+- [x] Three readers went through the log, books and saved files of that session, and a fourth tried to prove them wrong.
+- [x] Simulator with December's markets, nine situations with eight seeds each, against v1.0.0.84 as it really buys: the same profit (+0.5% ±1.1, better in 37 of 72 pairs), with 37% less popcorn and 21% fewer potions in the bags, and 16.6 instead of 14.5 million gil at hand. Of the gil spent, 0.8 instead of 4.2% went into more of the same at a thin margin.
+- [x] NNN review
+- [x] The rebuilt net worth was tried on a copy of the player's own books. The points up to 21:36 on 24 December rise by 474,702, no other point changes, and the jump is gone.
+- [x] The changed parts of the dashboard were drawn without the game.
+- [ ] Not run in the game yet. What to look for is under "To look at in the first live session" below.
+
+## Left out, and why
+
+- **A better margin for every lot while plenty waits**, instead of fewer days: 10 points cost 2 to 4% of the profit in the simulator and 25 points 8 to 11%, because a line that had sold out stayed away.
+- **One lot that takes longer than ten days to sell** when what sells by then pays for it several times over. 96 Craftsman's Cunning Materia XII for 42,840 gil were refused twice that day, worth about 277,000 gil of profit within ten days. The ten days are the player's own limit, so the choice is theirs.
+- **Holding the extra listings back while a trip is out**, so that better goods find an open slot at once: 35,000 to 40,000 gil, once, and nothing in the simulator. Slots would stand open for it.
+- **Booking the two lost sales by guesswork.** The books only take what the gil proves.
+
+## Publication
+
+- [ ] NNN
+
 # Completed: full slots first, gil kept for good deals, and a net worth graph (v1.0.0.84)
 
 Started 2026-12-24. The user saw 600 Dexterity potions and 3,000 popcorn in their bags, three empty sale slots and a wallet that was spent whenever it reached a million. They asked that all 60 slots be kept filled from the bags, that gil be kept, and that really good deals come before more of the same, and had it researched by more than 50 independent agents. While that was going on they asked for a clear graph of their net worth on the Overview.
@@ -349,15 +399,19 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 
 The first live sessions since v1.0.0.73 were on 2026-12-22 with v1.0.0.81 and on 2026-12-23 with v1.0.0.82. What they proved is listed under v1.0.0.82 and v1.0.0.83 above. Still open, all of it in the session log unless noted:
 
-New in v1.0.0.84:
+New in v1.0.0.85:
 
-- `Settings updated from version 49 to 50`: once, with what changed and where the old settings are.
+- `LEAVING with` ends with "With so much waiting, more than 0.5 days of a preferred line takes a better margin than usual" when six listings or more wait. Then `PURCHASED` should show few potions and little popcorn at 20 to 30%.
+- That the piles get smaller over some days, and that a trip buys ordinary stock again once fewer than six listings wait, without a slot staying open in between.
+- `PASSED OVER`: only for lots that are too small, and that the full lot behind them is bought.
+- The net worth graph after the update: the points of 22 to 24 December move up by about 475,000 and the rise on the evening of the 24th is gone. Everything since stays as it was.
+
+Seen on 25 December with v1.0.0.84: the settings upgrade, 60 of 60, a graph that stays level through a trip and moves with a sale. Still open of it:
+
 - `SOLD WHILE AWAY`: only for gil taken off a retainer by hand, from the third full check after the update at the earliest. Sales whose gil still lies on the retainers are booked as before, without this line.
-- **60 of 60**: whether a slot is still open after a pass while the bags hold something for it. `BAG STOCK HELD` and `LISTING CAP` say why.
-- How many listings of popcorn go up beyond nine, and how fast they sell. The replay says extra listings of one item add next to nothing, so they are only for slots that would stay empty.
+- How fast the listings of popcorn beyond nine sell. In the first hours about one of them went an hour.
 - `SKIPPED BUY` with "days of stock are held already": that what is refused at a board really is more of the same.
-- `LEAVING with`: how much gil, how many open slots, and how often a day.
-- The net worth graph on the first evening: that buying leaves it level, and a sale moves it by what it earned.
+- A whole night: how many trips leave, with how much gil, and what they bring.
 
 New in v1.0.0.83:
 

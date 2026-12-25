@@ -143,7 +143,7 @@ public sealed record ProcurementEconomicPolicy(
     /// <summary>
     /// The same policy while plenty waits in the bags: only a third of the usual days of a
     /// preferred line is bought at the usual margin, and every day past that takes a better one as
-    /// always. Asking more margin of every lot instead lost up to eight per cent in the simulator,
+    /// always. Asking more margin of every lot instead lost up to 11% in the simulator,
     /// because a line that was sold out then stayed away.
     /// </summary>
     public ProcurementEconomicPolicy WhilePlentyWaits() =>

@@ -107,9 +107,9 @@ and picks the ones that
 
 The best 60 that are cheap enough somewhere are looked for on trips, for the same margin and profit
 as other goods. The plan counts on a price from their poorer weeks, not on what the board happens
-to ask that day. Each of them gets one listing, or more where a slot would stay empty and they sell
-within a week. Together they may take 25% of your gil and 25% of your sale slots. If you got
-something of that kind yourself, it is never sold.
+to ask that day. Each of them gets one listing, and together they may take 25% of your gil and 25%
+of your sale slots. More of one goes up only where a slot would stay empty, and if all of it sells
+within a week. If you got something of that kind yourself, it is never sold.
 
 **Markets > Steady sellers** shows what was found and why each one is bought or not. Gear is left
 out: the game puts it into the Armoury Chest, where the plugin cannot see it.
