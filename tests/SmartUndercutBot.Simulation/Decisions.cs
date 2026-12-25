@@ -245,7 +245,7 @@ internal sealed partial class Decisions
             if (measured != assumed)
                 shares[(rules[i].ItemId, World.Lines[i].HighQuality)] = measured;
         }
-        return WithRisingMargin(new(Settings.CoverageDays, Settings.SecondaryCoverageDays, 0.5m, 1m, 10m, 150_000,
+        return WithLaterRules(new(Settings.CoverageDays, Settings.SecondaryCoverageDays, 0.5m, 1m, 10m, 150_000,
             Settings.FoodRoiPercent, Settings.RoiPercent, Settings.RoiPercent, Settings.LowValueRoiPercent, Settings.FoodRoiPercent,
             EmergencyMaximumSlotsPerItem: Settings.MostListingsPerItem, AnchorAbsorptionDays: 0.5m, BulkPreferredPurchases: true,
             CaptureShare: assumed, MeasuredCaptureShares: shares

@@ -58,17 +58,23 @@ internal sealed record Settings
     public int MostListingsToFillSlots { get; init; }
     /// <summary>Open slots that are not filled with less than a whole listing.</summary>
     public int SlotsKeptForWholeListings { get; init; } = 3;
+    /// <summary>The margin from which a lot of other than pinned lines may take all the gil, not only their part of it; zero for none.</summary>
+    public decimal GoodDealRoiPercent { get; init; }
+    /// <summary>Those lines get all the gil only when nothing in the bags can fill the open slots, instead of when they cannot themselves.</summary>
+    public bool PinnedStockFillsSlots { get; init; }
 
     /// <summary>The settings above and the days of stock, as one name: "Rules=old" is 1.0.0.83, "Rules=new" the version after it.</summary>
     private Settings Ruled(string name) => name switch
     {
         "old" => this with
         {
-            CoverageDays = 7m, MarginPointsPerDay = 0, EnoughFillsOpenSlots = false, StockedTripProfit = 0, MostListingsToFillSlots = 0, SlotsKeptForWholeListings = 3,
+            CoverageDays = 7m, MarginPointsPerDay = 0, EnoughFillsOpenSlots = false, StockedTripProfit = 0,
+            MostListingsToFillSlots = 0, SlotsKeptForWholeListings = 3, GoodDealRoiPercent = 0, PinnedStockFillsSlots = false,
         },
         "new" => this with
         {
-            CoverageDays = 1.5m, MarginPointsPerDay = 10, EnoughFillsOpenSlots = true, StockedTripProfit = 100_000, MostListingsToFillSlots = 20, SlotsKeptForWholeListings = 0,
+            CoverageDays = 1.5m, MarginPointsPerDay = 10, EnoughFillsOpenSlots = true, StockedTripProfit = 100_000,
+            MostListingsToFillSlots = 20, SlotsKeptForWholeListings = 0, GoodDealRoiPercent = 45, PinnedStockFillsSlots = true,
         },
         _ => throw new ArgumentException($"There are old and new rules, but no '{name}'."),
     };

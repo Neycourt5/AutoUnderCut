@@ -137,7 +137,8 @@ internal sealed partial class Decisions
 
     /// <summary>
     /// ProcurementController.NonPreferredSpendableGil: a fifth of the gil for lines that are not
-    /// pinned, or all of it while there are more open slots than they can fill from the bags.
+    /// pinned, or all of it while there are more open slots than the bags can fill: with such lines
+    /// alone, or (new) with anything in them.
     /// </summary>
     private uint OrdinaryGil(IReadOnlyList<StockExposure> bags)
     {
@@ -145,7 +146,7 @@ internal sealed partial class Decisions
 #if V77
         var ready = ordinary.Sum(x => x.SaleSlots);
 #else
-        var ready = ListableSlots(ordinary);
+        var ready = ListableSlots(Settings.PinnedStockFillsSlots ? bags : ordinary);
 #endif
         if (trader.FreeSaleSlots > ready)
             return trader.SpendableGil;
@@ -186,17 +187,17 @@ internal sealed partial class Decisions
     }
 
     /// <summary>
-    /// A margin that rises with the days of stock already held is a rule of later Core libraries.
-    /// Asked for with one that does not have it, the run stops instead of quietly ignoring it.
+    /// A margin that rises with the days of stock already held and good deals that may take all the
+    /// gil are rules of later Core libraries. Asked for with one that does not have them, the run
+    /// stops instead of quietly ignoring it.
     /// </summary>
-    private ProcurementEconomicPolicy WithRisingMargin(ProcurementEconomicPolicy policy)
+    private ProcurementEconomicPolicy WithLaterRules(ProcurementEconomicPolicy policy)
     {
-        if (Settings.MarginPointsPerDay <= 0)
-            return policy;
-        var rises = typeof(ProcurementEconomicPolicy).GetProperty("MarginPointsPerDay") ?? throw new InvalidOperationException(
-            "This build's Core knows no margin that rises with the stock held. See 'Old rules against new ones' in the README.");
         var changed = policy with { };
-        rises.SetValue(changed, Settings.MarginPointsPerDay);
+        foreach (var (rule, value) in new[] { ("MarginPointsPerDay", Settings.MarginPointsPerDay), ("GoodDealRoiPercent", Settings.GoodDealRoiPercent) })
+            if (value > 0)
+                (typeof(ProcurementEconomicPolicy).GetProperty(rule) ?? throw new InvalidOperationException(
+                    $"This build's Core knows no {rule}. See 'Old rules against new ones' in the README.")).SetValue(changed, value);
         return changed;
     }
 

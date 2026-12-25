@@ -227,7 +227,7 @@ public sealed class SimulationTests
         // The settings this version ships with are the old rules, under their one name.
         Assert.Equal(new Settings(), new Settings().With("Rules=old"));
         var scenario = Named("rich", 0.5);
-        var changed = scenario.Settings.With("EnoughFillsOpenSlots=true").With("StockedTripProfit=100000").With("CoverageDays=1.5");
+        var changed = scenario.Settings.With("EnoughFillsOpenSlots=true").With("StockedTripProfit=100000").With("CoverageDays=1.5").With("PinnedStockFillsSlots=true");
         IEnumerable<(int, int, long, uint, uint, double)> Lots(Trader trader) => trader.World.AllOffers()
             .Select(x => (x.Line, x.World, x.Offer.Id, x.Offer.Price, x.Offer.Units, x.Offer.Appears));
         var (before, after) = (Run(scenario), Run(scenario, settings: changed));
