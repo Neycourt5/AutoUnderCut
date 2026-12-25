@@ -132,7 +132,7 @@ public sealed partial class DashboardWindow
     private IEnumerable<AutomationLogEntry> LogEntries()
     {
         var least = logFilter switch { 0 => AutomationLogLevel.Debug, 1 => AutomationLogLevel.Information, _ => AutomationLogLevel.Warning };
-        return log.Snapshot().Where(x => x.Level >= least);
+        return log.Snapshot(least);
     }
 
     private static string LogLine(AutomationLogEntry entry) => $"{entry.Timestamp:HH:mm:ss}  {(entry.Level switch

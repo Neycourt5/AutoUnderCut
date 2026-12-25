@@ -424,6 +424,11 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     }
 
     public void Halt(string reason = "Stopped by user.")
+        => HaltWith(AutomationLogLevel.Warning, $"Automation halted: {reason}", reason);
+
+    public void Pause(string reason) => HaltWith(AutomationLogLevel.Information, reason, reason);
+
+    private void HaltWith(AutomationLogLevel level, string line, string reason)
     {
         RequiresManualRestart = true;
         sessionCancellation?.Cancel();
@@ -437,7 +442,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
         retainerListings.CancelBankDialog();
         State = AutomationState.Halted;
         detail = reason;
-        log.Add(AutomationLogLevel.Warning, $"Automation halted: {reason}");
+        log.Add(level, line);
     }
 
     private void OnFrameworkUpdate(IFramework _)

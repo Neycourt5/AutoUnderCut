@@ -23,4 +23,6 @@ public interface IRetainerAutomation
     bool RequiresManualRestart { get; }
     void StartNow();
     void Halt(string reason);
+    /// <summary>Halt as part of the work, not because something is wrong: a trip leaves, or the player pressed Stop.</summary>
+    void Pause(string reason) => Halt(reason);
 }

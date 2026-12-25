@@ -62,6 +62,6 @@ public sealed class GuidedProcurementWindow : Window
             procurement.CompleteGuidedWorldReview();
         ImGui.SameLine();
         if (ImGui.Button("Stop guided route"))
-            procurement.Halt("Guided market route stopped by user.");
+            procurement.StopForPlayer("Guided market route stopped by user.");
     }
 }

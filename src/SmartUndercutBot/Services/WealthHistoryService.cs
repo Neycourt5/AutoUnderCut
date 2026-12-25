@@ -20,6 +20,7 @@ public sealed class WealthHistoryService : IDisposable
     private readonly AutomationLog log;
     private readonly string? configDirectory;
     private readonly TimeProvider time;
+    private readonly Func<Func<string?>, Task<string?>> runWrite;
     private string? file;
     private ulong activeCharacter;
     private WealthHistory history = new();
@@ -27,7 +28,13 @@ public sealed class WealthHistoryService : IDisposable
     private DateTimeOffset lastSavedAt;
     private bool dirty;
     private bool primaryValidated;
+    // The write under way; its result is what went wrong, or null.
+    private Task<string?>? writing;
 
+    /// <param name="runWrite">
+    /// How a routine save is run, a background thread unless given. Waiting for the disk took up to
+    /// a second on the game's own thread, a second in which the game stood still.
+    /// </param>
     public WealthHistoryService(
         IFramework framework,
         Func<PortfolioValuation> readValuation,
@@ -35,7 +42,8 @@ public sealed class WealthHistoryService : IDisposable
         string? configDirectory,
         TimeProvider? timeProvider = null,
         Func<ulong>? characterId = null,
-        Func<bool>? canRecord = null)
+        Func<bool>? canRecord = null,
+        Func<Func<string?>, Task<string?>>? runWrite = null)
     {
         this.framework = framework;
         this.readValuation = readValuation;
@@ -43,6 +51,7 @@ public sealed class WealthHistoryService : IDisposable
         this.configDirectory = string.IsNullOrWhiteSpace(configDirectory) ? null : configDirectory;
         this.characterId = characterId;
         this.canRecord = canRecord;
+        this.runWrite = runWrite ?? Task.Run;
         time = timeProvider ?? TimeProvider.System;
         if (characterId is null)
         {
@@ -59,7 +68,7 @@ public sealed class WealthHistoryService : IDisposable
         history = new WealthHistory();
         nextPoll = default;
         dirty = true;
-        Save();
+        SaveNow();
     }
 
     private void OnUpdate(IFramework _)
@@ -72,10 +81,11 @@ public sealed class WealthHistoryService : IDisposable
             if (now < nextPoll)
                 return;
             nextPoll = now + PollInterval;
+            TakeWriteResult();
             var saveDue = now - lastSavedAt >= SaveInterval;
             // Retry a failed write even when no new valuation has arrived.
             if (saveDue)
-                Save();
+                BeginSave();
             if (canRecord?.Invoke() == false)
                 return;
 
@@ -93,11 +103,8 @@ public sealed class WealthHistoryService : IDisposable
             if (!history.Record(sample, MinimumInterval))
                 return;
             dirty = true;
-            if (!saveDue)
-                return;
-            Save();
-            if (!dirty)
-                lastSavedAt = now;
+            if (saveDue)
+                BeginSave();
         }
         catch (Exception ex)
         {
@@ -119,7 +126,7 @@ public sealed class WealthHistoryService : IDisposable
         if (id == activeCharacter)
             return true;
 
-        Save();
+        SaveNow();
         // Do not abandon unsaved data when a write has temporarily failed.
         if (dirty)
             return false;
@@ -178,40 +185,80 @@ public sealed class WealthHistoryService : IDisposable
         return null;
     }
 
-    private void Save()
+    private void BeginSave() => BeginSave(runWrite);
+
+    private void BeginSave(Func<Func<string?>, Task<string?>> run)
     {
-        if (!dirty)
+        if (!dirty || writing is not null)
             return;
-        if (file is null)
+        // What changes from here on belongs to the next save.
+        dirty = false;
+        if (file is not { } path)
+            return;
+        var samples = history.Samples.ToArray();
+        var keepsBackup = primaryValidated;
+        writing = run(() => Write(path, samples, keepsBackup));
+        TakeWriteResult();
+    }
+
+    private void TakeWriteResult()
+    {
+        if (writing is not { IsCompleted: true } finished)
+            return;
+        writing = null;
+        var problem = finished.IsCompletedSuccessfully ? finished.Result
+            : finished.Exception?.GetBaseException().Message ?? "The save was cancelled.";
+        if (problem is null)
         {
-            dirty = false;
+            primaryValidated = true;
+            lastSavedAt = time.GetUtcNow();
             return;
         }
+        dirty = true;
+        log.Add(AutomationLogLevel.Warning, $"Could not save the wealth history: {problem}");
+    }
+
+    /// <summary>Write anything unsaved on the calling thread. For shutting down and changing character.</summary>
+    private void SaveNow()
+    {
+        try { writing?.Wait(TimeSpan.FromSeconds(10)); }
+        catch (AggregateException) { /* its result is taken in below */ }
+        TakeWriteResult();
+        // Two writers would share one temporary file.
+        if (writing is not null)
+        {
+            dirty = true;
+            return;
+        }
+        BeginSave(write => Task.FromResult(write()));
+    }
+
+    private static string? Write(string file, WealthSample[] samples, bool keepsBackup)
+    {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             var temporary = file + ".tmp";
             using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(stream, history.Samples);
+                JsonSerializer.Serialize(stream, samples);
                 stream.Flush(flushToDisk: true);
             }
             if (File.Exists(file))
-                File.Replace(temporary, file, primaryValidated ? file + ".bak" : null);
+                File.Replace(temporary, file, keepsBackup ? file + ".bak" : null);
             else
                 File.Move(temporary, file);
-            primaryValidated = true;
-            dirty = false;
+            return null;
         }
         catch (Exception ex)
         {
-            log.Add(AutomationLogLevel.Warning, $"Could not save the wealth history: {ex.Message}");
+            return ex.Message;
         }
     }
 
     public void Dispose()
     {
         framework.Update -= OnUpdate;
-        Save();
+        SaveNow();
     }
 }

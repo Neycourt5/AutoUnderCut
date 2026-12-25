@@ -77,8 +77,16 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
         // previous item and the request would never be seen to finish.
         var before = proxy == null ? 0 : proxy->SearchItemId;
         requestResultHook.Original(proxy, count, error);
-        var after = proxy == null ? 0 : proxy->SearchItemId;
-        response.ReceiveCount(before, after, count, error);
+        // The game called this. An exception that leaves it takes the game down, not the plugin.
+        try
+        {
+            var after = proxy == null ? 0 : proxy->SearchItemId;
+            response.ReceiveCount(before, after, count, error);
+        }
+        catch (Exception ex)
+        {
+            log.Add(AutomationLogLevel.Error, $"MARKET READ: the answer for item {before} could not be taken in: {ex}");
+        }
     }
 
     private void OnOfferings(IMarketBoardCurrentOfferings offerings) => response.ReceiveRows(
@@ -109,6 +117,18 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
     private void OnPurchaseResponse(InfoProxyItemSearch* proxy, uint itemId, uint error)
     {
         purchaseResponseHook.Original(proxy, itemId, error);
+        try
+        {
+            NotePurchaseResponse(itemId, error);
+        }
+        catch (Exception ex)
+        {
+            log.Add(AutomationLogLevel.Error, $"MARKET BUY: the server's answer for item {itemId} could not be taken in: {ex}");
+        }
+    }
+
+    private void NotePurchaseResponse(uint itemId, uint error)
+    {
         if (pendingPurchaseItem == 0) return;
         // High-quality answers name item + 1,000,000. Comparing raw ids dropped every
         // HQ rejection, so a stack someone else bought first waited out the 30-second
@@ -219,7 +239,8 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
     {
         if (lastSearchStatus == search.Status) return;
         lastSearchStatus = search.Status;
-        log.Add(AutomationLogLevel.Information, $"MARKET SEARCH {search.Status}");
+        // A detail for the file: eight of these came with every item looked up, a fifth of all lines.
+        log.Add(AutomationLogLevel.Debug, $"MARKET SEARCH {search.Status}");
     }
 
     private sealed class SearchUi(MarketPurchaseService owner) : IMarketSearchUi
@@ -278,7 +299,7 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
                 // No input callback to drive: use the addon's own entry point rather
                 // than stalling the whole route.
                 addon->RunSearch(true);
-            owner.log.Add(AutomationLogLevel.Information,
+            owner.log.Add(AutomationLogLevel.Debug,
                 $"MARKET SEARCH submitted '{name}'; mode={addon->Mode}, " +
                 $"filter={addon->SelectedFilter}, callback={callback}.");
             return true;

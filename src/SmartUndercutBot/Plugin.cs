@@ -406,18 +406,31 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnFrameworkUpdate(IFramework _)
     {
+        // Each on its own: one that keeps failing must not keep the others from saving.
+        Guarded("settings", () => { configuration.Update(); ReportSaveProblem(); });
+        Guarded("price memory", () => priceMemory.Update());
+        Guarded("trade books", () => tradeLedger.Update(stockAutomation.IsRunning));
+        Guarded("market scan", () => marketScan.Update());
+        Guarded("steady goods", () => steadyGoods.Update());
+    }
+
+    private readonly Dictionary<string, DateTimeOffset> failedUpdates = [];
+
+    private void Guarded(string what, System.Action update)
+    {
         try
         {
-            configuration.Update();
-            ReportSaveProblem();
-            priceMemory.Update();
-            tradeLedger.Update(stockAutomation.IsRunning);
-            marketScan.Update();
-            steadyGoods.Update();
+            update();
         }
         catch (Exception ex)
         {
-            PluginLog.Warning(ex, "Price memory or market scan update failed.");
+            // This runs every frame. Once a minute says as much as sixty times a second.
+            var now = DateTimeOffset.UtcNow;
+            if (failedUpdates.TryGetValue(what, out var last) && now - last < TimeSpan.FromMinutes(1))
+                return;
+            failedUpdates[what] = now;
+            PluginLog.Warning(ex, $"The update of the {what} failed.");
+            automationLog.Add(AutomationLogLevel.Warning, $"The update of the {what} failed ({ex.Message}). It is tried again.");
         }
     }
 

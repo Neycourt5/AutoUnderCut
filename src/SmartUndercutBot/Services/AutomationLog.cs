@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using Dalamud.Plugin.Services;
+using SmartUndercutBot.Core.Services;
 
 namespace SmartUndercutBot.Services;
 
@@ -15,8 +15,9 @@ public sealed record AutomationLogEntry(DateTimeOffset Timestamp, AutomationLogL
 
 public sealed class AutomationLog
 {
-    private const int Capacity = 500;
-    private readonly ConcurrentQueue<AutomationLogEntry> entries = new();
+    // Debug, Information, Warning and Error. Each keeps its own, so that details do not push
+    // out what the bot did, and neither of them a warning.
+    private readonly LaneBuffer<AutomationLogEntry> entries = new(300, 700, 150, 150);
     private readonly IPluginLog pluginLog;
     // Everything, including Debug, goes to the file. The in-game view keeps only the
     // most recent entries, which is not enough to diagnose a run after the fact.
@@ -34,9 +35,7 @@ public sealed class AutomationLog
     public void Add(AutomationLogLevel level, string message)
     {
         var now = DateTimeOffset.Now;
-        entries.Enqueue(new AutomationLogEntry(now, level, message));
-        while (entries.Count > Capacity)
-            entries.TryDequeue(out _);
+        entries.Add((int)level, new AutomationLogEntry(now, level, message));
         file.Add($"{now:HH:mm:ss.fff} [{level.ToString()[0]}] {message}");
 
         switch (level)
@@ -51,5 +50,7 @@ public sealed class AutomationLog
     /// <summary>Write the last lines before the plugin unloads.</summary>
     public void Flush() => file.Flush();
 
-    public IReadOnlyList<AutomationLogEntry> Snapshot() => entries.ToArray();
+    /// <summary>What is kept in the game of this level and above, oldest first.</summary>
+    public IReadOnlyList<AutomationLogEntry> Snapshot(AutomationLogLevel least = AutomationLogLevel.Debug) =>
+        entries.Snapshot((int)least);
 }

@@ -574,7 +574,7 @@ public sealed partial class ProcurementController
         BeginTripRecord(surveyTrip ? TripKind.Survey : aimedTrip ? TripKind.Targeted : TripKind.FullCircuit,
             stockHuntWorlds.Skip(1), nextTrip?.Forecast.ExpectedProfit ?? 0m);
         ledger.ClearBagStockQueue();
-        repricing.Halt("Paused for home price checks and priority shopping.");
+        repricing.Pause("Paused for home price checks and priority shopping.");
         ownsRetainerPause = true;
         market.CloseRetainerList();
         log.Add(AutomationLogLevel.Debug,

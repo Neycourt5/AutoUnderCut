@@ -463,6 +463,9 @@ public sealed partial class ProcurementController : IDisposable
     public void Halt(string reason = "Procurement stopped by user.")
         => StopRoute(reason, DateTimeOffset.MaxValue);
 
+    /// <summary>The player pressed Stop: the same halt, without a warning about it.</summary>
+    public void StopForPlayer(string reason) => StopRoute(reason, DateTimeOffset.MaxValue, AutomationLogLevel.Information);
+
     // A stop that only reflects a passing condition - no capacity yet, Lifestream
     // still busy, a scan that failed - must not disable unattended procurement for
     // the rest of the session. Those schedule a retry; a user stop and an
@@ -483,7 +486,7 @@ public sealed partial class ProcurementController : IDisposable
     private bool IsStrandedByStopping => activeRunMode != ProcurementRunMode.None &&
         !string.IsNullOrWhiteSpace(homeWorld) && !retainerListings.IsRetainerListOpen;
 
-    private void StopRoute(string reason, DateTimeOffset resumeAt)
+    private void StopRoute(string reason, DateTimeOffset resumeAt, AutomationLogLevel level = AutomationLogLevel.Warning)
     {
         if (resumeAt == DateTimeOffset.MaxValue)
             ownsRetainerPause = goingHomeOnly = false;
@@ -499,7 +502,7 @@ public sealed partial class ProcurementController : IDisposable
         resumeStoppedRouteAt = resumeAt;
         State = ProcurementState.Halted;
         detail = reason;
-        log.Add(AutomationLogLevel.Warning, reason);
+        log.Add(level, reason);
         // What the trip learned about its markets outlives the trip, however it ended.
         SaveRememberedBargains();
         EndTripRecord(reason);
@@ -925,7 +928,7 @@ public sealed partial class ProcurementController : IDisposable
         }
 
         ledger.ClearBagStockQueue();
-        repricing.Halt("Paused while the live all-world stock hunt runs.");
+        repricing.Pause("Paused while the live all-world stock hunt runs.");
         ownsRetainerPause = true;
         market.CloseRetainerList();
         activeRunMode = ProcurementRunMode.AutomaticPurchase;
@@ -1024,7 +1027,7 @@ public sealed partial class ProcurementController : IDisposable
         // Purchased stock owns its landed-cost ledger entries. Drop an older bag-refill
         // queue first so the two sources cannot merge under the same item key.
         ledger.ClearBagStockQueue();
-        repricing.Halt("Paused while procurement runs.");
+        repricing.Pause("Paused while procurement runs.");
         ownsRetainerPause = true;
         activeRunMode = mode;
         runAfterScan = ProcurementRunMode.None;

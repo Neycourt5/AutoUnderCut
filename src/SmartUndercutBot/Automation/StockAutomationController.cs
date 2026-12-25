@@ -43,8 +43,8 @@ public sealed class StockAutomationController(
     {
         // Disarm scheduling as well as active work, including after a plugin reload.
         configuration.Current.DisableStockAutomation();
-        automation.Halt(reason);
-        procurement.Halt(reason);
+        automation.Pause(reason);
+        procurement.StopForPlayer(reason);
         bagListing.Halt(reason);
         if (!configuration.Save())
             configuration.NoteUnsavedStop();

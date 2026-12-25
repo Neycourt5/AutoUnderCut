@@ -141,6 +141,42 @@ public sealed class WealthHistoryServiceTests
     }
 
     [Fact]
+    public void ASlowDiskDoesNotHoldUpTheGame()
+    {
+        using var fixture = new Fixture();
+        var started = new List<(Func<string?> Write, TaskCompletionSource<string?> Done)>();
+        fixture.RunWrite = write =>
+        {
+            started.Add((write, new()));
+            return started[^1].Done.Task;
+        };
+        var service = fixture.CreateService();
+        fixture.Pulse();
+        // The game goes on while the disk is busy, and no second write starts beside the first.
+        fixture.Valuation = fixture.Valuation with { CurrentGil = 900, ProjectedWealthMarketAligned = 9_400 };
+        fixture.Pulse(TimeSpan.FromMinutes(16));
+        fixture.Pulse(TimeSpan.FromMinutes(16));
+        Assert.Single(started);
+        Assert.Equal(2, service.History.Samples.Count);
+
+        // The disk was full. Nothing is lost: the next look writes everything again.
+        started[0].Done.SetResult("There is not enough space on the disk.");
+        fixture.Pulse(TimeSpan.FromSeconds(6));
+        Assert.Contains(fixture.Log.Messages, x => x.Contains("Could not save the wealth history: There is not enough space"));
+        Assert.Equal(2, started.Count);
+        started[1].Done.SetResult(started[1].Write());
+        Assert.Equal(2, JsonSerializer.Deserialize<List<WealthSample>>(File.ReadAllText(fixture.HistoryFile))!.Count);
+
+        // On the way out it is written on the spot, whatever the background does.
+        fixture.Pulse(TimeSpan.FromSeconds(6));
+        fixture.Valuation = fixture.Valuation with { CurrentGil = 901, ProjectedWealthMarketAligned = 9_401 };
+        fixture.Pulse(TimeSpan.FromSeconds(16));
+        service.Dispose();
+        Assert.Equal(2, started.Count);
+        Assert.Equal(9_401ul, JsonSerializer.Deserialize<List<WealthSample>>(File.ReadAllText(fixture.HistoryFile))![^1].Total);
+    }
+
+    [Fact]
     public void ABusyWalletDoesNotRewriteTheFileEveryFewSeconds()
     {
         using var fixture = new Fixture();
@@ -203,7 +239,10 @@ public sealed class WealthHistoryServiceTests
 
         public WealthHistoryService CreateService() => new(
             framework, () => Valuation, Log, directory, Clock,
-            UseCharacters ? () => Character : null, () => Ready);
+            UseCharacters ? () => Character : null, () => Ready, RunWrite);
+
+        /// <summary>Saves run at once unless a test wants to see them under way.</summary>
+        public Func<Func<string?>, Task<string?>> RunWrite { get; set; } = write => Task.FromResult(write());
 
         public void Pulse(TimeSpan elapsed = default)
         {

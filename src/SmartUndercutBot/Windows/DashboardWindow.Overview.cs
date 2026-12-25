@@ -251,8 +251,8 @@ public sealed partial class DashboardWindow
                 : $"Food and potions are no longer bought: their season ends {end:d MMMM}.", Tab.Settings));
         if (books.StartedAt is null)
             notices.Add(new(Ui.Blue, "Profit is counted from the first complete retainer check on. Nothing before that can be worked out."));
-        foreach (var entry in log.Snapshot().Reverse()
-                     .Where(x => x.Level >= AutomationLogLevel.Warning && now - x.Timestamp < TimeSpan.FromHours(12)).Take(3))
+        foreach (var entry in log.Snapshot(AutomationLogLevel.Warning).Reverse()
+                     .Where(x => now - x.Timestamp < TimeSpan.FromHours(12)).Take(3))
             notices.Add(new(entry.Level == AutomationLogLevel.Error ? Ui.Critical : Ui.Warning,
                 $"{Sentence(Ui.Ago(entry.Timestamp, now)).TrimEnd('.')}: {entry.Message}", Tab.Activity));
         return notices;
