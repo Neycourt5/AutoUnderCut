@@ -34,8 +34,10 @@ Readings are kept in the price memory (`PriceMemory`) for seven days and own sal
 **No remembered or public price is ever bought on.** They only decide where to look.
 
 A live board counts as read when every row the game announced has arrived and nothing has changed
-for a moment (`MarketResponseTracker`). An empty board is believed after 2.5 seconds of silence,
-is never used as a home price, and is read again.
+for a moment (`MarketResponseTracker`). A retainer check only needs the cheapest rival, so it is
+content with the first pages, unless nothing but your own listings or the other quality is on them
+(`MarketReadPolicy`). An empty board is believed after 2.5 seconds of silence, is never used as a home
+price, and is read again.
 
 **Units sold a day** (`SalesVelocityPolicy`) come from the last 300 sales. If those cover less
 than a week, the rate is measured over the days they do cover.
@@ -49,7 +51,8 @@ than a week, the rate is measured over the days they do cover.
 
 The cheapest real competitor is the first price that has more cheaper units in front of it than
 the market buys in half a day†. In a market that buys 800 a day, two cheap potions in front change
-nothing; five hundred do. Your own retainers are left out.
+nothing; five hundred do. Your own retainers are left out. This is how a purchase is judged. What is
+already on sale follows the cheapest competitor, whatever its size (section 10).
 
 ## 4. What a lot has to earn
 
@@ -273,12 +276,15 @@ Materia XI, 3 for Command Materia XII and 5 for Mason's Abrasive.
 1. **The board could not be read:** change nothing.
 2. **No competitor:** raise to 110%† of recent sales of the same quality, if the whole board was
    read. Otherwise change nothing.
-3. **Usual case:** 1 gil† under the cheapest real competitor, as defined in section 3.
+3. **Usual case:** 1 gil† under the cheapest competitor on the board, however few units it has. Only
+   a stack that goes up from the bags passes over small lots in front of it: what half a day of
+   sales buys up, and at most half its own size.
 4. **A price 60%† below recent sales** is taken for a mistake or a price war, and nothing changes.
    Stock that still earns a profit there may follow.
 5. **Below cost:** go to break-even at once. If the market stays below cost for 24 hours†, follow it
    to at most 5%† under cost. Steady sellers wait for 72 hours, because one cheap listing in a slow
-   market is usually bought within a day or two and the price is back.
+   market is usually bought within a day or two and the price is back. The clock stops when none of
+   the item is on sale any more, so the next purchase does not inherit it.
 6. **Lower than necessary:** raise to just under the cheapest competitor, at most 110%† of recent
    sales.
 7. **Already the cheapest:** change nothing.
@@ -377,8 +383,12 @@ between a login and the first check, when a bought piece may have sold unseen. W
 than the one the purchases are on record for, or with **Check every retainer** off, none of these
 goods are bought or listed, because it cannot be told whose they are.
 
-**When it ends.** What no longer passes is not bought any more, and what is held is sold as usual. The
-same happens to all of them when the switch is turned off, and after 2 February 2027†.
+**When it ends.** What no longer passes is not bought any more, and what is held is sold as usual. A
+line that is already traded may slip further than a new one: the median of its last five sales may
+be a fifth under the planned price, which then follows it down. All of them end when the switch is
+turned off, and on 2 February 2027†. From that day on, materia XI and XII is not bought either, whether
+the switch is on or off: it takes days to sell too, and after the last expansion the top grades lost
+about half their price within a month.
 
 **Left out:** gear, because the game puts it into the Armoury Chest and the plugin only sees the bags;
 materials bought with tomestones; normal quality of goods that also come in high quality, while only

@@ -33,7 +33,8 @@ Start repeats this until you stop it:
 ### Pricing
 
 - The usual price is 1 gil under the cheapest real competitor.
-- A few cheap units that the market buys up within half a day are ignored.
+- When stock goes up from the bags, a few cheap units that the market buys up within half a day are
+  passed over. What is on sale already follows the cheapest one.
 - A price that is lower than it needs to be is raised, to at most 110% of recent sales.
 - Stock whose cost is known is not sold at a loss, with two exceptions. If the market stays below
   its cost for 24 hours, it may go down to 5% under cost. And if you press **Take the loss** on the
@@ -127,7 +128,7 @@ If you log in with another character, the trip of the first one ends there and s
 
 | Tab | What it answers |
 |---|---|
-| **Overview** | What did I earn, where is my gil, what happens next, does anything need me? |
+| **Overview** | Am I getting richer, what did I earn, where is my gil, what happens next, does anything need me? |
 | **Stock** | What do I hold, what did it cost, how long will it last, what may be sold? |
 | **Shopping** | Where does the next trip go, and why was each item bought or skipped? |
 | **Markets** | What do my lines cost elsewhere, and what else sells well or steadily? |
@@ -141,7 +142,14 @@ If you log in with another character, the trip of the first one ends there and s
 with the buyer tax, minus teleport fees. Only sales of stock whose cost is known count. Unsold
 stock is shown at what it cost, and what it might bring is a separate, clearly marked estimate.
 
-The books begin when this version first runs. Nothing from before is guessed.
+The books begin when this version first runs. Nothing from before is guessed. If you take gil off a
+retainer yourself before the plugin has seen a sale, the next checks look for it in your wallet and
+book the sales it paid for.
+
+**Net worth** is your gil plus your stock at what it cost. Buying leaves it as it is, and a sale moves
+it by what it earned. So the graph on the Overview goes up when you have really got richer, and not
+when the bags get fuller. Days from before the graph existed are worked out once from the books. The
+thin gray line under **Results > Wealth** is the same stock at today's prices.
 
 ## Settings worth knowing
 
@@ -154,7 +162,8 @@ The books begin when this version first runs. Nothing from before is guessed.
 - **Other goods too** (Markets, off): lets the daily look add dyes, materials and gear as well.
 - **Buy steady sellers** (Markets, on): with how much of your gil and sale slots they may take, and
   their last day. That is 2 February 2027, three weeks before the next expansion, when many of these
-  prices are expected to fall. Whatever is left on that day is sold off.
+  prices are expected to fall. Materia XI and XII is not bought from that day on either. Whatever is
+  left then is sold off.
 - **Shop in the other region too** (Trips), **Fill every retainer** (Stock levels) and **Recover
   on its own** (Automation) are on. Each can be switched off.
 - **Your retainers' city** is not a setting here, but it matters a great deal: each city takes
@@ -188,11 +197,12 @@ about your character, retainers, gil or sales leaves your computer.
 | File | Contents |
 |---|---|
 | `SmartUndercutBot.json` | Settings, rules and what your stock cost |
+| `SmartUndercutBot.json.version-*` | Your settings from before an update that changed some |
 | `SmartUndercutBot/trade-ledger-*.json` | Purchases, sales, trips and daily results |
 | `SmartUndercutBot/price-memory-*.json` | Prices seen in the last seven days |
 | `SmartUndercutBot/portfolio-*.json` | What is on your retainers and in your bags |
 | `SmartUndercutBot/steady-goods-*.json` | The steady sellers found by the last look |
-| `SmartUndercutBot/wealth-history-*.json` | The wealth graph |
+| `SmartUndercutBot/wealth-history-*.json` | The net worth graph |
 | `SmartUndercutBot/logs` | One log for each session |
 
 Each has a `.bak` copy, except the logs.
