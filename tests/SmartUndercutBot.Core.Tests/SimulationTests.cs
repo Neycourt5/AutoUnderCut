@@ -37,14 +37,14 @@ public sealed class SimulationTests
     }
 
     [Theory]
-    [InlineData("ordinary")]
-    [InlineData("crash")]
-    [InlineData("failed-trips")]
-    [InlineData("full-retainers")]
-    [InlineData("books")]
-    public void EveryGilAndEveryUnitIsAccountedFor(string key)
+    [InlineData("ordinary", 2)]
+    [InlineData("crash", 2)]
+    [InlineData("failed-trips", 2)]
+    [InlineData("full-retainers", 2)]
+    [InlineData("books", 1)]
+    public void EveryGilAndEveryUnitIsAccountedFor(string key, int days)
     {
-        var scenario = Named(key, 2);
+        var scenario = Named(key, days);
         var trader = Run(scenario);
         var lines = LinesOf(scenario);
         var figures = trader.Results.Figures;
@@ -152,6 +152,29 @@ public sealed class SimulationTests
         }).ToArray();
         Assert.InRange(boards.Average(x => x.Length), 2, 8);
         Assert.InRange(boards.Average(x => x.DefaultIfEmpty().Max()), 8, 40);
+
+        // One seller's lots come up together, and nearly all of them are of one size.
+        var piles = new World(Named("snapshot", 1), popcorn, 1).AllOffers().GroupBy(x => (x.World, x.Offer.Appears)).Where(x => x.Count() >= 5).ToArray();
+        Assert.True(piles.Length > 20);
+        Assert.InRange(piles.Average(x => x.GroupBy(y => y.Offer.Units).Max(y => y.Count()) / (double)x.Count()), .85, .99);
+    }
+
+    [Fact]
+    public void TheMarketsOfDecemberOpenAtThePricesThePlayerSaw()
+    {
+        // The home price is not left to chance until the trader starts: popcorn as it was, Mind a sixth under its price of the days before.
+        LineSpec[] seen = [.. December.Lines.Where(x => x.Before is not null)];
+        Assert.Equal(7, seen.Length);
+        for (var seed = 1ul; seed <= 5; seed++)
+        {
+            var world = new World(Named("snapshot", 1), seen, seed);
+            while (world.Now < World.Start)
+                world.Step();
+            double Front(string line) => world.Board(Array.FindIndex(seen, x => x.Name.Contains(line, StringComparison.Ordinal)))[0].Price /
+                seen.First(x => x.Name.Contains(line, StringComparison.Ordinal)).Price;
+            Assert.InRange(Front("Popcorn"), .92, 1.08);
+            Assert.InRange(Front("Mind"), .74, .94);
+        }
     }
 
     [Fact]
@@ -191,10 +214,11 @@ public sealed class SimulationTests
     public void MoreOfOneItemThanUsualOnlyGoesWhereASlotWouldStayEmpty()
     {
         var scenario = Named("concentrated", 1);
-        Assert.Equal(9, Run(scenario).Results.MostOfOneItem);
-        var filled = Run(scenario, settings: scenario.Settings.With("MostListingsToFillSlots=20").With("SlotsKeptForWholeListings=0"));
-        Assert.InRange(filled.Results.MostOfOneItem, 10, 20);
-        Assert.True(filled.Results.Figures["Open slots at home"] < Run(scenario).Results.Figures["Open slots at home"]);
+        var usual = Run(scenario).Results;
+        var filled = Run(scenario, settings: scenario.Settings.With("MostListingsToFillSlots=20").With("SlotsKeptForWholeListings=0")).Results;
+        Assert.Equal(9, usual.MostOfOneItem);
+        Assert.InRange(filled.MostOfOneItem, 10, 20);
+        Assert.True(filled.Figures["Open slot hours a day"] < usual.Figures["Open slot hours a day"]);
     }
 
     [Fact]

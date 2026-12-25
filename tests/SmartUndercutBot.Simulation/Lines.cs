@@ -20,10 +20,14 @@ public enum LineKind { Food, Potion, Dye, Materia, Reagent, Steady }
 /// What sellers at home hold it to be worth, against the price. They undercut one another from
 /// there, and this is set so that the front of the board ends up at the price that was measured.
 /// </param>
+/// <param name="Before">
+/// The home price of the eight days before the trader starts against the price, newest first, where
+/// enough was sold to tell. It moved this way then, and by chance only from the start on.
+/// </param>
 public sealed record LineSpec(
     uint ItemId, string Name, LineKind Kind, double Price, double UnitsPerDay, SizeMix Wanted, SizeMix Rows, int Board,
     double Spread, double CheapLotsPerDay, SizeMix Lots, double Swing = 0.10, double Wander = 0.05, double Drift = 0, int Stack = 99,
-    Supply? America = null, Supply? Europe = null, double AskedAtHome = 1)
+    Supply? America = null, Supply? Europe = null, double AskedAtHome = 1, double[]? Before = null)
 {
     public bool HighQuality => Kind is LineKind.Food or LineKind.Potion;
     public bool Consumable => HighQuality;

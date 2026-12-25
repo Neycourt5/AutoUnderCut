@@ -364,9 +364,20 @@ internal sealed class World
             path[s] = slow + (everywhere ? 0 : fast) + Math.Max(0, day) * (line.Drift + scenario.DriftPerDay);
         }
         for (var s = 0; s < Steps; s++)
-            path[s] = Math.Max(1, line.Price * (everywhere ? 1 : line.AskedAtHome) * Math.Exp(path[s] - slowAtStart) *
+            path[s] = Math.Max(1, line.Price * (everywhere ? 1 : line.AskedAtHome) *
+                (line.Before is { } before && s < start ? everywhere ? 1 : Was(before, (start - s) / (double)StepsPerDay) : Math.Exp(path[s] - slowAtStart)) *
                 Shocks(line, s, x => !everywhere || x.Elsewhere ? x.Price : 1));
         return path;
+    }
+
+    /// <summary>The price so many days before the start, from the middle of one day to the middle of the next.</summary>
+    private static double Was(double[] before, double daysAgo)
+    {
+        var place = daysAgo - 0.5;
+        if (place <= 0)
+            return 1 + (before[0] - 1) * daysAgo * 2;
+        var day = Math.Min((int)place, before.Length - 1);
+        return before[day] + (before[Math.Min(day + 1, before.Length - 1)] - before[day]) * (place - day);
     }
 
     private double[] DemandPath(LineSpec line) => Enumerable.Range(0, Steps).Select(s => Shocks(line, s, x => x.Demand)).ToArray();
@@ -437,8 +448,17 @@ internal sealed class World
     // Listings one seller has up of the same thing on the same world, counted on Europe's boards
     // of popcorn and two potions: often one, now and then twenty.
     private static readonly SizeMix SellersLots = new((1, .42), (2, .15), (3, .13), (5, .15), (8, .09), (16, .06));
+    /// <summary>The chance that a lot has the size of the seller's others: 96% for popcorn, 87 and 89% for two potions.</summary>
+    private const double SameSize = 0.9;
+    /// <summary>
+    /// How long after the one before the next lot of a pile goes, as a part of a lot's usual stay. Two to four
+    /// lots mostly went within the hour, five to nine in half that stay, and twenty in twice of it.
+    /// </summary>
+    private const double NextOfPile = 0.06;
     /// <summary>How much more some worlds sell cheaply than others: half of a day's cheap lots come from one of them.</summary>
     private const double Favour = 2;
+    /// <summary>The part of the sellers who ask what they like.</summary>
+    private const double Alone = 0.1;
     /// <summary>The chance that a world's part and its price are still the same a day later.</summary>
     private const double Lasts = 0.5;
     // How the number of cheap lots goes up and down from day to day, beside the luck of the
@@ -447,8 +467,8 @@ internal sealed class World
     private const double WaveLasts = 0.7;
 
     /// <summary>
-    /// Cheap stock as it really comes: a seller puts up several lots at once, the sellers of one
-    /// world ask about the same, and most of it stays on the same few worlds for days.
+    /// Cheap stock as it really comes: a seller puts up several lots of one size at once, the sellers
+    /// of one world ask about the same, and most of it stays on the same few worlds for days.
     /// </summary>
     private void Stacks(int i, Supply supply, int region, double often, double[] price, List<Offer>[] found, ref long number)
     {
@@ -463,7 +483,7 @@ internal sealed class World
             var day = s / (double)StepsPerDay;
             var from = waves[(int)day];
             // The prices of the last days before the opening go back to the usual ones world by world.
-            var asBefore = Math.Pow(WaveLasts, Math.Max(0, day - WarmupDays));
+            var asBefore = Math.Pow(WaveLasts, Math.Max(0, day - WarmupDays - scenario.Covered));
             var arrivals = Luck.Poisson(Luck.Key(seed, 63, i, s, region), perStep * (from + (waves[(int)day + 1] - from) * (day - (int)day)));
             for (var n = 0; n < arrivals; n++)
             {
@@ -473,16 +493,24 @@ internal sealed class World
                 var picked = Pick(parts, Luck.Uniform(Luck.Mix(key ^ 1)));
                 var world = worlds[picked];
                 var shares = supply.Lately is { } lately && changes[picked] < asBefore ? lately : supply.Shares;
-                // Nine in ten ask what the others on that world ask.
-                var mood = Luck.Uniform(Luck.Mix(key ^ 2)) < 0.9 ? Luck.Uniform(Lasting(61, i, world, day)) : Luck.Uniform(Luck.Mix(key ^ 3));
+                // Nine in ten ask what the others on that world ask. The very cheapest are among those who
+                // do not: 175 piles of popcorn like that stood on 145 worlds and days, and not on a few.
+                var (cheapest, like) = (Supply.Places[1], Luck.Uniform(Luck.Mix(key ^ 3)));
+                var mood = Luck.Uniform(Luck.Mix(key ^ 2)) >= Alone ? cheapest + (1 - cheapest) * Luck.Uniform(Lasting(61, i, world, day))
+                    : like < cheapest / Alone ? like * Alone : cheapest + (1 - cheapest) * (like - cheapest / Alone) / (1 - cheapest / Alone);
                 var asked = (uint)Math.Max(1, Math.Round(price[s] * (shares is null ? UsualShare(mood) : Supply.Along(shares, mood))));
                 var at = (s + Luck.Uniform(Luck.Mix(key ^ 7))) * StepMinutes;
                 var count = SellersLots.Draw(Luck.Uniform(Luck.Mix(key ^ 8)));
-                for (var k = 0; k < count; k++)
+                var size = mix.Draw(Luck.Uniform(Luck.Mix(key ^ 9)));
+                // The pile stands whole until buyers get to it and then goes lot by lot. The large ones are
+                // found the sooner for it, so that a lot stays up as long as it should on average.
+                var longer = supply.Hours / Supply.UsualHours * scenario.LotLife;
+                var gone = at + Life(key) * longer * (1 - NextOfPile * (count - 1) / 2);
+                for (var k = 0; k < count; k++, gone += NextOfPile * supply.Hours * 60 * scenario.LotLife)
                 {
                     var own = Luck.Key(seed, 65, (long)key, k);
-                    found[world].Add(new(((long)i << 32) + ++number, asked, (uint)mix.Draw(Luck.Uniform(Luck.Mix(own ^ 6))), at,
-                        at + Life(own) * supply.Hours / Supply.UsualHours * scenario.LotLife));
+                    found[world].Add(new(((long)i << 32) + ++number, asked,
+                        (uint)(Luck.Uniform(Luck.Mix(own ^ 5)) < SameSize ? size : mix.Draw(Luck.Uniform(Luck.Mix(own ^ 6)))), at, gone));
                 }
             }
         }
@@ -514,9 +542,10 @@ internal sealed class World
         var level = Math.Log(opening);
         return Enumerable.Range(0, Steps / StepsPerDay + 2).Select(midnight =>
         {
-            var day = midnight - WarmupDays;
+            var day = midnight - WarmupDays - scenario.Covered;
+            var lasts = Math.Pow(WaveLasts, Math.Clamp(day, 0, 1));
             if (day > 0)
-                level = level * WaveLasts + WaveSize * Math.Sqrt(1 - WaveLasts * WaveLasts) * Luck.Normal(Luck.Key(seed, 62, line, region, day));
+                level = level * lasts + WaveSize * Math.Sqrt(1 - lasts * lasts) * Luck.Normal(Luck.Key(seed, 62, line, region, midnight - WarmupDays));
             // Around the average, not around the middle of the logarithm.
             return Math.Exp(level - WaveSize * WaveSize / 2 * (1 - Math.Pow(WaveLasts, 2 * Math.Max(0, day))));
         }).ToArray();

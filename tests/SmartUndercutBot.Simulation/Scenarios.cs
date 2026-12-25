@@ -78,11 +78,13 @@ public sealed record Scenario(string Key, string Title)
     /// <summary>The settings it is played with, where they are not the ones the plugin ships with.</summary>
     internal Settings Settings { get; init; } = new();
     /// <summary>
-    /// How much Europe's 16 worlds offer against what they did in the four weeks to 23 December
+    /// How much Europe's 16 worlds offer against what they did in the fortnight to 23 December
     /// 2026. Zero leaves them out, as they were before a trip could go there. With them come the
     /// prices, buyers and cheap lots of that month instead of the older ones.
     /// </summary>
     public double Europe { get; init; }
+    /// <summary>Days from the start that the market data still cover. The cheap lots keep coming as they did for so long.</summary>
+    public double Covered { get; init; }
 
     private static readonly StartStock[] Ordinary =
     [
@@ -200,7 +202,7 @@ public sealed record Scenario(string Key, string Title)
         Snapshot with
         {
             // What its own books cover: the only stretch in which every gil and every trip is known.
-            Key = "books", Title = "The two days its books cover, from 22 December", Days = 1.92, Gil = 6_526_992, OpensAt = 17.8, History = [],
+            Key = "books", Title = "The two days its books cover, from 22 December", Days = 1.92, Gil = 6_526_992, OpensAt = 17.8, Covered = .65, History = [],
             // Its popcorn was from September and had cost a little more than it brought. So had its Strength, but
             // that was sold at the market's price all the same.
             Stock = [new("Caramel Popcorn", 9, 50, 1_970, 1.04), new("Strength", 7, 99, 171, .76), new("Potage", 1, 50, 126, .82), new("Intelligence", 0, 0, 167), new("Dexterity", 0, 0, 117), new("Mind", 0, 0, 77)],
