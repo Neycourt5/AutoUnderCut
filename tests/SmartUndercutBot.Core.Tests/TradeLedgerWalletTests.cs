@@ -16,14 +16,15 @@ public sealed class TradeLedgerWalletTests
     private const uint Kugane = 7;
     private const uint Wallet = 300_000;
     private static readonly DateTimeOffset Start = new(2026, 12, 24, 17, 0, 0, TimeSpan.Zero);
-    // What sold on 24 December, gross: 1,717,628 gil at Kugane's 0%.
+    // What sold on 24 December, to the gil what the wallet had more: 1,716,366 at Kugane's 0%.
     private static readonly TrackedListing[] Sold =
     [
-        Stack(0, Popcorn, 50, 2_004), Stack(1, Popcorn, 50, 2_004), Stack(2, Popcorn, 50, 2_005),
-        Stack(3, Strength, 99, 2_320), Stack(4, Dexterity, 99, 2_405), Stack(5, Intelligence, 99, 2_077),
-        Stack(6, Intelligence, 99, 2_077), Stack(7, Intelligence, 99, 2_077), Stack(8, Materia, 74, 4_491),
+        Stack(0, Popcorn, 50, 2_004), Stack(1, Popcorn, 99, 2_004), Stack(2, Popcorn, 99, 2_004),
+        Stack(3, Dexterity, 99, 2_320), Stack(4, Intelligence, 99, 2_405), Stack(5, Strength, 99, 2_077),
+        Stack(6, Strength, 99, 2_077), Stack(7, Strength, 99, 2_077), Stack(8, Materia, 30, 4_491),
     ];
-    private const uint Gross = 1_717_628;
+    private const uint Gross = 1_716_366;
+    private const uint Units = 773;
 
     private static TrackedListing Stack(short slot, uint item, uint quantity, uint price) =>
         new() { Slot = slot, ItemId = item, ItemName = $"Item {item}", IsHighQuality = true, Quantity = quantity, UnitPrice = price };
@@ -91,12 +92,14 @@ public sealed class TradeLedgerWalletTests
         return game;
     }
 
-    [Fact]
-    public void WhatSoldOnTheEveningOfDecember24IsBookedThoughATeleportWasPaidFromTheGil()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1_262)] // made up: a teleport was paid from it
+    public void WhatSoldOnTheEveningOfDecember24IsBooked(int paidFromIt)
     {
         var game = Counted(Sold);
         game.Reload(); // the plugin is stopped and the game closed
-        game.Away(Gross - 1_262, Sold);
+        game.Away((uint)(Gross - paidFromIt), Sold);
         game.Bags[Popcorn] = 0;
 
         game.Check();
@@ -106,9 +109,9 @@ public sealed class TradeLedgerWalletTests
 
         Assert.Equal(9, game.Paid.Count);
         Assert.All(game.Paid, x => Assert.Equal((SaleEvidence.Wallet, (decimal?)0m, false), (x.Evidence, x.FeePercent, x.MessageSeen)));
-        Assert.Equal((9, 719UL, (ulong)Gross, 0UL, 0UL),
+        Assert.Equal((9, (ulong)Units, (ulong)Gross, 0UL, 0UL),
             (game.Today.Sales, game.Today.UnitsSold, game.Today.Revenue, game.Today.UnitsGone, game.Today.CostGone));
-        Assert.Equal(Gross - 719_000, game.Today.Profit);
+        Assert.Equal(Gross - Units * 1_000, game.Today.Profit);
         Assert.Empty(game.Books.Positions());
         game.Check();
         Assert.Equal(9, game.Paid.Count);
@@ -141,7 +144,7 @@ public sealed class TradeLedgerWalletTests
         game.Check();
 
         Assert.Empty(game.Paid);
-        Assert.Equal((0, 719UL), (game.Today.Sales, game.Today.UnitsGone));
+        Assert.Equal((0, (ulong)Units), (game.Today.Sales, game.Today.UnitsGone));
     }
 
     [Fact]
@@ -149,14 +152,14 @@ public sealed class TradeLedgerWalletTests
     {
         var game = Counted(Sold);
         // All nine are off the retainer, the materia is in the bags, and the rest was sold.
-        game.Away(Gross - 74 * 4_491, Sold);
-        game.Bags[Materia] = 74;
+        game.Away(Gross - 30 * 4_491, Sold);
+        game.Bags[Materia] = 30;
         game.Check();
         game.Check();
 
         Assert.Equal(8, game.Paid.Count);
         Assert.DoesNotContain(game.Paid, x => x.ItemId == Materia);
-        Assert.Equal((74UL, 0UL), (game.Books.Positions().Single().Units, game.Today.UnitsGone));
+        Assert.Equal((30UL, 0UL), (game.Books.Positions().Single().Units, game.Today.UnitsGone));
     }
 
     [Fact]
@@ -172,7 +175,7 @@ public sealed class TradeLedgerWalletTests
         game.Check();
 
         Assert.Empty(game.Paid);
-        Assert.Equal(719UL, game.Today.UnitsGone);
+        Assert.Equal((ulong)Units, game.Today.UnitsGone);
     }
 
     [Fact]
@@ -396,7 +399,7 @@ public sealed class TradeLedgerWalletTests
         game.Check();
 
         Assert.Empty(game.Paid);
-        Assert.Equal(719UL, game.Today.UnitsGone);
+        Assert.Equal((ulong)Units, game.Today.UnitsGone);
     }
 
     [Fact]

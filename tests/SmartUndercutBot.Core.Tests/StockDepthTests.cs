@@ -49,6 +49,17 @@ public sealed class StockDepthTests
     }
 
     [Fact]
+    public void ABusyHolidayDoesNotOpenTheDoorToThinOffersOfADeepPile()
+    {
+        // Forty popcorn sales in 2.58 listed days, 3,859 units held, and then twice the buyers. What we sold is
+        // measured against today's market, so the share halves and the days of stock stay about the same.
+        decimal OwnPerDay(decimal market) => market * CaptureShareEstimator.Estimate(new(40, 3_216, 2.58m, 2.58m), market, 50, 0.3m)!.Value;
+        Assert.InRange(OwnPerDay(4_462m) / OwnPerDay(2_231m), 1m, 1.1m);
+        foreach (var market in new[] { 2_231m, 4_462m })
+            Assert.True(3_859 / OwnPerDay(market) > Policy.CoverageDaysFor(PortfolioTier.Core, 22m, 20m));
+    }
+
+    [Fact]
     public void SlowGoodsKeepTheLimitOfTheirOwn() =>
         Assert.Equal(InventoryCoveragePolicy.FirstLotMaximumDays, Policy.CoverageDaysFor(PortfolioTier.Steady, 25m, 25m));
 
