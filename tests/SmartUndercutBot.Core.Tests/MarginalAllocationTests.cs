@@ -432,7 +432,7 @@ public sealed class MarginalAllocationTests(ITestOutputHelper output)
 
         Assert.Equal(4, plan.Orders.Count);
         Assert.True(plan.Orders[^1].CoverageDaysAfterPurchase <= 4m);
-        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Reason.Contains("demand coverage reached"));
+        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Reason.Contains("days of it are held"));
     }
 
     [Fact]
@@ -516,7 +516,7 @@ public sealed class MarginalAllocationTests(ITestOutputHelper output)
 
         Assert.Empty(plan.Orders);
         Assert.Contains(plan.DecisionLog,
-            x => !x.Selected && x.Reason.Contains("no reliable sales velocity"));
+            x => !x.Selected && x.Reason.Contains("too few sales to know"));
     }
 
     [Fact]

@@ -74,12 +74,12 @@ public sealed partial class DashboardWindow
             $"Wallet {Ui.Gil(numbers.Money.Wallet)}, retainers {Ui.Gil(numbers.Money.RetainerGil)}. " +
             $"The next trip can spend {Ui.Gil((ulong)procurement.ShoppingBudget)}.", width, lead: true);
         ImGui.SameLine();
-        var ready = numbers.Ready;
+        var waiting = numbers.Waiting;
         Ui.Tile("Sale slots in use", numbers.Slots == 0 ? "-" : $"{numbers.SlotsInUse} / {numbers.Slots}",
             numbers.Slots == 0 ? "known after the first check"
-            : ready > 0 ? $"{Count(ready, "listing")} ready in your bags" : "nothing waiting in your bags",
-            "How many of your retainers' sale slots held a listing at the last check. An empty slot costs less than a slot of stock " +
-            "nobody buys, so slots stay open when nothing good qualifies.", width, lead: true);
+            : waiting > 0 ? $"{Count(waiting, "listing")} waiting in your bags" : "nothing waiting in your bags",
+            "How many of your retainers' sale slots held a listing at the last check. An empty slot is filled from your bags at the next " +
+            "check, and stays empty only when nothing in them would sell within two weeks.", width, lead: true);
     }
 
     private static void DrawPlacement(MoneyPlacement money)
@@ -157,6 +157,8 @@ public sealed partial class DashboardWindow
         ImGui.TableSetupColumn("detail", ImGuiTableColumnFlags.WidthStretch);
         NextRow("Retainers", numbers.Retainers);
         NextRow("Bags", numbers.Bags);
+        if (numbers.Depth is { } depth)
+            NextRow("Stock", depth);
         NextRow("Shopping", numbers.Trip);
         if (numbers.LastTrip is { } last)
             NextRow("Last trip", last);
@@ -184,17 +186,32 @@ public sealed partial class DashboardWindow
             : "Checked once the retainer list is open.";
     }
 
-    private string BagText(int waiting, bool slotsOpen)
+    /// <param name="fillable">How many open slots the bags could fill now.</param>
+    private string BagText(IReadOnlyList<StockExposure> bags, int waiting, int fillable, int open)
     {
         if (bagListing.IsBusy)
             return "Being listed now.";
         if (bagListing.Status.State == BagListingState.Failed)
             return bagListing.Status.Detail;
-        var queued = procurementLedger.PendingSaleSlots;
-        return queued > 0 ? $"{Count(queued, "purchased listing")} waiting for a slot."
-            : waiting == 0 ? "No trading stock is waiting."
-            : !slotsOpen ? $"{Count(waiting, "listing")} ready for the next slot that opens."
-            : $"{Count(waiting, "listing")} to put up at the next check.";
+        if (waiting == 0)
+            return "No trading stock is waiting.";
+        var most = bags.GroupBy(x => x.ItemId).MaxBy(x => x.Sum(y => y.SaleSlots))!;
+        var stock = most.Sum(x => x.SaleSlots) is var top && top == waiting ? $"{Count(waiting, "listing")} of {ItemName(most.Key)}"
+            : $"{Count(waiting, "listing")}, {top:N0} of them {ItemName(most.Key)},";
+        return Math.Min(open, fillable) is > 0 and var next ? $"{stock} wait in your bags. The next check puts up {next:N0}."
+            : open > 0 ? $"{stock} wait in your bags, too slow to be worth the {Count(open, "empty slot")}."
+            : $"{stock} wait for a slot to open.";
+    }
+
+    /// <summary>Which preferred lines there is plenty of, and what it takes to buy more. Null when there are none.</summary>
+    private string? DepthText()
+    {
+        var deep = procurement.DeepLines();
+        if (deep.Count == 0)
+            return null;
+        var lines = deep.Take(4).Select(x => $"{ItemName(x.ItemId)} {x.Days:N1} days ({(x.MarginNeeded is { } margin
+            ? $"more only at a margin of {margin:N0}%" : "no more is bought")})").ToArray();
+        return $"Plenty of {Names(lines)}{(deep.Count > lines.Length ? $", and {deep.Count - lines.Length} more" : string.Empty)}.";
     }
 
     private string TripText()
@@ -210,6 +227,8 @@ public sealed partial class DashboardWindow
             return "Decided once every retainer has been checked.";
         if (procurement.ShoppingWaitReason is { } wait)
             return Sentence(wait);
+        if (procurement.StockedHuntAt is { } hunt && configuration.Current.AutomaticProcurementEnabled)
+            return $"Your bags can fill every sale slot, so deals are only looked for once an hour: next {Ui.Until(hunt, now)}.";
         var next = procurement.NextTrip;
         var when = procurement.Status.NextAutomaticScan is { } at
             ? $" Leaves {(at <= now ? "after the next check" : Ui.Until(at, now))}." : " Automatic shopping is off.";
@@ -218,7 +237,8 @@ public sealed partial class DashboardWindow
         {
             TripChoice.StayHome => $"No trip: {Sentence(next.Reason, capital: false)}",
             TripChoice.Targeted => $"{string.Join(", ", stops.Take(4).Select(x => x.World))}" +
-                $"{(stops.Count > 4 ? $" and {stops.Count - 4} more" : string.Empty)} for about {Ui.Gil(next.Forecast.ExpectedProfit)} gil of profit.{when}",
+                $"{(stops.Count > 4 ? $" and {stops.Count - 4} more" : string.Empty)}, hoping for about {Ui.Short((long)next.Forecast.ExpectedProfit)} gil of profit, " +
+                $"often much more or less.{when}",
             _ => Sentence(next.Reason) + when,
         };
     }

@@ -313,6 +313,9 @@ public sealed partial class ProcurementController : IDisposable
     private (int Fillable, int Waiting) bagCover;
     private DateTimeOffset bagCoverAt = DateTimeOffset.MinValue;
 
+    /// <summary>Trading stock in the bags, counted in the listings it makes.</summary>
+    public IReadOnlyList<StockExposure> BagStock => CollectBagStock();
+
     /// <summary>
     /// <see cref="ListableBagSlots"/> and <see cref="ResaleBagSlots"/>, counted at most every two
     /// seconds: the scheduler and the window ask on every frame.
@@ -332,6 +335,8 @@ public sealed partial class ProcurementController : IDisposable
 
     public int StockedDealHuntIntervalMinutes => Math.Max(60, configuration.Current.ProcurementIntervalMinutes * 6);
     private DateTimeOffset NextStockedDealHunt => lastDealHuntAt.AddMinutes(StockedDealHuntIntervalMinutes);
+    /// <summary>When deals are looked for again, while the bags can fill the shelves by themselves. Null when nothing is held.</summary>
+    public DateTimeOffset? StockedHuntAt => HoldingForResaleStock ? NextStockedDealHunt : null;
     public bool HoldingForResaleStock => HasAmpleResaleStock && timeProvider.GetUtcNow() < NextStockedDealHunt;
 
     public int PreferredRestockSlots
@@ -381,8 +386,7 @@ public sealed partial class ProcurementController : IDisposable
             ? $"holding for {configuration.Current.ShoppingTripMinimumFreeSaleSlots} free sale slots " +
               $"({FreeSaleSlots} open); undercutting continues until stock sells"
         : HoldingForGil
-            ? $"holding for a {configuration.Current.ShoppingTripMinimumGil:N0} gil shopping stock " +
-              $"({ShoppingBudget:N0} spendable); undercutting continues until sales build it up"
+            ? $"saving up: {ShoppingBudget:N0} of the {configuration.Current.ShoppingTripMinimumGil:N0} gil a trip needs; prices are still checked"
         : AvailablePurchaseSlots() == 0 && !configuration.Current.ContinueShoppingWhenStocked
             ? "the fixed spare-stock target is reached"
         : ShoppingBudget == 0 ? "waiting for sale income or room in the buffer budget" : null;
@@ -1976,7 +1980,7 @@ public sealed partial class ProcurementController : IDisposable
         if (!IsBuyingComparedDeals && !IsPreferredStock(currentOrder.ItemId) &&
             (OrdinaryPurchaseSlots() <= 0 || totalCost > NonPreferredSpendableGil()))
         {
-            SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: non-preferred spare-stock allowance is full; remaining gil and space are for preferred stock.");
+            SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the part of the gil for other spare stock is used up; the rest is for preferred lines.");
             return;
         }
         if (AwaitsAnswerToLastRequest())

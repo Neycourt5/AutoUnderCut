@@ -1693,8 +1693,8 @@ public sealed class ProcurementControllerTests
         // The dye was profitable, fast moving and cheaper than the flip that was
         // bought. The listed backlog is what kept it out.
         Assert.Contains(run.Log.Messages,
-            m => m.Contains("Yellow Dye") && m.Contains("opportunistic portfolio cap reached"));
-        Assert.Contains(run.Log.Messages, m => m.Contains("Popcorn") && m.Contains("selected"));
+            m => m.Contains("Yellow Dye") && m.Contains("opportunistic goods already take"));
+        Assert.Contains(run.Log.Messages, m => m.Contains("BUY Popcorn") && m.Contains("a busy market"));
     }
 
     [Fact]

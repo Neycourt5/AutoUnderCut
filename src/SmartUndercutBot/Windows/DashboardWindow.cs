@@ -250,8 +250,8 @@ public sealed partial class DashboardWindow : Window
     private sealed record Figures(
         TradeTotals Today, TradeTotals Yesterday, TradeTotals Week, TradeTotals WeekBefore, TradeTotals Month,
         IReadOnlyList<Ui.Bar> Days, IReadOnlyList<StockLine> Stock, MoneyPlacement Money, PortfolioValuation Portfolio,
-        SellerFeeAdvice? Fees, IReadOnlyList<Notice> Notices, int SlotsInUse, int Slots, int Ready,
-        Activity Activity, string Retainers, string Bags, string Trip, string? LastTrip, string Room);
+        SellerFeeAdvice? Fees, IReadOnlyList<Notice> Notices, int SlotsInUse, int Slots, int Waiting,
+        Activity Activity, string Retainers, string Bags, string? Depth, string Trip, string? LastTrip, string Room);
 
     private Figures? figures;
     private DateTimeOffset figuresAt;
@@ -271,14 +271,18 @@ public sealed partial class DashboardWindow : Window
         var week = books.Totals(now, 7);
         var fees = SellerCities.Advise(books.RetainersInUse(now), CityFees(), week.Revenue);
         var (used, slots) = automation.SaleSlots;
-        var ready = procurement.ListableBagSlots;
+        // Listings' worth of stock that can follow whatever sells. Slow goods only follow their own one listing.
+        var bags = procurement.BagStock;
+        var waiting = procurement.ResaleBagSlots;
         var (retainers, trip) = (RetainerText(), TripText());
         figuresAt = now;
         return figures = new(
             books.Totals(now, 1), books.Totals(now.AddDays(-1), 1), week, books.Totals(now.AddDays(-7), 7), books.Totals(now, 30),
             books.Daily(now, ChartDays).Select(x => DayBar(x.Date, x.Record, books.StartedAt)).ToArray(),
             stock, StockOverview.Place(portfolio.PlayerGil, portfolio.RetainerGil, stock), portfolio, fees, Notices(books, fees, stock),
-            used, slots, ready, CurrentActivity(retainers, trip), retainers, BagText(ready, used < slots), trip, LastTripText(books), RoomText());
+            used, slots, waiting, CurrentActivity(retainers, trip), retainers,
+            BagText(bags, waiting, procurement.ListableBagSlots, Math.Max(0, slots - used)), DepthText(), trip, LastTripText(books),
+            RoomText(waiting, Math.Max(0, slots - used)));
     }
 
     /// <summary>What each city charges this week: what a vocate quoted, or else what Universalis reports.</summary>

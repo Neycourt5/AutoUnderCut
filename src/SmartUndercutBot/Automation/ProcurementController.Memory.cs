@@ -45,6 +45,28 @@ public sealed partial class ProcurementController
         }
     }
 
+    /// <summary>
+    /// The preferred lines of which more is only bought at a better margin than usual, the
+    /// deepest first: how long what is held lasts at our own pace, and the margin it takes now.
+    /// </summary>
+    public IReadOnlyList<StockDepth> DeepLines()
+    {
+        var policy = Economics;
+        var deep = new List<StockDepth>();
+        foreach (var held in CollectOwnedStock().Where(x => x.Tier == PortfolioTier.Core).GroupBy(x => (x.ItemId, x.IsHighQuality)))
+        {
+            var ((item, quality), units) = (held.Key, held.Sum(x => (long)x.Quantity));
+            var perDay = SoldAtHomePerDay(item, quality);
+            if (perDay <= 0 || configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == item && MayBuy(x)) is not { } rule)
+                continue;
+            var days = units / (perDay * policy.CaptureShareFor(item, quality));
+            var usual = PortfolioPolicy.UsualRoiPercent(policy, rule, perDay, KnownUnitPrice(item, quality), (uint)Math.Max(1, rule.TargetStackSize));
+            if (days >= policy.CoverageDaysFor(PortfolioTier.Core))
+                deep.Add(new(item, quality, days, policy.MarginToHoldMoreThan(days, PortfolioTier.Core, usual)));
+        }
+        return deep.OrderByDescending(x => x.Days).ToArray();
+    }
+
     /// <summary>The part of a line's market-wide sales our own listings are expected to win.</summary>
     public decimal CaptureShareFor(uint itemId, bool highQuality) => Economics.CaptureShareFor(itemId, highQuality);
 

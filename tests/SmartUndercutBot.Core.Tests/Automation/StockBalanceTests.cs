@@ -49,6 +49,20 @@ public sealed class StockBalanceTests
     }
 
     [Fact]
+    public void AnOfferIsJudgedAtThePriceOnItsBoardNotAtTheOneItWasSeenAt()
+    {
+        // Remembered at eighty per cent, and found at twenty-one: not worth a place behind four days of stock.
+        using var run = December24(3.7m, offers: [new("Gilgamesh", Popcorn, At(PopcornPrice, 80), 99, 3)]);
+        run.Game.LiveProvider = (world, item) => world == "Siren"
+            ? [new LivePurchaseListing(0, item, 500, 600, item == Popcorn ? PopcornPrice : PotionPrice, 99, true, 0)]
+            : world == "Gilgamesh" && item == Popcorn
+                ? [new LivePurchaseListing(0, item, 700, 40, At(PopcornPrice, 21), 99, true, At(PopcornPrice, 21) * 99 / 20)] : [];
+        Complete(run);
+        Assert.Contains(run.Game.Commands, x => x == "/li Gilgamesh");
+        Assert.Empty(run.Game.Bought);
+    }
+
+    [Fact]
     public void ThinOffersOfADeepPileSendNobodyOut()
     {
         using var run = December24(3.7m, offers: [new("Gilgamesh", Popcorn, At(PopcornPrice, 21), 99, 12)]);
@@ -88,6 +102,21 @@ public sealed class StockBalanceTests
         using var run = December24(3.7m, open: open);
         Assert.True(run.Controller.ListableBagSlots >= open, $"{run.Controller.ListableBagSlots} listings ready");
         Assert.True(run.Controller.HasAmpleResaleStock);
+    }
+
+    [Fact]
+    public void ThePlayerIsToldHowMuchThereIsAndWhatMoreOfItTakes()
+    {
+        using var run = December24(3.7m, potionDays: 7.3m);
+        var deep = run.Controller.DeepLines();
+        Assert.Equal([Potion, Popcorn], deep.Select(x => x.ItemId).ToArray());
+        Assert.InRange(deep[0].Days, 7.2m, 7.4m);
+        Assert.InRange(deep[1].Days, 3.6m, 3.8m);
+        // Twenty is the usual margin, and every day past the first one and a half takes ten more.
+        Assert.InRange(deep[1].MarginNeeded!.Value, 41m, 43m);
+
+        using var thin = December24(1m, potionDays: 0m);
+        Assert.Empty(thin.Controller.DeepLines());
     }
 
     private sealed record Offer(string World, uint Item, uint Price, uint Units, int Lots);

@@ -171,7 +171,7 @@ public sealed class PortfolioAllocationTests
             Portfolio: Gates, PortfolioCapacitySlots: 20));
 
         Assert.Empty(plan.Orders);
-        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Reason.Contains("opportunistic portfolio cap"));
+        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Reason.Contains("opportunistic goods already take"));
     }
 
     [Fact]
@@ -188,7 +188,7 @@ public sealed class PortfolioAllocationTests
             Portfolio: Gates, PortfolioCapacitySlots: 20));
 
         Assert.Empty(plan.Orders);
-        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Reason.Contains("insufficient slot value"));
+        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Reason.Contains("and a lot has to earn"));
     }
 
     [Fact]

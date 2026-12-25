@@ -9,6 +9,11 @@ namespace SmartUndercutBot.Automation;
 public sealed record TripProgress(DateTimeOffset StartedAt, bool Buying, IReadOnlyList<string> Worlds, int WorldIndex,
     int LotsBought, ulong Spent, decimal ForecastProfit);
 
+/// <summary>A line with more than its usual days of stock.</summary>
+/// <param name="Days">How long what is held lasts at our own pace.</param>
+/// <param name="MarginNeeded">The margin that more of it has to have now. Null: none is bought at any price.</param>
+public sealed record StockDepth(uint ItemId, bool IsHighQuality, decimal Days, decimal? MarginNeeded);
+
 /// <summary>
 /// What shopping reports to the trade ledger: each trip with its worlds, spending and
 /// outcome, and the stock held for trade. Bookkeeping only; no decision reads it back.
@@ -43,7 +48,7 @@ public sealed partial class ProcurementController
         tripId = tradeLedger?.TripStarted(kind, worlds, (ulong)TripForecastProfit, tripStartGil) ?? 0;
         log.Add(AutomationLogLevel.Information,
             $"LEAVING with {tripStartGil:N0} gil, of which {ShoppingBudget:N0} can be spent, {NonPreferredSpendableGil(newTrip: true):N0} " +
-            $"on other than preferred stock. {FreeSaleSlots} sale slot(s) are open and {ListableBagSlots} listing(s) in the bags ready for them.");
+            $"on other than preferred stock. {FreeSaleSlots} sale slot(s) are open, and {ResaleBagSlots} listing(s) wait in the bags.");
     }
 
     private void NoteWorldReached(string world)

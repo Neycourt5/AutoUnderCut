@@ -316,8 +316,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         {
             if (context.Explain)
                 context.Rejected.Add(Describe(tiered, false,
-                    $"insufficient slot value ({tiered.ExpectedProfitPerSaleSlot:N0} gil, " +
-                    $"{context.Gates.MinimumProfitPerSaleSlot:N0} required)"));
+                    $"would earn {tiered.ExpectedProfitPerSaleSlot:N0} gil, and a lot has to earn {context.Gates.MinimumProfitPerSaleSlot:N0}"));
             return;
         }
         // No score is stored here. What a stack is worth depends on the inventory it
@@ -464,12 +463,12 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     {
                         if (explain)
                             notes.Add(Describe(lot.AsScored(), false,
-                                $"opportunistic portfolio cap reached ({opportunisticSlots}/{opening.OpportunisticCap} slots)"));
+                                $"opportunistic goods already take {opportunisticSlots} of their {opening.OpportunisticCap} listings"));
                         continue;
                     }
                     if (opportunisticSpent + lot.Cost > opportunisticCapital)
                     {
-                        if (explain) notes.Add(Describe(lot.AsScored(), false, "opportunistic capital cap reached"));
+                        if (explain) notes.Add(Describe(lot.AsScored(), false, "the gil for opportunistic goods is used up"));
                         continue;
                     }
                 }
@@ -515,7 +514,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     {
                         if (explain)
                             notes.Add(Describe(lot.AsScored(), false,
-                                $"already holding {item.Slots} of {lot.MaximumSlots} sale slots for this item"));
+                                $"{item.Slots} of at most {lot.MaximumSlots} listings of it are taken"));
                         continue;
                     }
                     if (lot.CoverageDays > 0 && !lot.Rule.PreferredStock && lot.OwnSalesPerDay > 0 &&
@@ -533,9 +532,11 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                             if (explain)
                                 notes.Add(Describe(lot.AsScored(), false,
                                     lot.Order.SalesPerDay <= 0
-                                        ? "no reliable sales velocity to size a position against"
-                                        : $"demand coverage reached ({InventoryCoveragePolicy.CoverageDays(market.Held, lot.OwnSalesPerDay):N1}d held, " +
-                                          $"{lot.CoverageDays:N1}d target{(policy.MarginPointsPerDay > 0 ? " at its margin" : string.Empty)})"));
+                                        ? "too few sales to know how much of it is enough"
+                                        : $"{InventoryCoveragePolicy.CoverageDays(market.Held, lot.OwnSalesPerDay):N1} days of it are held, and " +
+                                          (policy.MarginPointsPerDay > 0 && lot.Tier != PortfolioTier.Steady
+                                              ? $"at a {lot.Order.NetRoiPercent:N0}% margin " : string.Empty) +
+                                          $"{lot.CoverageDays:N1} are the most"));
                             continue;
                         }
                     }
@@ -553,7 +554,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                         budgetBlocked = true;
                     if (explain)
                         notes.Add(Describe(lot.AsScored(), false,
-                            "non-preferred spare-stock allowance reached; remaining capacity is for preferred stock"));
+                            "the part of the gil for other spare stock is used up; the rest is for preferred lines"));
                     continue;
                 }
                 if (spent + lot.Cost > budget)
@@ -561,7 +562,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     // Spending only grows in this pass. A trial starts afresh, so
                     // there is no need to reconsider or log this rejection on every pick.
                     budgetBlocked = true;
-                    if (explain) notes.Add(Describe(lot.AsScored(), false, "remaining budget does not cover this stack"));
+                    if (explain) notes.Add(Describe(lot.AsScored(), false, "not enough gil left for it on this trip"));
                     continue;
                 }
 
@@ -619,7 +620,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             {
                 remaining[i].PlaceBehind();
                 remaining[i].Score(pickBy);
-                notes.Add(Describe(remaining[i].AsScored(), false, "no free sale slot remains"));
+                notes.Add(Describe(remaining[i].AsScored(), false, "no room for another listing on this trip"));
             }
 
         return new(orders, notes, spent, profit, objective, tierSlots, budgetBlocked, caps, pickBy);
@@ -964,13 +965,13 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     {
         var basis = order.Tier switch
         {
-            PortfolioTier.Core => "preferred high-volume stock",
-            PortfolioTier.Secondary => "high-liquidity secondary stock",
+            PortfolioTier.Core => "a preferred line",
+            PortfolioTier.Secondary => "a busy market",
             PortfolioTier.Steady => "slow stock whose price has held for weeks",
-            _ => "opportunistic capacity available",
+            _ => "a small deal, and there is room for one",
         };
         return coverageDays > 0
-            ? $"selected {basis}; restocking toward {coverageDays:N1}d coverage"
+            ? $"{basis}; {order.InventoryCoverageDays:N1} days of it are held and {coverageDays:N1} are the most at its margin"
             : basis;
     }
 

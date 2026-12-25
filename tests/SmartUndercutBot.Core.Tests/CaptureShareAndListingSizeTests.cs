@@ -133,7 +133,7 @@ public sealed class CaptureShareAndListingSizeTests
         var plan = Plan(market, Rule(1, preferred: true), ProcurementEconomicPolicy.Default, minimumProfitPerLot: 25_000);
 
         Assert.Equal(99u, Assert.Single(plan.Orders).Quantity);
-        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Quantity == 10 && x.Reason.Contains("insufficient slot value"));
+        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Quantity == 10 && x.Reason.Contains("and a lot has to earn"));
     }
 
     [Fact]

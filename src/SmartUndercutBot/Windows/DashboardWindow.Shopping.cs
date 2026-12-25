@@ -101,13 +101,13 @@ public sealed partial class DashboardWindow
         ImGui.EndDisabled();
     }
 
-    private string RoomText()
+    private string RoomText(int waiting, int open)
     {
         var portfolio = procurement.PortfolioSummary;
-        return $"Can spend {Ui.Gil((ulong)procurement.ShoppingBudget)} gil, with room for {Count(procurement.PurchaseCapacity, "more listing")}." +
+        return $"Can spend {Ui.Gil((ulong)procurement.ShoppingBudget)} gil. {Count(open, "sale slot")} empty, {Count(waiting, "listing")} waiting in your bags." +
             (portfolio.CapacitySlots == 0 ? string.Empty
-                : $" Holding {portfolio.CoreSlots} preferred (goal {portfolio.CoreTarget}), {portfolio.SecondarySlots} secondary and " +
-                  $"{portfolio.OpportunisticSlots} opportunistic (limit {portfolio.OpportunisticCap}).");
+                : $" In all {portfolio.CoreSlots} preferred, {portfolio.SecondarySlots} secondary, {portfolio.OpportunisticSlots} opportunistic " +
+                  $"(at most {portfolio.OpportunisticCap}) and {portfolio.SteadySlots} slow (at most {portfolio.SteadyCap}).");
     }
 
     private void Ask(string label, Action what, string help)

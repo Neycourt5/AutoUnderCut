@@ -154,6 +154,16 @@ public sealed record ProcurementEconomicPolicy(
             Math.Min(usual, 0.1m), Math.Max(usual, MaximumCoverageDays));
     }
 
+    /// <summary>The margin that more of a line has to have once this many days of it are held. Null: no margin would do.</summary>
+    public decimal? MarginToHoldMoreThan(decimal daysHeld, PortfolioTier tier, decimal usualPercent)
+    {
+        var usual = CoverageDaysFor(tier);
+        if (usual <= 0 || daysHeld < usual)
+            return usualPercent;
+        return MarginPointsPerDay <= 0 || tier == PortfolioTier.Steady || daysHeld >= Math.Max(usual, MaximumCoverageDays)
+            ? null : usualPercent + (daysHeld - usual) * MarginPointsPerDay;
+    }
+
     /// <summary>Slow goods are never bought past their days: a lot too many takes weeks to clear.</summary>
     public decimal OvershootDaysFor(PortfolioTier tier) => tier == PortfolioTier.Steady ? 0m : CoverageOvershootDays;
 

@@ -177,7 +177,8 @@ public sealed partial class DashboardWindow
         ImGui.TableSetupScrollFreeze(0, 1);
         ImGui.TableNextRow(ImGuiTableRowFlags.Headers);
         BagHeading("Item", string.Empty);
-        BagHeading("What happens", "Sell: listed whenever a sale slot is open. Left alone: no rule allows selling it, so it stays in your bags.");
+        BagHeading("What happens", "Sell: listed whenever a sale slot is open. Waiting: as many of it are on sale as one item usually gets, so more goes " +
+            "up as those sell, or where a slot would stay empty. Left alone: no rule allows selling it, so it stays in your bags.");
         BagHeading("Units", string.Empty);
         BagHeading("Keep", "Units that always stay in your bags. Change it here for one item. Food and potions follow the amount set under " +
             "Settings > Listing until you do; right-click to go back to that.");
@@ -205,7 +206,8 @@ public sealed partial class DashboardWindow
         ImGui.TextUnformatted(Ui.Item(item.ItemName, item.IsHighQuality));
         ImGui.TableNextColumn();
         ImGui.TextColored(item.Eligible ? Ui.Good : Ui.Muted, !item.Eligible ? "Left alone"
-            : item.StackCount == 0 ? "Kept" : item.SellOff ? "Sell off" : "Sell");
+            : item.StackCount > 0 ? item.SellOff ? "Sell off" : "Sell"
+            : item.Surplus > 0 && item.SlotsLeft == 0 ? "Waiting" : "Kept");
         ImGui.TableNextColumn();
         Ui.Figure($"{item.TotalQuantity:N0}");
         ImGui.TableNextColumn();
@@ -233,7 +235,7 @@ public sealed partial class DashboardWindow
             }
         }
         ImGui.TableNextColumn();
-        Ui.Figure(item.StackCount == 0 ? "-" : $"{item.StackCount} x {Math.Max(1, item.TargetStackSize)}");
+        Ui.Figure(item.ListingsWaiting == 0 ? "-" : $"{item.ListingsWaiting} x {Math.Max(1, item.TargetStackSize)}");
         ImGui.TableNextColumn();
         Ui.Figure(item.EffectiveFloor <= 1 ? "-" : $"{item.EffectiveFloor:N0}");
         ImGui.TableNextColumn();

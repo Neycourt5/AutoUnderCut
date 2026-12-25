@@ -151,7 +151,7 @@ public sealed class ProfitOptimizationTests
             budget: 15_000_000, owned: [new(1, true, 500, 6, PortfolioTier.Core)]);
 
         Assert.Empty(plan.Orders);
-        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Reason.Contains("demand coverage reached"));
+        Assert.Contains(plan.DecisionLog, x => !x.Selected && x.Reason.Contains("days of it are held"));
     }
 
     [Fact]
@@ -369,7 +369,7 @@ public sealed class ProfitOptimizationTests
         Assert.Equal(1u, order.ItemId);
         Assert.Equal("Zeta", order.WorldName);
         Assert.Contains(plan.DecisionLog,
-            x => x.ItemId == 2 && !x.Selected && x.Reason.Contains("budget"));
+            x => x.ItemId == 2 && !x.Selected && x.Reason.Contains("not enough gil left"));
         // There is no immediate-buy path left for a percentage to trigger.
         Assert.False(ShoppingScoutPolicy.BuysBeforeComparison);
     }

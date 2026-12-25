@@ -41,6 +41,10 @@ public sealed record CuratedBagStock(
     int ListingsUp,
     bool FillsEmptySlots)
 {
+    /// <summary>How many listings it makes in the end, not only those that may go up now.</summary>
+    public int ListingsWaiting => (int)Math.Min(int.MaxValue,
+        ((long)Surplus + (FullStacksOnly ? 0 : TargetStackSize - 1)) / Math.Max(1, TargetStackSize));
+
     /// <summary>Whether any of it could go up now, be it only into a slot nothing else fills.</summary>
     public bool CouldGoUp => StackCount > 0 || FillsEmptySlots && Surplus >= TargetStackSize;
 }
