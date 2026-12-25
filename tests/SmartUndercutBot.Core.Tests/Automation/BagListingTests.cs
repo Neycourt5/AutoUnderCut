@@ -49,6 +49,36 @@ public sealed class BagListingTests
         Assert.Equal(100u, bell.InBags(Popcorn));
     }
 
+    [Fact]
+    public void NothingGoesUpWhereLessIsLeftThanThePlayerKeeps()
+    {
+        // A hundred of their own were there when a hundred were bought. Then they used a hundred and fifty.
+        using var bell = Shelves(open: 20);
+        bell.PutInBags(Popcorn, 50);
+        bell.Ledger.RecordPurchase(Bought(100), 50, null, 100);
+        bell.Bags.Refresh();
+        Assert.Equal(0u, Assert.Single(bell.Bags.Stock, x => x.ItemId == Popcorn).Surplus);
+        bell.Fill();
+        Assert.Equal((9, 50u), (bell.Up(Popcorn).Length, bell.InBags(Popcorn)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    // Checked one retainer at a time, the listings are never all counted, and nothing may wait for that.
+    [InlineData(false)]
+    public void WhatWentUpIsCountedWhenTheCheckIsOver(bool everyRetainer)
+    {
+        using var bell = Shelves(open: 5);
+        bell.PutInBags(Popcorn, 200);
+        bell.Ledger.RecordPurchase(Bought(200), 50, null, 0);
+        bell.Config.Current.ProcessAllRetainers = bell.Config.Current.AutomaticCuratedBagListingEnabled = everyRetainer;
+        if (!everyRetainer)
+            bell.Game.RetainerIds = [bell.Game.RetainerIds[^1]];
+        bell.Fill();
+        Assert.True(bell.Up(Popcorn).Length > 9, "nothing went up");
+        Assert.False(bell.Retainers.ListedSinceCounted);
+    }
+
     [Theory]
     // The dye takes the only open slot.
     [InlineData(9, 1, 2_287, "and no open slot is left for more")]

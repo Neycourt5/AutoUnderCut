@@ -73,6 +73,22 @@ public sealed class AdaptiveShoppingTests
     }
 
     [Theory]
+    // The trip has one listing, and the preferred line takes it. The other good would earn 70% as well.
+    [InlineData(300, 3)]
+    // Where it sells too little for an ordinary one, it needs a listing of the trip as before.
+    [InlineData(3_000, 0)]
+    public void AReallyGoodDealOfASmallGoodStillNeedsAListingOfTheTrip(int ordinaryFrom, int lots)
+    {
+        var plan = new ProcurementPlannerService().BuildPlan(new([Market(1, 8_000), Market(3, 8_000)],
+            [Rule(1, true), Rule(3, false)], 20_000_000, 1, 20, 20m, 100, HomeWorld: "Siren",
+            Economics: ProcurementEconomicPolicy.Default with
+            {
+                GoodDealRoiPercent = 45m, SecondaryCoverageDays = 3m, OpportunisticCoverageDays = 3m, HighVolumeMinimumSalesPerDay = ordinaryFrom,
+            }, GoodDealsNeedNoRoom: true));
+        Assert.Equal((3, lots), (plan.Orders.Count(o => o.ItemId == 1), plan.Orders.Count(o => o.ItemId == 3)));
+    }
+
+    [Theory]
     [InlineData(4_000_000u, 0, "enough waits in the bags, so of goods that are not preferred only a really good deal is bought")]
     [InlineData(4_000_000u, 1, "the 1 listing(s) for goods that are not preferred are taken; past them only a really good deal is bought")]
     [InlineData(1_050_000u, 9, "the part of the gil for other spare stock is used up; the rest is for preferred lines")]

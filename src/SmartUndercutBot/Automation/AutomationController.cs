@@ -235,7 +235,8 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
 
     /// <summary>
     /// Whether something has gone up from the bags since <see cref="ListedStock"/> was counted. It
-    /// is in neither of the two then, which looks like stock that is gone.
+    /// is in neither of the two then, which looks like stock that is gone. Only a check of every
+    /// retainer counts again, so where they are checked one at a time it says nothing.
     /// </summary>
     public bool ListedSinceCounted { get; private set; }
 
@@ -1188,7 +1189,7 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
             return;
         }
         procurementLedger.MarkListed(verified.ItemId, verified.IsHighQuality, verified.Quantity);
-        ListedSinceCounted = true;
+        ListedSinceCounted = configuration.Current.ProcessAllRetainers;
         RememberSafePrice(
             verified.ItemId,
             verified.UnitPrice,

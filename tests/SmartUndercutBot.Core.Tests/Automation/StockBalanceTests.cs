@@ -134,6 +134,54 @@ public sealed class StockBalanceTests
         Assert.Equal(leaves, run.Game.Commands.Any(IsTravel));
     }
 
+    [Theory]
+    // Popcorn has its twenty listings, and nothing else may go into the open slot.
+    [InlineData(5, false)]
+    [InlineData(6, true)]
+    public void PlentyIsSixListingsInTheBags(int listings, bool plenty)
+    {
+        using var run = December24(3.7m, potionDays: 0m);
+        PopcornUp(run, 20, open: 1);
+        run.Game.OtherGoods[(Popcorn, true)] = 100 + 50 * listings;
+        Assert.Equal((listings, plenty), (run.Controller.ResaleBagSlots, run.Controller.PlentyWaits));
+    }
+
+    [Fact]
+    public void ATripForOneGoodDealIsNotCalledOffBecauseTheBoardAtHomeAsksMore()
+    {
+        // 25 December: a lot of 99 of a dye was worth the way. The board at home asked a sixth more than the dye
+        // sells for, listings came out smaller at that price, and the lot counted as two instead of one.
+        const uint dye = 52255, sells = 2_700, asked = 3_200;
+        var cost = At(sells, 110);
+        using var run = December24(3.7m, open: 0, gil: 1_498_546);
+        run.Config.Current.ProcurementRules.Add(new()
+        {
+            ItemId = dye, ItemName = "Wide Spectrum #1 Dye", TargetStackSize = 99, ListByValue = true, HuntOnTour = true, AlwaysScout = true,
+            MaximumSaleSlots = 8, MinimumWeeklyUnitsSold = 20, AllowHighQuality = false, BagReserveQuantity = 0,
+        });
+        // Most buyers take five, and one a day takes fifty.
+        var sales = Enumerable.Range(1, 488).Select(i => new ProcurementSale(sells, i % 61 == 0 ? 50u : 5u, false, run.Now.AddMinutes(-20 * i))).ToArray();
+        run.Memory!.RecordHome(new HomeMarketSnapshot(dye, false, PriceSource.Universalis, run.Now, sells, 40, 3_960, 400m, 70m, sells, 5, sells,
+            488, 2_800, [new(5, 480), new(50, 8)]));
+        run.Memory.RecordWorld(new WorldPriceSnapshot("Gilgamesh", dye, false, PriceSource.Universalis, run.Now, 1, 99,
+            [new RememberedListing(52_255_000, 40, cost, 99)]));
+        run.Game.DemandMarkets = [.. run.Game.DemandMarkets!,
+            new(dye, "Wide Spectrum #1 Dye", [new(dye, 500, 600, "Siren", 2, asked, 500, false)], sales, NqSalesPerDay: 400m)];
+        var others = run.Game.LiveProvider!;
+        run.Game.LiveProvider = (world, item) => item != dye ? others(world, item)
+            : world == "Siren" ? [new(0, dye, 500, 600, asked, 99, false, 0)]
+            : world == "Gilgamesh" && !run.Game.BoughtListingIds.Contains(52_255_000) ? [new(0, dye, 52_255_000, 40, cost, 99, false, cost * 99 / 20)] : [];
+        Schedule(run);
+        run.Repricing.LastKnownFreeSaleSlots = 0;
+        Assert.InRange(run.Controller.ListingUnits(dye, false, "Wide Spectrum #1 Dye", run.Controller.KnownUnitPrice(dye, false)), 67, 98);
+
+        for (var i = 0; i < 3000 && run.Controller.TripStartedAt is null; i++) run.Tick(2);
+        for (var i = 0; i < 3000 && run.Controller.TripStartedAt is not null; i++) run.Tick(2);
+        Assert.Contains(run.Log.Messages, x => x.StartsWith("TARGETED TRIP"));
+        Assert.Equal(("Gilgamesh", dye, 99u), Assert.Single(run.Game.Bought));
+        Assert.Equal(sells, run.Controller.KnownUnitPrice(dye, false));
+    }
+
     [Fact]
     public void UnitsBoughtEarlierOnTheTripAreNotTakenForThePlayersOwn()
     {

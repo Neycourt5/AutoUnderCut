@@ -7,6 +7,7 @@
 - **The slots.** The first check recorded 18 sales, collected 2.26 million gil and filled all 60 from the bags. After that it was 60 of 60 except for three minutes in which one buyer took five listings, one slot that nothing was allowed to fill for a quarter of an hour, and 14 seconds at noon.
 - **The first trip bought too much at a thin margin.** Popcorn had its 20 listings, and nothing else in the bags could take the one open slot. That switched "enough stock" off although 56 listings waited. The plan had chosen 8 stacks of a potion at 24%, and on that board 14 were bought, because buying past the plan only asks how many days of stock are held. 55 Command Materia XI at 81% were refused in the same plan, since the potions had filled the listings of the trip, with four million gil left over.
 - **The second trip** left with 4.0 million gil, took three really good deals for 433,860 and came home. That is what was wanted.
+- **Three more in the afternoon.** One toured four worlds for their prices, with 76 listings waiting, and brought one lot of a dye for 259,875 gil. The next took two good deals for 335,816 in six minutes. On the last the player pressed Stop and went on by hand.
 - **The game crashed** two minutes after the first check, in the graphics driver through ReShade and not through the plugin, as on 23 December. The books on disk were up to a minute old, and two sales worth 474,784 gil could not be told any more. They stay gil that no listing explains, and that day's profit stays 170,389 too low.
 - **The net worth graph** rose by 474,702 in the evening of 24 December, which never happened. Stock whose cost is not on record had sold unseen, and the points before counted it for nothing.
 - Every other gil of the day has its place, no price went under its cost, the settings upgrade changed what it was meant to, and the plugin logged no warning and no error.
@@ -26,7 +27,11 @@
 - [x] K. Two settings of the old live tour, which no window showed any more, are gone with their code.
 - [x] L. **Bought stock the player used or put up by hand** no longer counts as waiting. It did until the plugin was restarted: with fourteen stacks gone, six slots stood open and no trip left.
 - [x] M. What a trip has chosen is bought as far as gil and bags reach. Gil stayed set aside for lots of a line whose board was already done, and without any preferred line really good deals past the trip's listings were turned down at the board.
-- [x] N. A plan of more than 24 lots is no longer tried again without each of them. With everything abroad a third cheaper that took half a second of the game's own thread, every minute. At the player's prices a plan takes 11 to 49 milliseconds, as before.
+- [x] N. **A dearer board at home no longer calls off a trip for one good deal.** How many units make a listing was worked out from what the item sells for when the trip was chosen, and from the board once that was read. In a replay of the trip at 14:01 the lot of 99 counted as two listings for that, and the trip as not worth it. Now both use what it sells for, or the board where that asks less.
+- [x] O. The hour between two looks for deals counts from the last trip, also when the game was started since. The log says when the next one is due.
+- [x] P. A listing that an earlier look had queued, and that nothing allows any more, is forgotten. It went on counting as one that fills an open slot, and trips waited for it.
+- [x] Q. The net worth graph also gets its points where retainers are checked one at a time.
+- [x] R. A plan of more than 24 lots is no longer tried again without each of them. With everything abroad a third cheaper that took half a second of the game's own thread, every minute. At the player's prices a plan takes 11 to 49 milliseconds, as before.
 
 Settings stay at version 50. No margin, limit or price rule changed.
 

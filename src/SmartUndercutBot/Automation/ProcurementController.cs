@@ -234,7 +234,7 @@ public sealed partial class ProcurementController : IDisposable
         this.log = log;
         this.timeProvider = timeProvider ?? TimeProvider.System;
         nextAutomaticScan = this.timeProvider.GetUtcNow().AddMinutes(configuration.Current.ProcurementIntervalMinutes);
-        lastDealHuntAt = this.timeProvider.GetUtcNow();
+        lastDealHuntAt = startedAt = this.timeProvider.GetUtcNow();
         ResumePendingPurchase();
         framework.Update += OnFrameworkUpdate;
     }
@@ -348,7 +348,10 @@ public sealed partial class ProcurementController : IDisposable
     }
 
     public int StockedDealHuntIntervalMinutes => Math.Max(60, configuration.Current.ProcurementIntervalMinutes * 6);
-    private DateTimeOffset NextStockedDealHunt => lastDealHuntAt.AddMinutes(StockedDealHuntIntervalMinutes);
+    private readonly DateTimeOffset startedAt;
+    // The hour counts from the last trip, also when the game was started since. Every start cost another one.
+    private DateTimeOffset NextStockedDealHunt => (lastDealHuntAt == startedAt && tradeLedger?.Books.LastTripAt is { } last && last < startedAt
+        ? last : lastDealHuntAt).AddMinutes(StockedDealHuntIntervalMinutes);
     /// <summary>When deals are looked for again, while the bags can fill the shelves by themselves. Null when nothing is held.</summary>
     public DateTimeOffset? StockedHuntAt => HoldingForResaleStock ? NextStockedDealHunt : null;
     public bool HoldingForResaleStock => HasAmpleResaleStock && timeProvider.GetUtcNow() < NextStockedDealHunt;
@@ -2836,7 +2839,8 @@ public sealed partial class ProcurementController : IDisposable
         // itself would only conclude that, so it is not spent. A sale, new gil or
         // the next regional scan changes what memory knows.
         var hold = ShoppingWaitReason ?? TargetedTripWaitReason;
-        NoteHold(hold);
+        NoteHold(hold ?? (HoldingForResaleStock
+            ? $"plenty waits in your bags. Next search for deals at {NextStockedDealHunt.LocalDateTime:t}" : null));
         if (hold is not null)
             return;
 

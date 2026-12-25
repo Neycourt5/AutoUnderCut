@@ -203,8 +203,9 @@ and twelve times that.
 
 **While plenty waits in the bags** (section 5), only a good trip is worth the time: it has to promise
 100,000 gil. If the bags can fill every open sale slot as well, there is enough stock, and it looks for
-a trip only once an hour. That a slot is open says nothing by itself. One stayed open for days beside
-four thousand popcorn that had all its listings up, and every million gil went into more of it.
+a trip only once an hour, counted from the last one. That a slot is open says nothing by itself. One
+stayed open for days beside four thousand popcorn that had all its listings up, and every million gil
+went into more of it.
 
 **Gil and bag space.** A trip needs 1,000,000 gil† to spend, or the amount you set, and a free bag slot
 beyond the 10† that are kept open. You save that gil up for good deals, so the amount only counts while
@@ -212,7 +213,8 @@ there is enough stock. Without it 300,000 is enough, or empty shelves would neve
 together. A trip you start by hand waits for neither the hour nor the gil.
 
 **Before leaving**, the home boards of the planned items are read live, and the decision is made
-again with those prices. The log says `STAYING HOME` or `ROUTE CHANGED`.
+again with those prices. The log says `STAYING HOME` or `ROUTE CHANGED`. How many units make a listing
+does not change with a board that asks more than the item has been selling for.
 
 **On the way**, worlds are compared first and bought from afterwards, data center by data center,
 the home one last. Before each hop of the buying part the plan is looked at again:

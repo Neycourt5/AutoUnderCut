@@ -45,6 +45,7 @@ public sealed class ShoppingCadenceTests
         Assert.Empty(run.Game.Commands);
         Assert.Equal(0, run.Game.Scans);
         Assert.Equal(due, run.Controller.Status.NextAutomaticScan);
+        Assert.Single(run.Log.Messages, x => x.StartsWith("NO TRIP YET: plenty waits in your bags"));
         run.Tick(1);
         for (var i = 0; i < 10 && run.Game.Commands.Count == 0; i++) run.Tick(2);
         Assert.True(run.Controller.IsActive);
@@ -66,6 +67,35 @@ public sealed class ShoppingCadenceTests
         Assert.Equal(0, run.Game.Scans);
         run.Tick(1800);
         Assert.Equal(1, run.Game.Scans);
+    }
+
+    [Theory]
+    // Forty minutes before the game was started a trip had left, so the next look is twenty minutes away.
+    [InlineData(40, 20)]
+    [InlineData(90, 0)]
+    public void AStartOfTheGameDoesNotCostAnotherHour(int lastTrip, int wait)
+    {
+        var directory = Directory.CreateTempSubdirectory("undercut-").FullName;
+        try
+        {
+            using (var run = StockedRoute(ledgerDirectory: directory))
+            {
+                var trip = run.Books!.Books.BeginTrip(TripKind.Targeted, run.Now.AddMinutes(-lastTrip), ["Cactuar"]);
+                run.Books.Books.EndTrip(trip, "Completed", 0, run.Now.AddMinutes(10 - lastTrip));
+                if (wait > 0)
+                {
+                    run.Tick(wait * 60 - 1);
+                    Assert.Equal(0, run.Game.Scans);
+                }
+                run.Tick(1);
+                Assert.Equal(1, run.Game.Scans);
+                run.Books.Dispose();
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
     }
 
     [Fact]
@@ -186,9 +216,9 @@ public sealed class ShoppingCadenceTests
         Assert.Equal("Siren", run.Game.World);
     }
 
-    private static Route StockedRoute(bool priority = true)
+    private static Route StockedRoute(bool priority = true, string? ledgerDirectory = null)
     {
-        var run = new Route(priority);
+        var run = new Route(priority, ledgerDirectory: ledgerDirectory);
         run.Config.Current.EnableStockAutomation();
         run.Config.Current.ContinueShoppingWhenStocked = true;
         run.Config.Current.ShoppingTripMinimumFreeSaleSlots = 10;

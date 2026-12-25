@@ -371,13 +371,18 @@ public sealed partial class ProcurementController
         return true;
     }
 
-    /// <summary>What a unit of this line goes for at home, from the best source at hand; zero when unknown.</summary>
+    /// <summary>
+    /// What a unit of this line goes for at home, from the best source at hand; zero when unknown. Never more
+    /// than it sells for: a trip is chosen with that price, and with a dearer one read from the board
+    /// before leaving its listings came out smaller, and one lot of 99 made two instead of one.
+    /// </summary>
     public uint KnownUnitPrice(uint itemId, bool highQuality)
     {
+        var home = priceMemory?.Invoke().LatestHome(itemId, highQuality, timeProvider.GetUtcNow(), TimeSpan.FromDays(1));
         if (homePrices.TryGetValue(itemId, out var listings) && listings.Length > 0 &&
             HomePriceReference.Summarize(itemId, string.Empty, highQuality, listings).Reference is > 0 and var live)
-            return live;
-        if (priceMemory?.Invoke().LatestHome(itemId, highQuality, timeProvider.GetUtcNow(), TimeSpan.FromDays(1)) is { } home)
+            return home is { MedianSalePrice: > 0 } ? Math.Min(live, home.MedianSalePrice) : live;
+        if (home is not null)
             return home.MedianSalePrice > 0 ? Math.Min(home.MedianSalePrice, Math.Max(1, home.LowestCompetitor)) : home.LowestCompetitor;
         return configuration.Current.GetEffectiveRule(itemId).CostBasis;
     }

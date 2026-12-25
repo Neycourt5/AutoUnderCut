@@ -766,6 +766,9 @@ public sealed partial class TradeLedger
 
     public IReadOnlyList<TripRecord> Trips { get { lock (sync) return data.Trips.Select(Copy).Reverse().ToArray(); } }
 
+    /// <summary>When the newest trip left. Null before the first.</summary>
+    public DateTimeOffset? LastTripAt { get { lock (sync) return data.Trips.Count == 0 ? null : data.Trips[^1].StartedAt; } }
+
     // ---- Time ----------------------------------------------------------------
 
     /// <summary>Count the time automation actually ran. Call often; gaps are not counted.</summary>
