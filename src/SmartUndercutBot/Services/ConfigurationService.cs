@@ -29,6 +29,13 @@ public sealed class ConfigurationService
         Current = loaded ?? new Configuration();
         var oldVersion = Current.Version;
         Current.Normalize();
+        if (loaded is not null && Current.Version != oldVersion)
+        {
+            var copy = file.KeepVersion(oldVersion);
+            UpgradeNote = $"Settings updated from version {oldVersion} to {Current.Version}. " +
+                          string.Concat(Current.UpgradeNotes.Select(x => x + " ")) +
+                          (copy is null ? "The old ones could not be copied first." : $"The old ones are kept in {Path.GetFileName(copy)}.");
+        }
         var stopped = file.StopNoted;
         if (stopped)
             Current.DisableStockAutomation();
@@ -46,6 +53,9 @@ public sealed class ConfigurationService
 
     /// <summary>The dated copy kept of an unreadable settings file, when one could be made.</summary>
     public string? UnreadableSettingsCopy => file.UnreadableCopy;
+
+    /// <summary>What this start changed in the settings of an older version, or null.</summary>
+    public string? UpgradeNote { get; }
 
     /// <summary>Why the settings could not be written, until they can be again.</summary>
     public string? SaveProblem { get; private set; }

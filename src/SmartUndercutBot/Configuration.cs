@@ -9,6 +9,10 @@ namespace SmartUndercutBot;
 public sealed class Configuration : IPluginConfiguration
 {
     public int Version { get; set; } = 50;
+
+    /// <summary>What the last update of the settings changed that the player may notice, for the log. Not saved.</summary>
+    internal List<string> UpgradeNotes { get; } = [];
+
     public bool AutomationEnabled { get; set; }
     public bool ProcessAllRetainers { get; set; } = true;
     public bool RepeatBellRuns { get; set; }
@@ -1020,7 +1024,10 @@ public sealed class Configuration : IPluginConfiguration
             // A week of every preferred line was bought at the usual margin. From now on that
             // buys a day and a half, and more only at a better one. A number the player chose stays.
             if (ProcurementPreferredCoverageDays == 7m)
+            {
                 ProcurementPreferredCoverageDays = 1.5m;
+                UpgradeNotes.Add("Preferred lines are bought up to a day and a half of stock at the usual margin, not a week, and further only at a better one.");
+            }
             Version = 50;
         }
         Version = Math.Max(Version, 50);

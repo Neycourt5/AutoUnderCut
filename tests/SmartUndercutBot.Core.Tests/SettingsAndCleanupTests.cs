@@ -122,6 +122,24 @@ public sealed class SettingsAndCleanupTests : IDisposable
     }
 
     [Fact]
+    public void TheSettingsOfAnOlderVersionStayOnDiskHoweverOftenThePluginStarts()
+    {
+        File.WriteAllText(SettingsFile, "version 49");
+        var copy = Load(readable: true).KeepVersion(49);
+        for (var restart = 1; restart < 3; restart++)
+        {
+            File.WriteAllText(SettingsFile, "version 50");
+            Load(readable: true, restart);
+        }
+        Assert.Equal("version 50", File.ReadAllText(SettingsFile + ".bak"));
+        Assert.Contains("version-49", Path.GetFileName(copy!));
+        Assert.Equal("version 49", File.ReadAllText(copy!));
+    }
+
+    [Fact]
+    public void ThereIsNothingToKeepOnAFirstStart() => Assert.Null(Load(readable: false).KeepVersion(49));
+
+    [Fact]
     public void AStopThatCouldNotBeSavedIsRememberedUntilTheSettingsSayIt()
     {
         File.WriteAllText(SettingsFile, "everything on");

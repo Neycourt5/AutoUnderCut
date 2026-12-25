@@ -119,6 +119,72 @@ public sealed class StockBalanceTests
         Assert.Empty(thin.Controller.DeepLines());
     }
 
+    [Fact]
+    public void TheUpdateChangesHowMuchIsHeldAndNothingThePlayerDecided()
+    {
+        var config = new Configuration();
+        AsSavedByVersion49(config);
+        config.Normalize();
+
+        var policy = config.EconomicPolicy;
+        Assert.Equal((1.5m, 10m, 10m), (policy.PreferredCoverageDays, policy.MarginPointsPerDay, policy.MaximumCoverageDays));
+        Assert.Single(config.UpgradeNotes);
+        Assert.Equal((20m, 25m, 25m, 35m, 20m), (policy.CoreHighVolumeRoiPercent, policy.HighVolumeRoiPercent, policy.StandardRoiPercent,
+            policy.LowValueRoiPercent, policy.AbsoluteMinimumRoiPercent));
+        Assert.Equal((1.5m, 0.5m, 1m, 9, 0.3m), (policy.SecondaryCoverageDays, policy.OpportunisticCoverageDays, policy.CoverageOvershootDays,
+            policy.EmergencyMaximumSlotsPerItem, policy.CaptureShare));
+        Assert.Equal((0m, 25_000u, 1_000_000u, 5_000u), (config.ProcurementQuickSaleRoiPercent, config.ProcurementMinimumProfitPerSaleSlot,
+            config.ShoppingTripMinimumGil, config.ProcurementTravelReserve));
+        Assert.Equal((1, 10m, 5, 100), (config.StuckStockRelaxAfterHours, config.StuckStockMaximumLossPercent, config.ProcurementInventoryReserve,
+            config.BagListingReservePerItem));
+        Assert.Equal((true, 25m, new DateTime(2027, 2, 2)), (config.SteadyGoodsEnabled, config.SteadyGoodsMaximumPercent, config.SteadyGoodsBuyUntil!.Value));
+        Assert.Equal((true, true, true, true, true), (config.AutomationEnabled, config.AllowAutomaticWrites, config.AutomaticProcurementEnabled,
+            config.AllowAutomaticPurchases, config.AllowAutomaticListing));
+
+        // Once: what the player sets afterwards stays, the old number included.
+        config.ProcurementPreferredCoverageDays = 7m;
+        config.Normalize();
+        Assert.Equal(7m, config.ProcurementPreferredCoverageDays);
+    }
+
+    /// <summary>The player's settings file of that day, as far as it differs from the usual values or matters here.</summary>
+    private static void AsSavedByVersion49(Configuration config)
+    {
+        config.Version = 49;
+        config.AutomationEnabled = config.AllowAutomaticWrites = config.AutomaticProcurementEnabled = true;
+        config.AllowAutomaticPurchases = config.AllowAutomaticListing = config.AutomaticCuratedBagListingEnabled = true;
+        config.ReinvestAvailableGil = config.ContinueShoppingWhenStocked = config.TargetedTripsEnabled = config.PriorityShoppingEnabled = true;
+        config.ProcurementPreferredCoverageDays = 7m;
+        config.ProcurementSecondaryCoverageDays = 1.5m;
+        config.ProcurementOpportunisticCoverageDays = 0.5m;
+        config.ProcurementCoverageOvershootDays = 1m;
+        config.ProcurementFastMoverRoiPercent = config.ProcurementAbsoluteMinimumRoiPercent = 20m;
+        config.ProcurementMinimumRoiPercent = config.ProcurementHighVolumeRoiPercent = config.ProcurementFillRoiPercent = 25m;
+        config.ProcurementLowValueRoiPercent = 35m;
+        config.ProcurementQuickSaleRoiPercent = 0m;
+        config.ProcurementMinimumProfitPerSaleSlot = 25_000;
+        config.ProcurementEmergencyMaximumSlotsPerItem = 9;
+        config.ProcurementCaptureSharePercent = 30m;
+        config.ObservedMarketTaxPercent = 0m;
+        config.PreferredPortfolioTargetPercent = 75m;
+        config.OpportunisticPortfolioMaximumPercent = 10m;
+        config.ProcurementBufferGilPercent = 20m;
+        config.ProcurementBufferValueTarget = 3_000_000;
+        config.ProcurementInventoryReserve = 5;
+        config.ProcurementTravelReserve = 5_000;
+        config.BagListingReservePerItem = 100;
+        config.ShoppingTripMinimumGil = 1_000_000;
+        config.ShoppingTripMinimumFreeSaleSlots = 10;
+        config.ProcurementIntervalMinutes = 10;
+        config.TargetedTripMinimumProfit = 25_000;
+        config.TargetedTripMaximumWorlds = 6;
+        config.SteadyGoodsEnabled = true;
+        config.SteadyGoodsMaximumPercent = 25m;
+        config.SteadyGoodsBuyUntil = new DateTime(2027, 2, 2);
+        config.StuckStockRelaxAfterHours = 1;
+        config.StuckStockMaximumLossPercent = 10m;
+    }
+
     private sealed record Offer(string World, uint Item, uint Price, uint Units, int Lots);
 
     private static Route December24(decimal popcornDays, decimal potionDays = 7.3m, uint gil = 1_268_617, int open = 1,
@@ -127,17 +193,9 @@ public sealed class StockBalanceTests
         var memory = new PriceMemory();
         var run = new Route(priority: true, memory: memory);
         var config = run.Config.Current;
-        // The player's own settings, as they were saved.
-        config.ContinueShoppingWhenStocked = config.TargetedTripsEnabled = true;
-        config.ShoppingTripMinimumGil = 1_000_000;
-        config.ShoppingTripMinimumFreeSaleSlots = 10;
-        config.ProcurementFastMoverRoiPercent = config.ProcurementAbsoluteMinimumRoiPercent = 20m;
-        config.ProcurementMinimumRoiPercent = config.ProcurementHighVolumeRoiPercent = config.ProcurementFillRoiPercent = 25m;
-        config.ProcurementLowValueRoiPercent = 35m;
-        config.ProcurementMinimumProfitPerSaleSlot = 25_000;
-        config.ProcurementEmergencyMaximumSlotsPerItem = 9;
+        AsSavedByVersion49(config);
+        config.Normalize();
         config.ProcurementCaptureSharePercent = share;
-        config.ObservedMarketTaxPercent = 0m;
         config.LastFullCircuitAt = run.Now;
         config.FullCircuitIntervalHours = 24;
         config.ProcurementRules.Clear();

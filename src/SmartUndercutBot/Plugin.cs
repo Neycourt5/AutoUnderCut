@@ -68,6 +68,8 @@ public sealed class Plugin : IDalamudPlugin
             cleanup.Add("session log", automationLog.Flush);
             automationLog.Add(AutomationLogLevel.Information,
                 $"Smart Undercutter {typeof(Plugin).Assembly.GetName().Version}. Session log: {automationLog.SessionFilePath ?? "disabled"}");
+            if (configuration.UpgradeNote is { } upgraded)
+                automationLog.Add(AutomationLogLevel.Information, upgraded);
             if (configuration.SettingsUnreadable)
                 automationLog.Add(AutomationLogLevel.Error,
                     "The settings file could not be loaded, so defaults are in use and nothing is saved over it. " +

@@ -78,6 +78,25 @@ public sealed class SettingsFileGuard(string path, Func<DateTime>? localNow = nu
     }
 
     /// <summary>
+    /// Put the settings of an older version aside before the first save of this one, so its
+    /// changes can be looked up and taken back. The backup is replaced at every start.
+    /// </summary>
+    /// <returns>The copy, or null when it could not be made.</returns>
+    public string? KeepVersion(int version)
+    {
+        string? kept = null;
+        BestEffort(() =>
+        {
+            if (!File.Exists(path))
+                return;
+            var copy = Dated($"version-{version}");
+            File.Copy(path, copy, overwrite: false);
+            kept = copy;
+        });
+        return kept;
+    }
+
+    /// <summary>
     /// Whether automation was stopped without the settings file hearing of it. The file still
     /// says that everything is on, and the next start would take up work again.
     /// </summary>
