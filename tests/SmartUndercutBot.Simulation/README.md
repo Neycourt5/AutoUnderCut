@@ -305,13 +305,33 @@ The planner, the trip planner, prices, listing sizes and the learned share are t
 code. What is repeated in [Decisions.cs](Decisions.cs) and [Rules.cs](Rules.cs) was compared with
 the controllers on 24 December 2026. It leaves out:
 
-- buying more than planned when a board turns out cheaper than expected (6% of the lots),
+- buying more than planned on a board, unless `Sweeps=always` is set (see below),
 - looking at the home prices again on the way, which two of three real trips did and which costs
   two minutes and some thin lots,
 - a smaller lot in the place of one that is gone, and lots that no longer pay by the time they are reached,
 - the hour it waits after the game is started while there is enough stock,
 - the loss clock, which 1.0.0.84 stops as soon as nothing of a line is on sale,
 - taking a listing down again, and the minutes the retainers need for a visit.
+
+### Past the plan, and stricter buying while enough waits
+
+The plugin goes on buying a pinned line on a board it planned to buy from, up to the dearest price of
+the plan, until the days of stock, the gil or the bags stop it. How many listings the trip had room
+for does not count. On 25 December 2026 it took 14 stacks of a potion at 24% where 8 were planned,
+with 56 listings waiting in the bags. These settings repeat that and try out what could follow; as
+they stand they change nothing:
+
+| Setting | Off | What it does |
+|---|--:|---|
+| `Sweeps` | off | `always` buys past the plan as 1.0.0.84 does, `unstocked` only while there is not enough stock |
+| `StockedCoverageDays` | 0 | days of a pinned line bought at the usual margin while there is enough stock |
+| `StockedMarginPoints` | 0 | points a pinned line needs on top of its usual margin then |
+| `StockedMarginFromDays` | 0 | days of the line that are bought without those points |
+| `StockedListings` | 0 | these three and `unstocked` count from so many listings waiting in the bags, open slots or not |
+| `EnoughAtTheLimit` | false | there is also enough stock when nothing that waits may have another listing |
+
+`StockedMarginPoints` needs a Core library with a rule of that name. Without one the run stops with a
+message.
 
 ## 1.0.0.77 against this version
 

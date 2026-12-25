@@ -2,7 +2,8 @@ namespace SmartUndercutBot.Simulation;
 
 /// <summary>
 /// The trading settings. The defaults are those of 1.0.0.83, so a comparison of two versions
-/// changes nothing but the code; a sweep changes one of them. "Rules=new" sets those of 1.0.0.84.
+/// changes nothing but the code; a sweep changes one of them. "Rules=new" sets those of 1.0.0.84
+/// and "Rules=now" those of 1.0.0.85.
 /// </summary>
 internal sealed record Settings
 {
@@ -69,7 +70,25 @@ internal sealed record Settings
     /// <summary>Those lines get all the gil only when nothing in the bags can fill the open slots, instead of when they cannot themselves.</summary>
     public bool PinnedStockFillsSlots { get; init; }
 
-    /// <summary>The settings above and the days of stock, as one name: "Rules=old" is 1.0.0.83, "Rules=new" the version after it.</summary>
+    // ---- what 1.0.0.85 does differently from 1.0.0.84; off as they stand here ----
+
+    /// <summary>Whether pinned lines are bought past the plan on the board it was made for. The plugin always did, and the simulator only learned it now.</summary>
+    public bool Sweeps { get; init; }
+    /// <summary>
+    /// So many listings waiting in the bags are plenty, although a slot in twenty is open that they
+    /// may not fill. StockedTripProfit and the settings below go by that; zero has them go by enough stock.
+    /// </summary>
+    public int PlentyListings { get; init; }
+    /// <summary>Days of pinned lines bought at the usual margin while plenty waits, where CoverageDays is more; zero for no other number.</summary>
+    public decimal PlentyCoverageDays { get; init; }
+    /// <summary>Whether a tour that only reads prices leaves while plenty waits.</summary>
+    public bool ToursWithPlenty { get; init; } = true;
+    /// <summary>Whether a really good deal of a line that is not pinned is bought past the listings a trip may bring home.</summary>
+    public bool GoodDealsNeedNoRoom { get; init; }
+    /// <summary>Days in which a slow good has to sell that goes up a second time where a slot would stay empty; zero for one listing whatever stays empty.</summary>
+    public decimal SlowFillerDays { get; init; }
+
+    /// <summary>The settings above and the days of stock, as one name: "Rules=old" is 1.0.0.83, "Rules=new" 1.0.0.84 and "Rules=now" 1.0.0.85.</summary>
     private Settings Ruled(string name) => name switch
     {
         "old" => this with
@@ -84,7 +103,11 @@ internal sealed record Settings
             MostListingsToFillSlots = 20, SlotsKeptForWholeListings = 0, GoodDealRoiPercent = 45, GoodDealGilPerDay = 25_000,
             GilToFillShelves = 300_000, PinnedStockFillsSlots = true,
         },
-        _ => throw new ArgumentException($"There are old and new rules, but no '{name}'."),
+        "now" => Ruled("new") with
+        {
+            Sweeps = true, PlentyListings = 6, PlentyCoverageDays = 0.5m, ToursWithPlenty = false, GoodDealsNeedNoRoom = true, SlowFillerDays = 7m,
+        },
+        _ => throw new ArgumentException($"There are the rules old, new and now, but no '{name}'."),
     };
 
     /// <summary>One "name=value" change, for sweeps from the command line.</summary>

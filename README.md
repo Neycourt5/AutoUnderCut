@@ -48,8 +48,9 @@ Start repeats this until you stop it:
   food and potions that sell fast, 25% on other goods, 35% on low-value lots.
 - It must also earn at least 25,000 gil.
 - How much is held depends on what your own listings sell, not on what the whole market sells. A
-  day and a half of stock is bought at the usual margin. Every further day takes 10 points more, and
-  nothing is bought past ten days. So the fuller your bags are, the better an offer has to be.
+  day and a half of stock is bought at the usual margin, and only half a day while plenty waits in
+  your bags. Every further day takes 10 points more, and nothing is bought past ten days. So the
+  fuller your bags are, the better an offer has to be.
 - Your share of each market is measured from your sales. Until then 30% is assumed.
 - At most 9 listings of one item are up, or as many as 20 where a sale slot would stay empty.
 - Once your bags can fill every open slot, other goods than your preferred lines get little of your
@@ -63,9 +64,10 @@ Start repeats this until you stop it:
 - A trip goes straight to the few worlds where known prices show enough profit. It has to
   promise at least 25,000 gil, and should be back within 40 minutes.
 - If there is nothing worth a trip, it stays at the bell and keeps your prices up to date.
-- While your bags can fill every open slot, it looks for a trip once an hour, and that trip has to
-  promise 100,000 gil. The Overview says what it is waiting for.
-- A longer circuit only visits worlds without a recent price report, at most every six hours.
+- While plenty waits in your bags, a trip has to promise 100,000 gil. If your bags can fill every
+  open slot as well, it looks for one only once an hour. The Overview says what it is waiting for.
+- A longer circuit only visits worlds without a recent price report, at most every six hours, and
+  not while plenty waits in your bags.
 - If a world is full, the trip goes on within seconds of the game saying so. Trips then leave that
   world out for an hour. The Shopping tab shows which ones are left out and until when.
 - Between two worlds the character walks to the aetheryte when it is close, as it is from the market
@@ -105,8 +107,9 @@ and picks the ones that
 
 The best 60 that are cheap enough somewhere are looked for on trips, for the same margin and profit
 as other goods. The plan counts on a price from their poorer weeks, not on what the board happens
-to ask that day. Each of them gets one listing, and together they may take 25% of your gil and 25%
-of your sale slots. If you got something of that kind yourself, it is never sold.
+to ask that day. Each of them gets one listing, or more where a slot would stay empty and they sell
+within a week. Together they may take 25% of your gil and 25% of your sale slots. If you got
+something of that kind yourself, it is never sold.
 
 **Markets > Steady sellers** shows what was found and why each one is bought or not. Gear is left
 out: the game puts it into the Armoury Chest, where the plugin cannot see it.
@@ -157,8 +160,8 @@ book the sales it paid for.
 
 **Net worth** is your gil plus your stock at what it cost. Buying leaves it as it is, and a sale moves
 it by what it earned. So the graph on the Overview goes up when you have really got richer, and not
-when the bags get fuller. Days from before the graph existed are worked out once from the books. The
-thin gray line under **Results > Wealth** is the same stock at today's prices.
+when the bags get fuller. Days from before the graph existed are worked out from the books. The thin
+gray line under **Results > Wealth** is the same stock at today's prices.
 
 ## Settings worth knowing
 

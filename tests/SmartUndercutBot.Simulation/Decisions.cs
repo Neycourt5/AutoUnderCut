@@ -513,7 +513,7 @@ internal sealed partial class Decisions
         var due = World.Now - trader.LastFullCircuit >= Settings.FullCircuitHours * 60;
         if (forecast.IsWorthwhile && (forecast.Worlds.Count() >= Settings.TripMinimumWorlds || forecast.IsFull || !due))
             return Aim(forecast);
-        if (due)
+        if (due && (Settings.ToursWithPlenty || !PlentyWaits))
         {
             // Slow goods are only looked for where one is known to be cheap.
             var known = new int[World.Names.Length];
@@ -569,13 +569,73 @@ internal sealed partial class Decisions
             if (trader.TripReadings[line] is not { } reading)
                 continue;
             home.AddRange(HomeRows(line, reading));
-            markets.Add(new(rules[line].ItemId, rules[line].ItemName, group.SelectMany(x => x.Value.Select(o => new ProcurementMarketListing(
-                    rules[line].ItemId, (ulong)o.Id, 0, World.Names[x.Key.World], (uint)x.Key.World, o.Price, o.Units, World.Lines[line].HighQuality))).ToArray(),
-                reading.WeekSales.TakeLast(SalesAskedFor).Select(x => new ProcurementSale(x.Price, x.Units, World.Lines[line].HighQuality, Moment(x.At))).ToArray(),
-                World.Lines[line].HighQuality ? null : reading.UnitsPerDay, World.Lines[line].HighQuality ? reading.UnitsPerDay : null));
+            markets.Add(Market(line, reading, group.SelectMany(x => x.Value.Select(o => (x.Key.World, o)))));
         }
-        return planner.BuildPlan(Limits(markets, home)).Orders;
+        var limits = Limits(markets, home);
+        plannedBy = limits.Economics;
+        return planner.BuildPlan(limits).Orders;
     }
+
+    private ProcurementMarketItem Market(int line, HomeReading reading, IEnumerable<(int World, Offer Offer)> offers) => new(
+        rules[line].ItemId, rules[line].ItemName, offers.Select(x => new ProcurementMarketListing(rules[line].ItemId, (ulong)x.Offer.Id, 0,
+            World.Names[x.World], (uint)x.World, x.Offer.Price, x.Offer.Units, World.Lines[line].HighQuality)).ToArray(),
+        reading.WeekSales.TakeLast(SalesAskedFor).Select(x => new ProcurementSale(x.Price, x.Units, World.Lines[line].HighQuality, Moment(x.At))).ToArray(),
+        World.Lines[line].HighQuality ? null : reading.UnitsPerDay, World.Lines[line].HighQuality ? reading.UnitsPerDay : null);
+
+    // ---- past the plan -----------------------------------------------------------
+
+    private ProcurementEconomicPolicy? plannedBy;
+
+#if V77
+    public bool IsStillWanted(ProcurementOrder order, uint units) => true;
+
+    public ProcurementOrder? NextPastThePlan(IReadOnlyList<ProcurementOrder> bought, IEnumerable<ProcurementOrder> toCome, IReadOnlyList<Offer> board) =>
+        !Settings.Sweeps ? null : throw new InvalidOperationException("Sweeps repeat what later releases do.");
+#else
+    /// <summary>
+    /// ProcurementController.HasRoomFor: whether the stock held by now leaves room for a planned
+    /// lot. Only lots bought past the plan can have taken it.
+    /// </summary>
+    public bool IsStillWanted(ProcurementOrder order, uint units)
+    {
+        var line = Line(order.ItemId);
+        return !Settings.Sweeps || InventoryCoveragePolicy.CanAdd(trader.Positions[line].Units - trader.Positions[line].InBags + Spare(line), units,
+            order.SalesPerDay, order.CaptureShare, PortfolioPolicy.CoverageDaysFor(plannedBy!, rules[line], order), plannedBy!.OvershootDaysFor(order.Tier));
+    }
+
+    /// <summary>
+    /// ProcurementController.CanSweepBargains and RefreshBargainOrder: the next lot of a pinned line
+    /// that is bought past the plan where some of it was planned, up to the dearest price planned
+    /// there. The gil and the bag slots of the planned purchases that are still to come stay free
+    /// for them; how many listings the trip had room for does not count.
+    /// </summary>
+    /// <param name="planned">The lots of the line planned on this world.</param>
+    /// <param name="toCome">Every purchase planned on the worlds after it.</param>
+    /// <param name="board">What stands there now.</param>
+    public ProcurementOrder? NextPastThePlan(IReadOnlyList<ProcurementOrder> planned, IEnumerable<ProcurementOrder> toCome, IReadOnlyList<Offer> board)
+    {
+        if (!Settings.Sweeps)
+            return null;
+        var order = planned[0];
+        var line = Line(order.ItemId);
+        if (order.Tier != PortfolioTier.Core || trader.TripReadings[line] is not { WeekSales.Count: >= 3 } reading ||
+            !Economics.UsesBulkStockTarget(rules[line].PreferredStock, order.SalesPerDay, (ulong)order.TargetSalePrice * (uint)rules[line].TargetStackSize))
+            return null;
+        var highest = planned.Max(x => Math.Min(x.PricePerUnit, x.MaximumAcceptableUnitPrice));
+        var others = toCome.Where(x => x.ItemId != order.ItemId && IsStillWanted(x, 1)).ToArray();
+        var gil = (decimal)trader.SpendableGil - others.Sum(x => (decimal)x.CapitalAtRisk);
+        var rows = board.Where(x => x.Price <= highest && Fees.LandedCost(x.Price, x.Units) is var cost && cost <= gil &&
+            Fees.NetProceeds(order.TargetSalePrice, x.Units) >= cost * (1m + order.RequiredRoiPercent / 100m)).ToArray();
+        if (rows.Length == 0)
+            return null;
+        var limits = Limits([Market(line, reading, rows.Select(x => (Array.IndexOf(World.Names, order.WorldName), x)))], HomeRows(line, reading).ToArray());
+        return planner.BuildPlan(limits with
+        {
+            Rules = limits.Rules.Where(x => x.ItemId == order.ItemId).ToArray(), GilBudget = (uint)gil, FreeSaleSlots = 1,
+            FreeInventorySlots = Math.Max(0, limits.FreeInventorySlots - others.Length), NonPreferredGilBudget = null, NonPreferredSaleSlots = null,
+        }).Orders.FirstOrDefault();
+    }
+#endif
 
     /// <summary>The first stack of a line goes into an empty bag slot, behind what is there already.</summary>
     public void FirstStackOf(int line)

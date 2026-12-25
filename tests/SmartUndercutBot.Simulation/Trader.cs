@@ -41,6 +41,8 @@ internal sealed class Trader
     private const int BagSlots = 110;
     private const uint TravelReserve = 5_000;
     private const double ReadMinutes = 0.1;
+    /// <summary>One more lot of a board that is loaded already: 0.8 seconds on 25 December 2026.</summary>
+    private const double SweepMinutes = 0.8 / 60;
 
     private readonly Scenario scenario;
     private readonly ulong seed;
@@ -381,40 +383,56 @@ internal sealed class Trader
         var byWorld = orders.GroupBy(x => x.WorldName).ToDictionary(x => x.Key, x => x.ToArray());
         var bought = new List<Purchase>();
         var gone = 0;
-        foreach (var name in decisions.BuyingOrder(byWorld, World.Names[at]))
+        var stops = decisions.BuyingOrder(byWorld, World.Names[at]).ToArray();
+        for (var stop = 0; stop < stops.Length; stop++)
         {
-            var world = Array.IndexOf(World.Names, name);
-            if (at != world && !Hop(ref at, world))
+            var here = byWorld[stops[stop]];
+            var world = Array.IndexOf(World.Names, stops[stop]);
+            if (!here.Any(x => decisions.IsStillWanted(x, 1)) || at != world && !Hop(ref at, world))
                 continue;
             visited.Add(world);
-            foreach (var order in byWorld[name])
+            foreach (var order in here.Where(x => decisions.IsStillWanted(x, x.Quantity)))
             {
                 Spend(ReadMinutes);
-                var line = World.Lines.Select((x, i) => (x, i)).First(x => x.x.ItemId == order.ItemId).i;
-                var offer = seen[(line, world)].First(x => (ulong)x.Id == order.ListingId);
-                Forget(line, world, offer);
-                var cost = (long)FeeModel.Default.LandedCost(offer.Price, offer.Units);
-                if (!offer.IsUp(clock) || cost > Gil - TravelReserve)
-                {
-                    gone++;
-                    continue;
-                }
-                bought.Add(new(line, world, offer.Units, cost, (double)order.ExpectedProfit / cost * 100, DaysHeld(line)));
-                offer.BoughtAt = clock;
-                Gil -= cost;
-                PositionCostPolicy.RecordPurchase(CostRules[line], Positions[line].Units, offer.Units, (ulong)cost, true, decisions.Fees);
-                if (Positions[line].InBags == 0)
-                    decisions.FirstStackOf(line);
-                Positions[line].Units += offer.Units;
-                Positions[line].InBags += offer.Units;
-                Positions[line].Cost += cost;
-                Changes++;
+                var line = LineOf(order);
+                Take(order, line, world, seen[(line, world)].First(x => (ulong)x.Id == order.ListingId), pastThePlan: false);
             }
+            foreach (var planned in here.GroupBy(x => x.ItemId).Select(x => x.ToArray()))
+                while (decisions.NextPastThePlan(planned, stops.Skip(stop + 1).SelectMany(x => byWorld[x]),
+                    World.OffersAt(LineOf(planned[0]), world, clock).ToArray()) is { } next)
+                {
+                    Spend(SweepMinutes);
+                    var line = LineOf(next);
+                    Take(next, line, world, World.AllOffers(line, world).First(x => (ulong)x.Id == next.ListingId), pastThePlan: true);
+                }
         }
         if (at != home)
             Spend(HopTime(at, home));
         Results.Trip(new(route.Kind, left, clock - left, visited, bought, gone, open, stocked, Gil + pendingGil));
         return bought.Count;
+
+        int LineOf(ProcurementOrder order) => World.Lines.Select((x, i) => (x, i)).First(x => x.x.ItemId == order.ItemId).i;
+
+        void Take(ProcurementOrder order, int line, int world, Offer offer, bool pastThePlan)
+        {
+            Forget(line, world, offer);
+            var cost = (long)FeeModel.Default.LandedCost(offer.Price, offer.Units);
+            if (!offer.IsUp(clock) || cost > Gil - TravelReserve)
+            {
+                gone++;
+                return;
+            }
+            bought.Add(new(line, world, offer.Units, cost, (double)order.ExpectedProfit / cost * 100, DaysHeld(line)) { PastThePlan = pastThePlan });
+            offer.BoughtAt = clock;
+            Gil -= cost;
+            PositionCostPolicy.RecordPurchase(CostRules[line], Positions[line].Units, offer.Units, (ulong)cost, true, decisions.Fees);
+            if (Positions[line].InBags == 0)
+                decisions.FirstStackOf(line);
+            Positions[line].Units += offer.Units;
+            Positions[line].InBags += offer.Units;
+            Positions[line].Cost += cost;
+            Changes++;
+        }
     }
 
     private bool Hop(ref int at, int world)

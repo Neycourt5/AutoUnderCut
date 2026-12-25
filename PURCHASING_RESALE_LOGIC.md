@@ -101,6 +101,11 @@ days of what **your own listings** sell: units sold at home a day, times your sh
 - **Every further day has to be paid for** with 10 points† of margin, up to 10 days† of stock. What is
   bought on top of a pile waits until all of it has sold. Its price can fall in that time, and its
   gil cannot buy anything better.
+- **While plenty waits in the bags**, only a third of those days of a preferred line are bought at the
+  usual margin: half a day. Plenty is half as many listings as are wanted in reserve (6 for 60 slots),
+  with at most one slot in twenty open that they may not fill. A trip keeps to what was true when it
+  left. Asking a better margin of every lot instead earned less in the simulator, because lines that
+  were sold out then stayed away.
 - The last lot may go over by one day†. Steady sellers keep to a limit of their own (section 12).
 - **The first lot** of a line may be judged on the whole market's sales, or a thin market could
   never be entered. For lines that are not preferred it must still sell within ten days.
@@ -112,8 +117,10 @@ days of what **your own listings** sell: units sold at home a day, times your sh
 | Margin of a lot of popcorn | 20% | 30% | 45% | 60% | 105% |
 |---|--:|--:|--:|--:|--:|
 | Bought while less stock is held than | 1.5 days | 2.5 | 4 | 5.5 | 10 |
+| The same while plenty waits in the bags | 0.5 days | 1.5 | 3 | 4.5 | 9 |
 
-**Settings > Stock levels** has one choice for the two numbers of preferred lines:
+**Settings > Stock levels** has one choice for the two numbers of preferred lines. While plenty waits,
+the first is a third of what stands here:
 
 | | At the usual margin | For every further day |
 |---|--:|--:|
@@ -134,8 +141,9 @@ slot, and a fifth as many as there are slots on top (12 for 60). The comparison 
 a trip to that at once, at the prices it saw.
 
 **A really good deal** is exempt from that. It has a margin of 45%† or more, and earns at least 25,000
-gil† a day in every sale slot it fills, with the stock held in front of it counted. All other limits
-still hold for it.
+gil† a day in every sale slot it fills, with the stock held in front of it counted. One of a preferred
+or secondary line also comes along when a trip brings home as many listings as it may already. All
+other limits still hold for it, such as the one of the opportunistic tier.
 
 There are 20 sale slots for each retainer the last full check visited, unless you set a number
 yourself†. A retainer that cannot be opened any more, because it was dismissed or the paid service
@@ -186,14 +194,14 @@ In each of them, if the gil was what ran out, a last pass looks for a swap that 
 | Survey | Fewer than 3 worlds† known to hold stock, and some have had no price report lately |
 | Full circuit | The same, and nearly every world is unknown |
 
-Surveys and circuits run at most every six hours†. The next search starts 10 minutes† after a trip.
-After trips that bought nothing the pause grows to three, six and twelve times that.
+Surveys and circuits run at most every six hours†, and never while plenty waits in the bags. The next
+search starts 10 minutes† after a trip. After trips that bought nothing the pause grows to three, six
+and twelve times that.
 
-**While there is enough stock**, only a good trip is worth the time: it looks for one once an hour, and
-the trip has to promise 100,000 gil. There is enough when the bags can fill every open sale slot, and
-half as many listings as are wanted in reserve wait there (6 for 60 slots). That a slot is open says
-nothing by itself. One stayed open for days beside four thousand popcorn that had all its listings up,
-and every million gil went into more of it.
+**While plenty waits in the bags** (section 5), only a good trip is worth the time: it has to promise
+100,000 gil. If the bags can fill every open sale slot as well, there is enough stock, and it looks for
+a trip only once an hour. That a slot is open says nothing by itself. One stayed open for days beside
+four thousand popcorn that had all its listings up, and every million gil went into more of it.
 
 **Gil and bag space.** A trip needs 1,000,000 gil† to spend, or the amount you set, and a free bag slot
 beyond the 10† that are kept open. You save that gil up for good deals, so the amount only counts while
@@ -261,6 +269,8 @@ Right before each purchase all of this is checked on the live listing:
   tax the game shows for this very listing;
 - the gil, the gil kept back and the free bag slots allow it.
 
+If only the profit of this one listing is too small, the next one on the board is tried.
+
 **After it is sent**, the item has to arrive in the bags within 30 seconds.
 
 - Refused by the server: the listing is crossed out and the next one is tried, three times at most.
@@ -280,7 +290,9 @@ trip that buys nothing for 20 minutes goes home.
 
 **More than planned.** On a board of a preferred line that sells fast, everything that still passes
 the rules is bought, up to the dearest price planned for that world. It only gets the gil and the bag
-slots that the other purchases of the trip leave over, unless those are not wanted any more.
+slots that the other purchases of the trip leave over, unless those are not wanted any more. How many
+listings the trip was to bring home does not count here. What ends it is the margin that more stock
+takes (section 5).
 
 ## 9. Listing sizes
 
@@ -308,7 +320,7 @@ first. Only slots that would then stay empty take something else, whichever earn
 - What is left of an item, though it is less than a full listing. Food and potions wait for more.
 - One more listing of an item that already has its 9†, up to 20. Your own sales should clear it and
   everything of it that is up within two weeks, because it is not taken down again for something
-  better. Steady sellers never get more than their own.
+  better. For steady sellers, which usually have one, it is within one week.
 
 ## 10. Prices
 
@@ -346,7 +358,7 @@ and only the row it was meant for is touched.
 `PositionCostPolicy` keeps one **average cost** per item, buyer tax included. New purchases are
 averaged in, and it is cleared when the last tracked unit is sold.
 
-`TradeLedger` keeps the results. Its rules:
+`TradeLedger` keeps the results. They are on disk seconds after something happened. Its rules:
 
 - Profit is counted only for units whose cost is on record. Other sales are shown as income of
   unknown cost.
@@ -411,8 +423,9 @@ then go through the same planner as everything else, and every purchase through 
 (section 8).
 
 **How much of it.** Listings have the size that most units are bought in. One listing of each is up at
-a time. A second one may wait in the bags if buyers take several at once, or if more than two a day
-are sold singly. What is left over of a lot follows its listing, however little it is. For goods
+a time, unless a slot would stay empty (section 9). A second one may wait in the bags if buyers take
+several at once, or if more than two a day are sold singly. What is left over of a lot follows its
+listing, however little it is. For goods
 that are bought singly, 20% of the sales are expected to be ours until our own record says otherwise:
 that is what single listings of other sellers won. A first lot must sell within ten days.
 Together these goods take 25%† of a trip's gil, 25%† of all gil and stock taken together, and 25%† of
@@ -472,13 +485,14 @@ One file for each session in `pluginConfigs/SmartUndercutBot/logs`. Useful words
 |---|---|
 | `TARGETED TRIP`, `SURVEY`, `FULL CIRCUIT`, `STAYING HOME`, `ROUTE CHANGED` | Trip decisions and why |
 | `SKIPPED BUY` | A planned purchase that was not made, with the reason |
+| `PASSED OVER` | A listing that would earn too little by itself. The next one on the board is tried |
 | `PURCHASED`, `LISTING LOST`, `PURCHASE NOT COMPLETED`, `PURCHASE OUTCOME UNKNOWN` | What became of a purchase |
 | `GIL WITHOUT A PURCHASE` | A trip on which more gil went than its purchases and travel explain |
 | `UNATTENDED RECOVERY` | A fresh start after a problem, and which one |
 | `CROSS-REGION TRAVEL UNAVAILABLE` | The other region is left out for a while |
 | `STUCK AT THE CHARACTER SCREEN` | A visit to or from the other region did not come out on the other side |
 | `NO TRIP YET` | Why no trip starts. Logged when the reason changes |
-| `LEAVING with` | The gil a trip leaves with, the open sale slots and what waits in the bags |
+| `LEAVING with` | The gil a trip leaves with, how much of it ordinary goods may take that are not preferred, the open sale slots, and what waits in the bags |
 | `LISTING CAP`, `BAG STOCK HELD` | Stock that stays in the bags for now, and why |
 | `SOLD WHILE AWAY` | A sale booked because its gil turned up in your wallet |
 | `Settings updated from version` | What an update changed in your settings, and the copy it kept |

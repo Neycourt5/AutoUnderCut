@@ -3,7 +3,11 @@ namespace SmartUndercutBot.Simulation;
 /// <summary>One lot bought.</summary>
 /// <param name="Margin">Profit expected when it was bought, in percent of its cost.</param>
 /// <param name="DaysHeld">Days until what was there already would be sold, by the planner's own reckoning.</param>
-internal sealed record Purchase(int Line, int World, uint Units, long Gil, double Margin, double DaysHeld);
+internal sealed record Purchase(int Line, int World, uint Units, long Gil, double Margin, double DaysHeld)
+{
+    /// <summary>Whether it was bought on top of what the plan chose.</summary>
+    public bool PastThePlan { get; init; }
+}
 
 /// <summary>One trip as it went.</summary>
 /// <param name="Left">When it started, in minutes from the start of the markets.</param>
@@ -288,6 +292,7 @@ internal sealed class Results(World world, Scenario scenario)
             ["Share of gil spent under 30% margin with 2 days held"] = Part(purchases.Where(x => x.Margin < 30 && x.DaysHeld >= 2)),
             ["Share of gil spent under 22% margin"] = Part(purchases.Where(x => x.Margin < 22)),
             ["Share of gil spent with 2 days held"] = Part(purchases.Where(x => x.DaysHeld >= 2)),
+            ["Share of gil spent past the plan"] = Part(purchases.Where(x => x.PastThePlan)),
             ["Lowest gil"] = lowestGil,
             ["Average gil"] = gil / hours,
             ["Units in the bags"] = bagUnits / hours,

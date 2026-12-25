@@ -28,11 +28,24 @@ internal sealed partial class Decisions
         get
         {
             var bags = InBags();
-            return bags.Where(x => !IsSlow(Line(x.ItemId))).Sum(x => x.SaleSlots) >= Math.Max(1, (Spares + 1) / 2) &&
+            return Waiting(bags) >= Math.Max(1, (Spares + 1) / 2) &&
                 (Settings.EnoughFillsOpenSlots ? ListableSlots(bags) >= trader.FreeSaleSlots
                     : trader.FreeSaleSlots == 0 && PreferredRestockSlots(bags) == 0);
         }
     }
+
+    /// <summary>
+    /// ProcurementController.PlentyWaits: a trip then has to be a good one, and more of a pinned
+    /// line takes a better margin than usual. A trip keeps to what was true when it left.
+    /// </summary>
+    private bool PlentyWaits => leftWithPlenty ?? (Settings.PlentyListings > 0 && InBags() is var bags
+        ? Waiting(bags) >= Settings.PlentyListings && trader.FreeSaleSlots - ListableSlots(bags) <= Settings.SaleSlots / 20
+        : HasAmpleStock);
+
+    private bool? leftWithPlenty;
+
+    /// <summary>Listings that wait in the bags, slow goods apart.</summary>
+    private int Waiting(IReadOnlyList<StockExposure> bags) => bags.Where(x => !IsSlow(Line(x.ItemId))).Sum(x => x.SaleSlots);
 
     /// <summary>Listings of pinned lines that 1.0.0.83 found missing until three quarters of all were, or the spares were full.</summary>
     private int PreferredRestockSlots(IReadOnlyList<StockExposure> bags)
@@ -76,17 +89,22 @@ internal sealed partial class Decisions
     private uint TripMinimumGil => Settings.GilToFillShelves > 0 && Settings.GilToFillShelves < Settings.TripMinimumGil && !HasAmpleStock
         ? Settings.GilToFillShelves : Settings.TripMinimumGil;
 
-    public void Left() => (slotsAtLastStart, gilAtLastStart) = (PlannedSlots(OrdinarySlots(InBags())), trader.SpendableGil);
+    public void Left()
+    {
+        (slotsAtLastStart, gilAtLastStart) = (PlannedSlots(OrdinarySlots(InBags())), trader.SpendableGil);
+        leftWithPlenty = PlentyWaits;
+    }
 
     public void CameHome(int bought)
     {
+        leftWithPlenty = null;
         lastTripEnded = World.Now;
         emptyTrips = bought > 0 ? 0 : emptyTrips + 1;
         nextLook = World.Now + Settings.MinutesBetweenTrips * Patience(emptyTrips);
     }
 
     /// <summary>ProcurementController.DecideTrip: what a trip must promise, which can be more while the bags fill the slots by themselves.</summary>
-    private uint LeastTripProfit => Settings.StockedTripProfit > Settings.TripMinimumProfit && HasAmpleStock
+    private uint LeastTripProfit => Settings.StockedTripProfit > Settings.TripMinimumProfit && PlentyWaits
         ? Settings.StockedTripProfit : Settings.TripMinimumProfit;
 
     // ---- how much may be bought --------------------------------------------------
@@ -113,10 +131,10 @@ internal sealed partial class Decisions
 
     /// <summary>
     /// BagListingPolicy.FillersFor: whole listings past a line's usual number that could fill slots
-    /// nothing else can. They have to sell within two weeks.
+    /// nothing else can. They have to sell within two weeks, slow goods sooner.
     /// </summary>
-    private int Fillers(int line, int listingsUp, long unitsUp, long unitsLeft, int size) => IsSlow(line) || size <= 0 ? 0
-        : (int)Math.Clamp(Math.Min(decimal.Floor((14m * OwnUnitsPerDay(line) - unitsUp) / size), unitsLeft / size),
+    private int Fillers(int line, int listingsUp, long unitsUp, long unitsLeft, int size) => size <= 0 ? 0
+        : (int)Math.Clamp(Math.Min(decimal.Floor(((IsSlow(line) ? Settings.SlowFillerDays : 14m) * OwnUnitsPerDay(line) - unitsUp) / size), unitsLeft / size),
             0m, Math.Max(0, Settings.MostListingsToFillSlots - listingsUp));
 
     /// <summary>ProcurementController.OrdinaryPurchaseSlots: open slots nothing in the bags can fill, or else room for some spares.</summary>
@@ -163,7 +181,7 @@ internal sealed partial class Decisions
     {
         var bags = InBags();
         var ordinary = OrdinarySlots(bags);
-        return new(markets, SizedRules(), trader.SpendableGil, PlannedSlots(ordinary), Math.Max(0, trader.FreeInventorySlots - 5),
+        var request = new ProcurementPlanRequest(markets, SizedRules(), trader.SpendableGil, PlannedSlots(ordinary), Math.Max(0, trader.FreeInventorySlots - 5),
             Settings.RoiPercent, 100, Fees.MarketTaxPercent, Fees.BuyerFeePercent, World.Home, Trader.OwnRetainers,
             Listed().Concat(bags).Select(x => x with { Tier = TierOf(x) }).ToArray(), 25m, true, home,
 #if V77
@@ -171,12 +189,18 @@ internal sealed partial class Decisions
 #else
             SteadyGates,
 #endif
-            Settings.SaleSlots, Economics, OrdinaryGil(bags), ordinary)
+            Settings.SaleSlots, BuyingRules, OrdinaryGil(bags), ordinary)
 #if !V77
             { Now = Moment(World.Now) }
 #endif
             ;
+        Set(request, nameof(Settings.GoodDealsNeedNoRoom), Settings.GoodDealsNeedNoRoom);
+        return request;
     }
+
+    /// <summary>The margins and days of stock a lot is bought by, stricter for pinned lines while plenty waits.</summary>
+    private ProcurementEconomicPolicy BuyingRules => Settings.PlentyCoverageDays > 0 && PlentyWaits
+        ? Economics with { PreferredCoverageDays = Math.Min(Economics.PreferredCoverageDays, Settings.PlentyCoverageDays) } : Economics;
 
     /// <summary>ProcurementController.WithPortfolioTier.</summary>
     private PortfolioTier TierOf(StockExposure stock)
@@ -198,16 +222,18 @@ internal sealed partial class Decisions
     private ProcurementEconomicPolicy WithLaterRules(ProcurementEconomicPolicy policy)
     {
         var changed = policy with { };
-        foreach (var (rule, value) in new[]
-        {
-            ("MarginPointsPerDay", Settings.MarginPointsPerDay), ("GoodDealRoiPercent", Settings.GoodDealRoiPercent),
-            ("GoodDealGilPerDay", Settings.GoodDealGilPerDay),
-        })
-            if (typeof(ProcurementEconomicPolicy).GetProperty(rule) is { } property)
-                property.SetValue(changed, value);
-            else if (value > 0)
-                throw new InvalidOperationException($"This build's Core knows no {rule}. See 'Old rules against new ones' in the README.");
+        Set(changed, nameof(Settings.MarginPointsPerDay), Settings.MarginPointsPerDay);
+        Set(changed, nameof(Settings.GoodDealRoiPercent), Settings.GoodDealRoiPercent);
+        Set(changed, nameof(Settings.GoodDealGilPerDay), Settings.GoodDealGilPerDay);
         return changed;
+    }
+
+    private static void Set<T>(object rules, string rule, T value) where T : struct
+    {
+        if (rules.GetType().GetProperty(rule) is { } property)
+            property.SetValue(rules, value);
+        else if (!value.Equals(default(T)))
+            throw new InvalidOperationException($"This build's Core knows no {rule}. See 'Old rules against new ones' in the README.");
     }
 
     // ---- what goes into a free sale slot -----------------------------------------
@@ -239,8 +265,8 @@ internal sealed partial class Decisions
             if (pastLimit ? !mayFill || spare < size || Fillers(line, up.Length, up.Sum(x => (long)x.Units), spare, size) == 0
                 : spare < units || spare < size && !mayFill && !ResaleStockPolicy.ListsLeftovers(rules[line]))
                 continue;
-            // There is one listing of each slow good, and it goes up before anything else.
-            if (IsSlow(line))
+            // The first listing of a slow good goes up before anything else.
+            if (IsSlow(line) && !pastLimit)
                 return (line, units);
             var worth = SaleSlotPolicy.GilPerDay(KnownPrice(line), units, (ulong)up.Sum(x => (long)x.Units), OwnUnitsPerDay(line));
             if (pastLimit || spare < size)
