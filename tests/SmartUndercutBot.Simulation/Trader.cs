@@ -55,9 +55,7 @@ internal sealed class Trader
     private readonly (long Version, double At)[] looked;
     private double clock;
     private double lastScan = double.NegativeInfinity;
-    private double nextShop;
-    private double lastTrip = double.NegativeInfinity;
-    private int emptyTrips;
+    private long nothingWorthIt = -1;
     private long pendingGil;
     private bool travelling;
 
@@ -108,6 +106,7 @@ internal sealed class Trader
     public int FreeSaleSlots => SaleSlots - Listings.Count;
     /// <summary>At the retainers, where listings go up and prices follow the market.</summary>
     public bool AtHome => Online && !travelling;
+    public bool HasAmpleStock => decisions.HasAmpleStock;
     public double DaysHeld(int line) => decisions.DaysHeld(line);
     public IEnumerable<(int Line, uint Units, bool WholeListing)> UnlistableUnits() => decisions.UnlistableUnits();
     public int FreeInventorySlots => BagSlots - Positions.Sum(x => (int)((x.InBags + 98) / 99));
@@ -323,24 +322,25 @@ internal sealed class Trader
 
     private void Shop()
     {
-        if (World.Now < nextShop || SpendableGil < Settings.TripMinimumGil || FreeInventorySlots <= 5 ||
-            decisions.HasAmpleStock && World.Now < lastTrip + 60)
+        // Nothing has changed since it last found no trip worth its time.
+        if (nothingWorthIt == Changes || !decisions.TimeToLeave())
             return;
-        nextShop = World.Now + Settings.MinutesBetweenTrips;
         if (decisions.NextTrip() is not { } trip)
+        {
+            nothingWorthIt = Changes;
             return;
+        }
+        decisions.Left();
         travelling = true;
         var bought = Travel(trip);
         travelling = false;
-        lastTrip = World.Now;
-        emptyTrips = bought > 0 ? 0 : emptyTrips + 1;
-        nextShop = World.Now + Settings.MinutesBetweenTrips * decisions.Patience(emptyTrips);
+        decisions.CameHome(bought);
     }
 
     private int Travel(PlannedTrip trip)
     {
         var left = World.Now;
-        var (open, stocked) = (FreeSaleSlots, decisions.HasAmpleStock);
+        var (open, stocked) = (FreeSaleSlots, HasAmpleStock);
         clock = left;
         if (trip.Kind == TripKind.FullCircuit || trip.Kind == TripKind.Survey)
             LastFullCircuit = World.Now;
