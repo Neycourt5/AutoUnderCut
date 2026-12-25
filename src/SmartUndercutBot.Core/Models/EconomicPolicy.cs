@@ -64,9 +64,14 @@ public sealed record ProcurementEconomicPolicy(
     // However good the offer, no more days of stock than this. Food and potions have a limit
     // of their own, because a new season can end their market on a known day.
     decimal MaximumCoverageDays = InventoryCoveragePolicy.FirstLotMaximumDays,
-    decimal MaximumConsumableCoverageDays = decimal.MaxValue)
+    decimal MaximumConsumableCoverageDays = decimal.MaxValue,
+    // From this margin on, a lot of any good may take all the gil there is, not only the part
+    // of it that other spare stock may use. Zero holds every one of them to that part.
+    decimal GoodDealRoiPercent = 0m)
 {
     public static ProcurementEconomicPolicy Default { get; } = new();
+
+    public bool IsGoodDeal(decimal marginPercent) => GoodDealRoiPercent > 0 && marginPercent >= GoodDealRoiPercent;
 
     public decimal CaptureShareFor(uint itemId, bool highQuality) =>
         Math.Clamp(MeasuredCaptureShares is not null && MeasuredCaptureShares.TryGetValue((itemId, highQuality), out var measured)

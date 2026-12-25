@@ -1944,7 +1944,8 @@ public sealed partial class ProcurementController : IDisposable
         var ownedUnits = (ulong)CollectOwnedStock().Where(x => x.ItemId == live.ItemId &&
             x.IsHighQuality == live.IsHighQuality).Sum(x => (long)x.Quantity);
         var expectedNetProceeds = (decimal)configuration.Current.Fees.NetProceeds(currentOrder.TargetSalePrice, live.Quantity);
-        if (HasRoomFor(currentOrder, live.Quantity, FeeModel.NetRoiPercent((ulong)expectedNetProceeds, totalCost), ownedUnits) is { } full)
+        var margin = FeeModel.NetRoiPercent((ulong)expectedNetProceeds, totalCost);
+        if (HasRoomFor(currentOrder, live.Quantity, margin, ownedUnits) is { } full)
         {
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: {full}");
             return;
@@ -1986,7 +1987,7 @@ public sealed partial class ProcurementController : IDisposable
         // The comparison held all its purchases to this allowance at once, at the prices they
         // are bought at. Asking again would count what a sweep has bought in the meantime
         // against purchases that were chosen before it.
-        if (!IsBuyingComparedDeals && !IsPreferredStock(currentOrder.ItemId) &&
+        if (!IsBuyingComparedDeals && !IsPreferredStock(currentOrder.ItemId) && !Economics.IsGoodDeal(margin) &&
             (OrdinaryPurchaseSlots() <= 0 || totalCost > NonPreferredSpendableGil()))
         {
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the part of the gil for other spare stock is used up; the rest is for preferred lines.");
@@ -3020,18 +3021,15 @@ public sealed partial class ProcurementController : IDisposable
         var config = configuration.Current;
         var available = ResaleStockPolicy.SpendableGil(market.Gil, config.ProcurementTravelReserve,
             config.ReinvestAvailableGil, config.ProcurementBudget, newTrip ? 0 : gilSpent);
-        // The buffer cap exists to stop a bag full of low-value stock being re-bought
-        // trip after trip. Preferred food and potions are the portfolio rather than
-        // the hoard, so they count towards neither the coverage test nor the
-        // exposure: gil can keep going into them while the cap still restrains
-        // everything else.
-        var bags = CollectBagStock().Where(x => !IsPreferredStock(x.ItemId)).ToArray();
-        if (Math.Min(repricing.LastKnownFreeSaleSlots ?? 0, TargetSaleSlots) > ListableSlots(bags))
+        // Empty shelves come first. Whatever is in the bags may fill them, food and potions included.
+        if (Math.Min(FreeSaleSlots, TargetSaleSlots) > ListableBagSlots)
             return available;
 
+        // The cap exists to stop a bag full of low-value stock being re-bought trip after trip.
+        // Preferred food and potions are the portfolio rather than the hoard, and slow goods are
+        // paid out of an allowance of their own.
         var wallet = ResaleStockPolicy.SpendableGil(market.Gil, config.ProcurementTravelReserve, true, 0);
-        // Slow goods are paid out of an allowance of their own.
-        var bufferCost = bags.Where(x => !IsSteady(x.ItemId)).Aggregate(0UL, (cost, item) => cost +
+        var bufferCost = CollectBagStock().Where(x => !IsPreferredStock(x.ItemId) && !IsSteady(x.ItemId)).Aggregate(0UL, (cost, item) => cost +
             (ulong)item.Quantity * config.GetEffectiveRule(item.ItemId).CostBasis);
         return Math.Min(available, ResaleStockPolicy.BufferSpendableGil(wallet, bufferCost, config.ProcurementBufferGilPercent));
     }

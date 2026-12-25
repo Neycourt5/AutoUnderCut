@@ -546,7 +546,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                         continue;
                     }
                 }
-                if (!lot.Rule.PreferredStock && lot.Tier != PortfolioTier.Steady &&
+                if (lot.IsSpareStock &&
                     ((context.NonPreferredGilBudget is { } otherBudget && nonPreferredSpent + lot.Cost > otherBudget) ||
                      (context.NonPreferredSaleSlots is { } otherSlots && nonPreferredSlots >= otherSlots)))
                 {
@@ -593,7 +593,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                 steadySpent += best.Cost;
                 steadySlots += best.TierSlots;
             }
-            else if (!best.Rule.PreferredStock)
+            else if (best.IsSpareStock)
             {
                 nonPreferredSpent += best.Cost;
                 nonPreferredSlots += Math.Max(1, filled);
@@ -827,6 +827,8 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         public readonly PortfolioTier Tier = order.Tier;
         public readonly ulong Cost = order.CapitalAtRisk;
         public readonly decimal OwnSalesPerDay = order.OwnSalesPerDay;
+        /// <summary>Held to the part of the gil and the listings that other spare stock may take.</summary>
+        public readonly bool IsSpareStock = !rule.PreferredStock && order.Tier != PortfolioTier.Steady && !policy.IsGoodDeal(order.NetRoiPercent);
         public readonly decimal CoverageDays = PortfolioPolicy.CoverageDaysFor(policy, rule, order);
         public readonly CoverageRoom Room = InventoryCoveragePolicy.RoomFor(order.SalesPerDay, order.CaptureShare,
             PortfolioPolicy.CoverageDaysFor(policy, rule, order), policy.OvershootDaysFor(order.Tier));

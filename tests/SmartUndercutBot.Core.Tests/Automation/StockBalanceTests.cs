@@ -81,6 +81,19 @@ public sealed class StockBalanceTests
         Assert.Equal(!bought, run.Log.Messages.Any(x => x.Contains("the 6 on sale would earn")));
     }
 
+    [Theory]
+    // Seventy-six listings wait in the bags. Nothing is added to them for an ordinary margin.
+    [InlineData(32, 0)]
+    // Gil is there for exactly this.
+    [InlineData(60, 8)]
+    public void OnlyAReallyGoodDealOfAnotherGoodMayTakeAllTheGil(int margin, int lots)
+    {
+        using var run = December24(3.7m, potionDays: 0m, offers: [new("Gilgamesh", Potion, At(PotionPrice, margin), 99, 8)]);
+        run.Config.Current.ProcurementRules[1].PreferredStock = false;
+        Complete(run);
+        Assert.Equal(lots, run.Game.Bought.Count(x => x.Item == Potion));
+    }
+
     [Fact]
     public void ThinOffersOfADeepPileSendNobodyOut()
     {

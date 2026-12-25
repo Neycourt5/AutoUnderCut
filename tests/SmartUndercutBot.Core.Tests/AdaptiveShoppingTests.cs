@@ -56,16 +56,38 @@ public sealed class AdaptiveShoppingTests
         Assert.True(plan.TotalCost > 2_000_000);
     }
 
+    [Fact]
+    public void AReallyGoodDealOfAnyGoodIsNotHeldToThePartOfTheGilForOtherStock()
+    {
+        // Item 2 would earn 36%, item 3 70%. Other stock may take little more than a million: one lot.
+        var plan = new ProcurementPlannerService().BuildPlan(new([Market(1, 12_000), Market(2, 10_000), Market(3, 8_000)],
+            [Rule(1, true), Rule(2, false), Rule(3, false)], 8_000_000, 20, 20, 20m, 100, HomeWorld: "Siren",
+            Economics: ProcurementEconomicPolicy.Default with { GoodDealRoiPercent = 45m, SecondaryCoverageDays = 3m },
+            NonPreferredGilBudget: 1_050_000, NonPreferredSaleSlots: 1));
+        Assert.Equal((1, 3), (plan.Orders.Count(o => o.ItemId == 2), plan.Orders.Count(o => o.ItemId == 3)));
+        Assert.Contains(plan.Orders, o => o.ItemId == 1);
+    }
+
+    [Fact]
+    public void AReallyGoodDealIsStillHeldToWhatSmallGoodsMayTake()
+    {
+        ProcurementEconomicPolicy policy = ProcurementEconomicPolicy.Default with { GoodDealRoiPercent = 45m, HighVolumeMinimumSalesPerDay = 1_000m };
+        var plan = new ProcurementPlannerService().BuildPlan(new([Market(3, 800, 1_500)], [Rule(3, false)], 8_000_000, 20, 20, 20m, 100,
+            HomeWorld: "Siren", Economics: policy, Portfolio: new(OpportunisticMaximumPercent: 1m), NonPreferredGilBudget: 0, NonPreferredSaleSlots: 0));
+        Assert.All(plan.Orders, o => Assert.Equal(PortfolioTier.Opportunistic, o.Tier));
+        Assert.InRange(plan.TotalCost, 0u, 80_000u);
+    }
+
     private static ProcurementRule Rule(uint item, bool preferred) => new()
     {
         ItemId = item, ItemName = $"Stock {item}", PreferredStock = preferred,
         RequireHighQuality = true, AllowHighQuality = true, TargetStackSize = 99, MaximumSaleSlots = 20,
     };
 
-    private static ProcurementMarketItem Market(uint item, uint cost) => new(item, $"Stock {item}",
-        [new(item, 1, 1, "Siren", 1, 15_000, 99, true),
+    private static ProcurementMarketItem Market(uint item, uint cost, uint home = 15_000) => new(item, $"Stock {item}",
+        [new(item, 1, 1, "Siren", 1, home, 99, true),
          .. Enumerable.Range(2, 3).Select(i => new ProcurementMarketListing(item, (ulong)i, (ulong)i,
              "Cactuar", 2, cost, 99, true))],
-        Enumerable.Range(1, 3).Select(i => new ProcurementSale(15_000, 700, true, DateTimeOffset.UtcNow.AddDays(-i))).ToArray(),
+        Enumerable.Range(1, 3).Select(i => new ProcurementSale(home, 700, true, DateTimeOffset.UtcNow.AddDays(-i))).ToArray(),
         HqSalesPerDay: 300m);
 }

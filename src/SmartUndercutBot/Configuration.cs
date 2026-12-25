@@ -239,6 +239,8 @@ public sealed class Configuration : IPluginConfiguration
     public uint ShoppingTripMinimumGil { get; set; } = 1_000_000;
     public bool ContinueShoppingWhenStocked { get; set; } = true;
     public decimal ProcurementBufferGilPercent { get; set; } = 20m;
+    /// <summary>From this margin on, a lot of any other good may take all the gil there is, not only that part. 0: never.</summary>
+    public decimal ProcurementGoodDealRoiPercent { get; set; } = 45m;
     public uint ProcurementTravelReserve { get; set; } = 5_000;
     public decimal ProcurementWeeklySalesSharePercent { get; set; } = 25m;
     public bool DyeRulesSeeded { get; set; }
@@ -408,7 +410,8 @@ public sealed class Configuration : IPluginConfiguration
         QuickSaleRoiPercent: ProcurementQuickSaleRoiPercent,
         QuickSaleDays: ProcurementQuickSaleDays,
         MarginPointsPerDay: ProcurementMarginPointsPerDay,
-        MaximumCoverageDays: ProcurementMaximumCoverageDays);
+        MaximumCoverageDays: ProcurementMaximumCoverageDays,
+        GoodDealRoiPercent: ProcurementGoodDealRoiPercent);
 
     [IgnoreDataMember]
     public PortfolioGates PortfolioGates
@@ -1094,6 +1097,7 @@ public sealed class Configuration : IPluginConfiguration
         HomePriceMaxAgeMinutes = Math.Clamp(HomePriceMaxAgeMinutes, 5, 30);
         LiveWorldStockHuntMaximumItems = Math.Clamp(LiveWorldStockHuntMaximumItems, 1, 40);
         ProcurementBufferGilPercent = Math.Clamp(ProcurementBufferGilPercent, 0m, 100m);
+        ProcurementGoodDealRoiPercent = Math.Clamp(ProcurementGoodDealRoiPercent, 0m, 1_000m);
         ProcurementBagBufferStacks = Math.Clamp(ProcurementBagBufferStacks, 0, 50);
         ProcurementTravelReserve = Math.Min(ProcurementTravelReserve, 100_000_000u);
         ProcurementWeeklySalesSharePercent = Math.Clamp(ProcurementWeeklySalesSharePercent, 1m, 100m);

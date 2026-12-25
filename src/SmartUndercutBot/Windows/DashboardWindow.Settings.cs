@@ -64,6 +64,9 @@ public sealed partial class DashboardWindow
             Percent("Gil for other spare stock", "Once every sale slot is covered by stock you already hold, at most this share of your gil goes into " +
                 "spare stock outside your preferred lines. Preferred lines are not limited by it.", 0, 100,
                 static x => x.ProcurementBufferGilPercent, static (x, v) => x.ProcurementBufferGilPercent = v);
+            Percent("Margin of a really good deal", "Other lines with at least this margin may take all your gil, not only the share above. " +
+                "0: the share holds for every one of them.", 0, 1_000,
+                static x => x.ProcurementGoodDealRoiPercent, static (x, v) => x.ProcurementGoodDealRoiPercent = v);
             ImGui.EndTable();
         }
         if (Section("Smallest margin", "Profit against what a lot costs, after the buyer tax and the seller fee. A lower margin finds more to buy and earns " +
