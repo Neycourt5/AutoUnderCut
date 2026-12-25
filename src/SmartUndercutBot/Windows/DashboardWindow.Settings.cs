@@ -119,25 +119,32 @@ public sealed partial class DashboardWindow
     private void DrawHoldingsPage()
     {
         var config = configuration.Current;
-        if (Section("How much to hold", "Counted in days of what your own listings sell. A line that sells a hundred a day may take millions of gil, and one that " +
-                "sells three a day may not, however good its margin looks."))
+        if (Section("How much to hold", "Counted in days of what your own listings sell, with everything on sale and in your bags. Up to the first number an offer " +
+                "needs the usual margin. Stock behind that waits until all of it has sold, while its price can fall and its gil cannot buy anything else, " +
+                "so the more there is already, the better the next offer has to be."))
         {
-            Number("Preferred lines", "What you hold, on sale and in your bags together, is topped up to this many days.", 0.25m, 7m, 0.5f, "%g d",
+            Number("Preferred lines", "Bought up to this many days at the usual margin.", 0.25m, 7m, 0.5f, "%g d",
                 static x => x.ProcurementPreferredCoverageDays, static (x, v) => x.ProcurementPreferredCoverageDays = v);
             Number("Secondary lines", "Other markets with real value and demand.", 0.25m, 7m, 0.25f, "%g d",
                 static x => x.ProcurementSecondaryCoverageDays, static (x, v) => x.ProcurementSecondaryCoverageDays = v);
             Number("Opportunistic lines", "Small or slow deals.", 0.1m, 2m, 0.1f, "%g d",
                 static x => x.ProcurementOpportunisticCoverageDays, static (x, v) => x.ProcurementOpportunisticCoverageDays = v);
+            Number("More margin for each further day", "A small number buys more ahead, a large one keeps more of your gil free. 0: nothing is bought past the days above.",
+                0, 1_000, 1, "%g%%", static x => x.ProcurementMarginPointsPerDay, static (x, v) => x.ProcurementMarginPointsPerDay = v);
+            Number("Never more than", "However good an offer is.", 0.25m, 30m, 1, "%g d",
+                static x => x.ProcurementMaximumCoverageDays, static (x, v) => x.ProcurementMaximumCoverageDays = v);
             Percent("Your share of the home market", "How much of everything sold at home your listings are taken to win, until a line has a record of its own. " +
                 LearnedShares(), 5, 100, static x => x.ProcurementCaptureSharePercent, static (x, v) => x.ProcurementCaptureSharePercent = v);
             Number("Cheap stock to look past", "Cheaper listings that the market buys up within this time neither lower the price a deal is judged by nor your own " +
                 "price. 0: the single cheapest listing always counts.", 0, 0.5m, 0.1f, "%g d",
                 static x => x.ProcurementAnchorAbsorptionDays, static (x, v) => x.ProcurementAnchorAbsorptionDays = v);
             ImGui.EndTable();
+            Ui.Wrapped(StockByMargin(config), Ui.Muted);
         }
         if (Section("Sale slots"))
         {
-            Whole("Most listings of one item", "So one deep position cannot crowd out the rest. What is bought beyond it waits in your bags and goes up as these sell.",
+            Whole("Most listings of one item", "So one deep position cannot crowd out the rest. What is bought beyond it waits in your bags and goes up as these sell. " +
+                    $"Only slots that would stay empty get more of the same, up to {BagListingPolicy.MostListingsToFillSlots}.",
                 1, 60, string.Empty, static x => x.ProcurementEmergencyMaximumSlotsPerItem, static (x, v) => x.ProcurementEmergencyMaximumSlotsPerItem = v);
             var counted = automation.LastKnownSaleSlotCapacity ?? 0;
             Switch("Fill every retainer", "Twenty sale slots for each one you have, counted at every full check. " + (counted > 0
@@ -147,15 +154,14 @@ public sealed partial class DashboardWindow
             if (!config.MatchSaleSlotsToRetainers || counted == 0)
                 Whole("Slots to fill", "Twenty for each retainer. Lower it to keep some slots for yourself.", 1, 200, string.Empty,
                     static x => x.ProcurementTargetSaleSlots, static (x, v) => x.ProcurementTargetSaleSlots = v);
-            Percent("Goal for preferred lines", "The share of all your listings, bags included, that preferred lines should make up.", 0, 100,
-                static x => x.PreferredPortfolioTargetPercent, static (x, v) => x.PreferredPortfolioTargetPercent = v);
             Percent("Limit for opportunistic lines", "At this share no more of them are bought until some have sold.", 0, 100,
                 static x => x.OpportunisticPortfolioMaximumPercent, static (x, v) => x.OpportunisticPortfolioMaximumPercent = v);
             ImGui.EndTable();
         }
         if (Section("Bags"))
         {
-            Switch("Keep buying ahead", "Good deals are bought before a slot is open, up to the days of stock above. Off: a fixed number of spare listings is kept instead.",
+            Switch("Keep buying ahead", "Good deals are bought before a slot is open, up to the days of stock above. Off: a fixed number of spare listings is kept instead, " +
+                    "and no trip leaves until enough slots are open.",
                 static x => x.ContinueShoppingWhenStocked, static (x, v) => x.ContinueShoppingWhenStocked = v);
             if (!config.ContinueShoppingWhenStocked)
             {
@@ -175,6 +181,21 @@ public sealed partial class DashboardWindow
             Day("Food and potions are used until", SeasonHelp, static x => x.ConsumableSeasonEnds, static (x, v) => x.ConsumableSeasonEnds = v);
             ImGui.EndTable();
         }
+    }
+
+    /// <summary>The numbers of this page at work on a preferred line, so nobody has to do the sum.</summary>
+    private static string StockByMargin(Configuration config)
+    {
+        var policy = config.EconomicPolicy;
+        var usual = policy.CoreHighVolumeRoiPercent;
+        decimal Days(decimal margin) => policy.CoverageDaysFor(PortfolioTier.Core, margin, usual);
+        var most = Days(100_000m);
+        var steps = new[] { usual, usual + 20m, usual + 40m, usual + 80m }
+            .Select(x => (Margin: x, Days: Days(x))).DistinctBy(x => x.Days).ToArray();
+        return steps.Length == 1
+            ? $"With these numbers a preferred line is bought up to {steps[0].Days:0.#} days of stock, whatever the margin."
+            : $"With these numbers a preferred line is bought up to {string.Join(", ", steps.Select(x => $"{x.Days:0.#} days at {x.Margin:0}%"))}, " +
+              $"and never past {most:0.#}.";
     }
 
     private const string SeasonHelp = "The day new food and potions replace the ones you trade, such as the release of an expansion. Less and less of them is " +
@@ -205,6 +226,9 @@ public sealed partial class DashboardWindow
                 "Off: every trip is a full circuit.", static x => x.TargetedTripsEnabled, static (x, v) => x.TargetedTripsEnabled = v);
             Amount("Profit worth a trip", "Nobody checks your prices while you are away, so a trip has to promise at least this much.", 0, 100_000_000,
                 static x => x.TargetedTripMinimumProfit, static (x, v) => x.TargetedTripMinimumProfit = v);
+            Amount("The same with full bags", "While your bags can fill every sale slot and more, nothing is urgent. Deals are then looked for once an hour, " +
+                    "and a trip has to promise at least this much.", 0, 100_000_000,
+                static x => x.StockedTripMinimumProfit, static (x, v) => x.StockedTripMinimumProfit = v);
             Whole("Time for a trip", "How long a trip to known deals may take.", 10, 240, "min",
                 static x => x.TargetedTripMinutes, static (x, v) => x.TargetedTripMinutes = v);
             Whole("Most worlds on a trip", string.Empty, 1, 20, string.Empty, static x => x.TargetedTripMaximumWorlds, static (x, v) =>
@@ -253,14 +277,10 @@ public sealed partial class DashboardWindow
         }
         if (Section("Tours and guided routes", "For the buttons on the Shopping tab."))
         {
-            Switch("Shop by world tour", "Automatic shopping always tours every world. Start switches this off, because it leaves your prices unchecked for hours.",
-                static x => x.LiveWorldStockHuntEnabled, static (x, v) => x.LiveWorldStockHuntEnabled = v, atOnce: true);
             Whole("Items on a tour", "Each one is read on every world.", 1, 40, string.Empty,
                 static x => x.LiveWorldStockHuntMaximumItems, static (x, v) => x.LiveWorldStockHuntMaximumItems = v);
             Whole("Only items you hold fewer of than", string.Empty, 1, 9_999, string.Empty,
                 static x => x.LiveWorldStockThresholdPerItem, static (x, v) => x.LiveWorldStockThresholdPerItem = v);
-            Whole("Time between tours", string.Empty, 60, 10_080, "min",
-                static x => x.LiveWorldStockHuntCooldownMinutes, static (x, v) => x.LiveWorldStockHuntCooldownMinutes = v);
             Whole("Most worlds on a guided route", string.Empty, 1, 20, string.Empty,
                 static x => x.GuidedTourMaximumWorlds, static (x, v) => x.GuidedTourMaximumWorlds = v);
             Words("Where guided routes look", "Data centers or regions as Universalis names them, separated by commas. Trips made with \"Compare before buying\" off " +
