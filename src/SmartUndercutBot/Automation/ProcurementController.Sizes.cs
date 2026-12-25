@@ -58,13 +58,14 @@ public sealed partial class ProcurementController
 
     /// <summary>
     /// The rules as the planner should see them today: with their listing sizes worked out,
-    /// and without food and potions once their season is about to end.
+    /// and without what is no longer bought because its season or the expansion is about to end.
     /// </summary>
     private IReadOnlyList<ProcurementRule> ShoppingRules(IReadOnlyList<ProcurementRule> source)
     {
-        var buysConsumables = ConsumableSeasonPolicy.IsBuying(configuration.Current.ConsumableSeasonEnds, timeProvider.GetUtcNow());
+        var (config, now) = (configuration.Current, timeProvider.GetUtcNow());
+        var buysConsumables = ConsumableSeasonPolicy.IsBuying(config.ConsumableSeasonEnds, now);
         return source.Where(x => (buysConsumables || !(x.PreferredStock || x.Consumable)) &&
-            !configuration.Current.IsTakingTheLoss(x.ItemId) && (!x.Steady || MayBuy(x))).Select(Sized).ToArray();
+            !config.IsTakingTheLoss(x.ItemId) && !config.IsPastItsLastDay(x, now) && (!x.Steady || MayBuy(x))).Select(Sized).ToArray();
     }
 
     private ProcurementRule Sized(ProcurementRule rule)

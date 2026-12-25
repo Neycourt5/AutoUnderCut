@@ -175,7 +175,7 @@ public sealed class Configuration : IPluginConfiguration
     public bool SteadyGoodsEnabled { get; set; } = true;
     public decimal SteadyGoodsMaximumPercent { get; set; } = 25m;
     // Patch 8.0 arrives on 23 February 2027, and eight weeks of old prices say nothing about
-    // the time after it. Nothing slow is bought from this day on. Null buys on.
+    // the time after it. Nothing slow is bought from this day on, nor materia XI and XII. Null buys on.
     public DateTime? SteadyGoodsBuyUntil { get; set; } = new DateTime(2027, 2, 2);
     // Listings cheaper than they need to be move up to just under the cheapest
     // competitor, capped at this premium over the same quality's recent median sale.
@@ -371,12 +371,21 @@ public sealed class Configuration : IPluginConfiguration
 
     /// <summary>Whether a line may be bought at all now. Price, demand and room are judged later.</summary>
     public bool MayBuy(ProcurementRule rule, DateTimeOffset now) => rule is { Enabled: true, LiquidateOnly: false } &&
-        rule.ItemId != 0 && !IsTakingTheLoss(rule.ItemId) &&
+        rule.ItemId != 0 && !IsTakingTheLoss(rule.ItemId) && !IsPastItsLastDay(rule, now) &&
         (!rule.Steady || MayBuySteadyGoods(now) && rule.PlanPriceAt is { } judged && now - judged < SteadyGoodsPolicy.GoodFor);
 
     /// <summary>Whether slow goods may be bought now: the switch is on and their last day has not come.</summary>
-    public bool MayBuySteadyGoods(DateTimeOffset now) => SteadyGoodsEnabled && SteadyGoodsMaximumPercent > 0 &&
-        (SteadyGoodsBuyUntil is not { } last || now.LocalDateTime.Date < last.Date);
+    public bool MayBuySteadyGoods(DateTimeOffset now) => SteadyGoodsEnabled && SteadyGoodsMaximumPercent > 0 && !HasLastDayCome(now);
+
+    /// <summary>
+    /// Whether the buying of a line has ended ahead of the next expansion. That goes for slow goods
+    /// and for the top grades of materia: a lot of either takes days to sell, and after the last
+    /// launch the top grades lost a third of their price within a week and half within a month.
+    /// </summary>
+    public bool IsPastItsLastDay(ProcurementRule rule, DateTimeOffset now) =>
+        (rule.Steady || ResaleStockPolicy.IsTradeableMateria(rule.ItemName)) && HasLastDayCome(now);
+
+    private bool HasLastDayCome(DateTimeOffset now) => SteadyGoodsBuyUntil is { } last && now.LocalDateTime.Date >= last.Date;
 
     public DateTimeOffset? BelowCostSinceFor(uint itemId, bool highQuality) =>
         BelowCostSince.TryGetValue(QualityKey(itemId, highQuality), out var since) ? since : null;

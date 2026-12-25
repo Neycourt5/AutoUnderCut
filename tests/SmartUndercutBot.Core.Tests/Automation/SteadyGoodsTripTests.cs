@@ -165,6 +165,37 @@ public sealed class SteadyGoodsTripTests
     }
 
     [Fact]
+    public void TheTopGradesOfMateriaStopOnTheSameDayThoughSlowGoodsAreOff()
+    {
+        var config = new Configuration { SteadyGoodsEnabled = false, SteadyGoodsBuyUntil = new DateTime(2027, 2, 2) };
+        ProcurementRule Line(string name) => new() { ItemId = 1, ItemName = name };
+        DateTimeOffset At(int month, int day) => new(new DateTime(2027, month, day, 12, 0, 0, DateTimeKind.Local));
+
+        Assert.True(config.MayBuy(Line("Savage Might Materia XII"), At(2, 1)));
+        Assert.False(config.MayBuy(Line("Savage Might Materia XII"), At(2, 2)));
+        Assert.False(config.MayBuy(Line("Savage Might Materia XI"), At(3, 1)));
+        // Nothing else has such a day.
+        Assert.True(config.MayBuy(Line("Savage Might Materia X"), At(3, 1)));
+        Assert.True(config.MayBuy(Line("Caramel Popcorn"), At(3, 1)));
+        config.SteadyGoodsBuyUntil = null;
+        Assert.True(config.MayBuy(Line("Savage Might Materia XII"), At(3, 1)));
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    public void AfterTheLastDayATripBuysNoMateriaOfTheTopGrades(int daysLeft, bool buys)
+    {
+        using var run = Trading();
+        run.Config.Current.SteadyGoodsBuyUntil = run.Now.LocalDateTime.Date.AddDays(daysLeft);
+        // The harness trades item 1 in high quality; only its name makes it materia here.
+        run.Config.Current.ProcurementRules.Single(x => x.ItemId == 1).ItemName = "Savage Might Materia XII";
+        run.Controller.RunNow();
+        for (var i = 0; i < 3000 && run.Controller.IsActive; i++) run.Tick(2);
+        Assert.Equal(buys, run.Game.Bought.Any(x => x.Item == 1));
+    }
+
+    [Fact]
     public void OnlyWhatThePluginBoughtIsEverForSale()
     {
         using var run = Trading();
