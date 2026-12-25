@@ -6,7 +6,13 @@ namespace SmartUndercutBot.Simulation;
 /// <summary>What the home board and its sales showed at one moment.</summary>
 internal sealed record HomeReading(
     double At, uint Paid, uint Lowest, uint DepthFloor, decimal UnitsPerDay, IReadOnlyList<HomeSale> WeekSales,
-    IReadOnlyList<(uint Price, uint Units, bool Ours, long Id)> Board);
+    IReadOnlyList<(uint Price, uint Units, bool Ours, long Id)> Board)
+{
+#if !V77
+    /// <summary>The sizes bought this week, worked out once.</summary>
+    public PurchaseSize[] Sizes { get; } = ListingSizePolicy.CountSizes(WeekSales.TakeLast(SalesVelocityPolicy.HistoryEntries).Select(x => x.Units));
+#endif
+}
 
 internal enum TripKind { Targeted, Survey, FullCircuit }
 
@@ -46,6 +52,9 @@ internal sealed class Trader
     private readonly (long Version, double At)[] priced;
     private readonly double[,] liveReads;
     private readonly HashSet<long> knownGone = [];
+    // What is remembered of a board only changes with a new report, a visit or a lot found gone.
+    private readonly ((double SeenAt, bool Live, IReadOnlyList<Offer> Rows)? Memory, double Until)[,] known;
+    private readonly (long Version, double At)[] looked;
     private double clock;
     private double lastScan = double.NegativeInfinity;
     private double nextShop;
@@ -68,6 +77,8 @@ internal sealed class Trader
         for (var i = 0; i < lines; i++)
             for (var w = 0; w < World.Names.Length; w++)
                 liveReads[i, w] = double.NegativeInfinity;
+        known = new ((double, bool, IReadOnlyList<Offer>)?, double)[lines, World.Names.Length];
+        looked = new (long, double)[lines];
         Readings = new HomeReading?[lines];
         TripReadings = new HomeReading?[lines];
         ListedMinutes = new double[lines];
@@ -88,6 +99,8 @@ internal sealed class Trader
     /// <summary>The home boards read before the last trip.</summary>
     public HomeReading?[] TripReadings { get; }
     public double[] ListedMinutes { get; }
+    /// <summary>Goes up with every purchase, listing, sale and look at a market, so that nothing is worked out twice in between.</summary>
+    public long Changes { get; private set; }
     public List<HomeSale>[] OwnSales { get; }
     public double LastFullCircuit { get; private set; } = double.NegativeInfinity;
     public uint SpendableGil => (uint)Math.Clamp(Gil - TravelReserve, 0, uint.MaxValue);
@@ -127,13 +140,21 @@ internal sealed class Trader
     /// <summary>The rows remembered of another world's board, and when they were seen.</summary>
     public (double SeenAt, bool Live, IReadOnlyList<Offer> Rows)? Known(int line, int world)
     {
+        ref var kept = ref known[line, world];
+        if (lastScan < kept.Until)
+            return kept.Memory;
         var report = World.LastReport(line, world, lastScan) ?? double.NegativeInfinity;
         var live = liveReads[line, world];
         var at = Math.Max(report, live);
-        if (double.IsNegativeInfinity(at))
-            return null;
-        return (at, live >= report, World.OffersAt(line, world, at)
-            .Where(x => !Decisions.ForgetsWhatIsGone || !knownGone.Contains(x.Id)).Take(20).ToArray());
+        kept = (double.IsNegativeInfinity(at) ? null : (at, live >= report, World.OffersAt(line, world, at)
+            .Where(x => !Decisions.ForgetsWhatIsGone || !knownGone.Contains(x.Id)).Take(20).ToArray()), World.NextReport(line, world, lastScan));
+        return kept.Memory;
+    }
+
+    private void Forget(int line, int world, Offer offer)
+    {
+        knownGone.Add(offer.Id);
+        known[line, world].Until = double.NegativeInfinity;
     }
 
     private readonly Dictionary<(int Line, int World), List<double>> visits = [];
@@ -185,8 +206,19 @@ internal sealed class Trader
     {
         lastScan = World.Now;
         for (var i = 0; i < Readings.Length; i++)
-            Readings[i] = Read(i);
+        {
+            // On a quiet market the same board and the same sales give the same reading. Where
+            // the list of sales is cut off, the days it covers count too, so it is worked out again.
+            if (Readings[i] is { WeekSales.Count: < 250 } last && looked[i].Version == World.Version(i) &&
+                (last.WeekSales.Count == 0 || World.Now - last.WeekSales[0].At < 7 * 24 * 60))
+                Readings[i] = last with { At = World.Now };
+            else
+                Readings[i] = Read(i);
+            looked[i] = (World.Version(i), World.Now);
+        }
+        Changes++;
         decisions.LookForSlowGoods();
+        Changes++;
     }
 
     private void Reprice()
@@ -244,11 +276,13 @@ internal sealed class Trader
         Listings.Add(listing);
         Positions[line].InBags -= units;
         World.Put(listing);
+        Changes++;
     }
 
     private void OnSold(HomeSale sale, OwnListing listing)
     {
         Listings.Remove(listing);
+        Changes++;
         var gross = (long)sale.Price * sale.Units;
         var net = gross - (long)Math.Floor(gross * scenario.SellerFeePercent / 100m);
         var position = Positions[listing.Line];
@@ -304,6 +338,7 @@ internal sealed class Trader
         Spend(trip.HomeLines.Length * ReadMinutes);
         foreach (var line in trip.HomeLines)
             TripReadings[line] = Read(line);
+        Changes++;
         if (decisions.Reconsider(trip) is not { } route)
         {
             Results.Stayed(clock - left);
@@ -323,12 +358,13 @@ internal sealed class Trader
             {
                 Spend(ReadMinutes);
                 liveReads[line, world] = clock;
+                known[line, world].Until = double.NegativeInfinity;
                 (visits.TryGetValue((line, world), out var times) ? times : visits[(line, world)] = []).Add(clock);
                 var up = World.OffersAt(line, world, clock).ToArray();
                 seen[(line, world)] = up;
-                if (Known(line, world) is { } known)
-                    foreach (var row in known.Rows.Where(x => !x.IsUp(clock)))
-                        knownGone.Add(row.Id);
+                if (Known(line, world) is { } remembered)
+                    foreach (var row in remembered.Rows.Where(x => !x.IsUp(clock)))
+                        Forget(line, world, row);
             }
         }
 
@@ -348,7 +384,7 @@ internal sealed class Trader
                 Spend(ReadMinutes);
                 var line = World.Lines.Select((x, i) => (x, i)).First(x => x.x.ItemId == order.ItemId).i;
                 var offer = seen[(line, world)].First(x => (ulong)x.Id == order.ListingId);
-                knownGone.Add(offer.Id);
+                Forget(line, world, offer);
                 var cost = (long)FeeModel.Default.LandedCost(offer.Price, offer.Units);
                 if (!offer.IsUp(clock) || cost > Gil - TravelReserve)
                 {
@@ -366,6 +402,7 @@ internal sealed class Trader
                 Positions[line].Cost += cost;
                 expected += order.ExpectedProfit;
                 bought++;
+                Changes++;
             }
         }
         if (at != home)

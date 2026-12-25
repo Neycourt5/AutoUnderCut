@@ -47,12 +47,20 @@ internal sealed class World
     private const int HistoryDays = 57;
     public const string Home = "Siren";
 
-    public static readonly string[] Names =
+    /// <summary>Four data centers of eight worlds. Europe's come after them, so that nothing here moves when it is left out.</summary>
+    private static readonly string[] America =
     [
         "Adamantoise", "Cactuar", "Faerie", "Gilgamesh", "Jenova", "Midgardsormr", "Sargatanas", "Siren",
         "Behemoth", "Excalibur", "Exodus", "Famfrit", "Hyperion", "Lamia", "Leviathan", "Ultros",
         "Balmung", "Brynhildr", "Coeurl", "Diabolos", "Goblin", "Malboro", "Mateus", "Zalera",
         "Cuchulainn", "Golem", "Halicarnassus", "Kraken", "Maduin", "Marilith", "Rafflesia", "Seraph",
+    ];
+
+    /// <summary>Chaos and Light.</summary>
+    private static readonly string[] Europe =
+    [
+        "Cerberus", "Louisoix", "Moogle", "Omega", "Phantom", "Ragnarok", "Sagittarius", "Spriggan",
+        "Alpha", "Lich", "Odin", "Phoenix", "Raiden", "Shiva", "Twintania", "Zodiark",
     ];
 
     // Share of a day's purchases made in each hour, from 90 days of sales: two fifths of
@@ -80,6 +88,7 @@ internal sealed class World
         this.scenario = scenario;
         this.seed = seed;
         Lines = lines;
+        Names = scenario.Europe > 0 ? [.. America, .. Europe] : America;
         Steps = (int)((WarmupDays + scenario.Days) * StepsPerDay);
         fair = lines.Select((x, i) => Prices(x, i, everywhere: false)).ToArray();
         demand = lines.Select(DemandPath).ToArray();
@@ -96,6 +105,9 @@ internal sealed class World
 
     public Scenario Scenario => scenario;
     public IReadOnlyList<LineSpec> Lines { get; }
+    /// <summary>The worlds in reach, eight to a data center.</summary>
+    public string[] Names { get; }
+    public static bool IsEuropean(int world) => world >= America.Length;
     public int Steps { get; }
     /// <summary>Minutes since the markets started, a week before the trader does.</summary>
     public double Now => step * (double)StepMinutes;
@@ -138,6 +150,14 @@ internal sealed class World
         if (found < 0)
             found = ~found - 1;
         return found < 0 ? null : times[found];
+    }
+
+    public double NextReport(int line, int world, double at)
+    {
+        var times = reports[line * Names.Length + world];
+        var found = Array.BinarySearch(times, at);
+        found = found < 0 ? ~found : found + 1;
+        return found < times.Length ? times[found] : double.PositiveInfinity;
     }
 
     private long NextRow(int line) => ++rowIds[Lines[line].Slow ? 1 : 0];
@@ -368,22 +388,24 @@ internal sealed class World
         var found = Enumerable.Range(0, Names.Length).Select(_ => new List<Offer>()).ToArray();
         var home = Array.IndexOf(Names, Home);
         long number = 0;
-        for (var s = 0; s < Steps; s++)
+        if (line.America is { } near)
+            Stacks(i, near, region: 0, scenario.CheapLots, price, found, ref number);
+        if (line.Europe is { } far && scenario.Europe > 0)
+            Stacks(i, far, region: 1, scenario.CheapLots * scenario.Europe, price, found, ref number);
+        for (var s = 0; s < Steps && line.America is null; s++)
         {
             var arrivals = Luck.Poisson(Luck.Key(seed, 30, i, s), line.CheapLotsPerDay * scenario.CheapLots / StepsPerDay);
             for (var n = 0; n < arrivals; n++)
             {
                 var key = Luck.Key(seed, 31, i, s, n);
-                var world = (int)(Luck.Uniform(Luck.Mix(key ^ 1)) * (Names.Length - 1));
+                var world = (int)(Luck.Uniform(Luck.Mix(key ^ 1)) * (America.Length - 1));
                 if (world >= home) world++;
                 // Nine tenths of the usual price is common, half of it is rare.
                 // Slow goods are often cheaper than that elsewhere. They are kept to it all the
                 // same: it gives the margin that buying them came to on real sales.
-                var share = 0.50 + 0.40 * Math.Pow(Luck.Uniform(Luck.Mix(key ^ 2)), 1 / 2.2);
+                var share = UsualShare(Luck.Uniform(Luck.Mix(key ^ 2)));
                 var at = (s + Luck.Uniform(Luck.Mix(key ^ 3))) * StepMinutes;
-                // Counted on 109 markets: a fifth is gone within the hour, half after six.
-                var life = Luck.Uniform(Luck.Mix(key ^ 4)) < 0.2 ? Luck.Exponential(Luck.Mix(key ^ 5), 36)
-                    : Luck.Exponential(Luck.Mix(key ^ 5), 11 * 60);
+                var life = Life(key);
                 found[world].Add(new(((long)i << 32) + ++number, (uint)Math.Max(1, Math.Round(price[s] * share)),
                     (uint)mix.Draw(Luck.Uniform(Luck.Mix(key ^ 6))), at, at + life * scenario.LotLife));
             }
@@ -401,6 +423,114 @@ internal sealed class World
             }
             reports[i * Names.Length + world] = times.ToArray();
         }
+    }
+
+    private static double UsualShare(double uniform) => 0.50 + 0.40 * Math.Pow(uniform, 1 / 2.2);
+
+    /// <summary>Counted on 109 markets: a fifth is gone within the hour, half after six.</summary>
+    private static double Life(ulong key) => Luck.Uniform(Luck.Mix(key ^ 4)) < 0.2 ? Luck.Exponential(Luck.Mix(key ^ 5), 36)
+        : Luck.Exponential(Luck.Mix(key ^ 5), 11 * 60);
+
+    // Listings one seller has up of the same thing on the same world, counted on Europe's boards
+    // of popcorn and two potions: often one, now and then twenty.
+    private static readonly SizeMix SellersLots = new((1, .42), (2, .15), (3, .13), (5, .15), (8, .09), (16, .06));
+    /// <summary>How much more some worlds sell cheaply than others: half of a day's cheap lots come from one of them.</summary>
+    private const double Favour = 2;
+    /// <summary>The chance that a world's part and its price are still the same a day later.</summary>
+    private const double Lasts = 0.5;
+    // How the number of cheap lots goes up and down from day to day, beside the luck of the
+    // sellers: seven tenths of a good or a bad day is still there the day after.
+    private const double WaveSize = 0.6;
+    private const double WaveLasts = 0.7;
+
+    /// <summary>
+    /// Cheap stock as it really comes: a seller puts up several lots at once, the sellers of one
+    /// world ask about the same, and most of it stays on the same few worlds for days.
+    /// </summary>
+    private void Stacks(int i, Supply supply, int region, double often, double[] price, List<Offer>[] found, ref long number)
+    {
+        var mix = supply.Lots.Scaled(scenario.LotSizes);
+        var worlds = Enumerable.Range(0, Names.Length).Where(x => IsEuropean(x) == (region == 1) && Names[x] != Home).ToArray();
+        var parts = new double[worlds.Length];
+        var waves = Waves(i, region, supply.Opening);
+        var perStep = supply.LotsPerDay * often / SellersLots.Mean / StepsPerDay;
+        for (var s = 0; s < Steps; s++)
+        {
+            var day = s / (double)StepsPerDay;
+            var from = waves[(int)day];
+            var arrivals = Luck.Poisson(Luck.Key(seed, 63, i, s, region), perStep * (from + (waves[(int)day + 1] - from) * (day - (int)day)));
+            for (var n = 0; n < arrivals; n++)
+            {
+                var key = Luck.Key(seed, 64, i, s, n * 2 + region);
+                for (var w = 0; w < worlds.Length; w++)
+                    parts[w] = Math.Exp(Favour * Luck.Normal(Lasting(60, i, worlds[w], day)));
+                var world = worlds[Pick(parts, Luck.Uniform(Luck.Mix(key ^ 1)))];
+                // Nine in ten ask what the others on that world ask.
+                var mood = Luck.Uniform(Luck.Mix(key ^ 2)) < 0.9 ? Luck.Uniform(Lasting(61, i, world, day)) : Luck.Uniform(Luck.Mix(key ^ 3));
+                var asked = (uint)Math.Max(1, Math.Round(price[s] * (supply.Shares is null ? UsualShare(mood) : Along(supply.Shares, mood))));
+                var at = (s + Luck.Uniform(Luck.Mix(key ^ 7))) * StepMinutes;
+                var count = SellersLots.Draw(Luck.Uniform(Luck.Mix(key ^ 8)));
+                for (var k = 0; k < count; k++)
+                {
+                    var own = Luck.Key(seed, 65, (long)key, k);
+                    found[world].Add(new(((long)i << 32) + ++number, asked, (uint)mix.Draw(Luck.Uniform(Luck.Mix(own ^ 6))), at,
+                        at + Life(own) * supply.Hours / Supply.UsualHours * scenario.LotLife));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A draw that stays the same for days on one world: every day it is drawn again with even
+    /// odds, and half of those times comes back to what is usual there.
+    /// </summary>
+    private ulong Lasting(int stream, int line, int world, double day)
+    {
+        // Not every world changes at midnight.
+        var last = (int)(day + Luck.Uniform(Luck.Key(seed, stream + 6, line, world)));
+        for (; last > 0; last--)
+        {
+            var key = Luck.Key(seed, stream + 8, line, world, last);
+            if (Luck.Uniform(key) >= Lasts)
+                return Luck.Uniform(Luck.Mix(key ^ 1)) < 0.5 ? Luck.Mix(key ^ 2) : Luck.Key(seed, stream, line, world);
+        }
+        return Luck.Key(seed, stream, line, world);
+    }
+
+    /// <summary>
+    /// Good and bad days for a whole region, as a factor at each midnight. The trader opens in
+    /// what the last two days were like, and from there it goes back to the average.
+    /// </summary>
+    private double[] Waves(int line, int region, double opening)
+    {
+        var level = Math.Log(opening);
+        return Enumerable.Range(0, Steps / StepsPerDay + 2).Select(midnight =>
+        {
+            var day = midnight - WarmupDays;
+            if (day > 0)
+                level = level * WaveLasts + WaveSize * Math.Sqrt(1 - WaveLasts * WaveLasts) * Luck.Normal(Luck.Key(seed, 62, line, region, day));
+            // Around the average, not around the middle of the logarithm.
+            return Math.Exp(level - WaveSize * WaveSize / 2 * (1 - Math.Pow(WaveLasts, 2 * Math.Max(0, day))));
+        }).ToArray();
+    }
+
+    private static int Pick(double[] parts, double uniform)
+    {
+        var left = uniform * parts.Sum();
+        for (var k = 0; k < parts.Length - 1; k++)
+            if ((left -= parts[k]) < 0)
+                return k;
+        return parts.Length - 1;
+    }
+
+    /// <summary>A price share this far along the measured ones.</summary>
+    private static double Along(double[] shares, double uniform)
+    {
+        double[] at = [0, .10, .25, .50, .75, 1];
+        var k = 1;
+        while (k < at.Length - 1 && uniform > at[k])
+            k++;
+        return shares[k - 1] + (shares[k] - shares[k - 1]) * (uniform - at[k - 1]) / (at[k] - at[k - 1]);
     }
 
     /// <summary>What sold in the weeks before the markets start, ending at this price.</summary>

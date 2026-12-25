@@ -50,6 +50,12 @@ public sealed record Scenario(string Key, string Title)
     public IReadOnlyList<Shock> Shocks { get; init; } = [];
     /// <summary>Hours a day the game is running.</summary>
     public double HoursOnline { get; init; } = 24;
+    /// <summary>
+    /// How much Europe's 16 worlds offer against what they did in the four weeks to 23 December
+    /// 2026. Zero leaves them out, as they were before a trip could go there. With them come the
+    /// prices, buyers and cheap lots of that month instead of the older ones.
+    /// </summary>
+    public double Europe { get; init; }
 
     private static readonly StartStock[] Ordinary =
     [
