@@ -65,13 +65,19 @@ public sealed record ProcurementEconomicPolicy(
     // of their own, because a new season can end their market on a known day.
     decimal MaximumCoverageDays = InventoryCoveragePolicy.FirstLotMaximumDays,
     decimal MaximumConsumableCoverageDays = decimal.MaxValue,
-    // From this margin on, a lot of any good may take all the gil there is, not only the part
-    // of it that other spare stock may use. Zero holds every one of them to that part.
-    decimal GoodDealRoiPercent = 0m)
+    // From this margin on, a lot of any good may take all the gil there is and a listing of its
+    // own, not only the part of both that other spare stock may use. Zero holds every one of
+    // them to that part.
+    decimal GoodDealRoiPercent = 0m,
+    // What such a lot also has to earn a day in every listing it fills, with the stock in front
+    // of it counted. A high margin on something that sits for a week is not a good deal.
+    decimal GoodDealGilPerDay = 40_000m)
 {
     public static ProcurementEconomicPolicy Default { get; } = new();
 
-    public bool IsGoodDeal(decimal marginPercent) => GoodDealRoiPercent > 0 && marginPercent >= GoodDealRoiPercent;
+    /// <param name="gilPerDay">What the lot earns a day in each listing it fills.</param>
+    public bool IsGoodDeal(decimal marginPercent, decimal gilPerDay) =>
+        GoodDealRoiPercent > 0 && marginPercent >= GoodDealRoiPercent && gilPerDay >= GoodDealGilPerDay;
 
     public decimal CaptureShareFor(uint itemId, bool highQuality) =>
         Math.Clamp(MeasuredCaptureShares is not null && MeasuredCaptureShares.TryGetValue((itemId, highQuality), out var measured)

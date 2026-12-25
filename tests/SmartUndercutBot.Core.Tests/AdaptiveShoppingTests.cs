@@ -68,6 +68,20 @@ public sealed class AdaptiveShoppingTests
         Assert.Contains(plan.Orders, o => o.ItemId == 1);
     }
 
+    [Theory]
+    // The lot promises 57,816 gil. Its listing earns that in a day, or in more than three.
+    [InlineData(300, true)]
+    [InlineData(30, false)]
+    public void AHighMarginOnSomethingThatSitsForDaysIsNoGoodDeal(int salesPerDay, bool isOne)
+    {
+        ProcurementPlan Plan(uint? otherGil) => new ProcurementPlannerService().BuildPlan(new([Market(3, 800, 1_500, salesPerDay)],
+            [Rule(3, false)], 8_000_000, 20, 20, 20m, 100, HomeWorld: "Siren", NonPreferredGilBudget: otherGil,
+            Economics: ProcurementEconomicPolicy.Default with { GoodDealRoiPercent = 45m, SecondaryCoverageDays = 3m, OpportunisticCoverageDays = 3m }));
+        Assert.Equal(57_816u, Plan(null).Orders[0].ExpectedProfit);
+        // Nothing is left for other spare stock, so only a really good deal is bought.
+        Assert.Equal(isOne, Plan(0).Orders.Count > 0);
+    }
+
     [Fact]
     public void AReallyGoodDealIsStillHeldToWhatSmallGoodsMayTake()
     {
@@ -84,10 +98,10 @@ public sealed class AdaptiveShoppingTests
         RequireHighQuality = true, AllowHighQuality = true, TargetStackSize = 99, MaximumSaleSlots = 20,
     };
 
-    private static ProcurementMarketItem Market(uint item, uint cost, uint home = 15_000) => new(item, $"Stock {item}",
+    private static ProcurementMarketItem Market(uint item, uint cost, uint home = 15_000, decimal salesPerDay = 300m) => new(item, $"Stock {item}",
         [new(item, 1, 1, "Siren", 1, home, 99, true),
          .. Enumerable.Range(2, 3).Select(i => new ProcurementMarketListing(item, (ulong)i, (ulong)i,
              "Cactuar", 2, cost, 99, true))],
         Enumerable.Range(1, 3).Select(i => new ProcurementSale(home, 700, true, DateTimeOffset.UtcNow.AddDays(-i))).ToArray(),
-        HqSalesPerDay: 300m);
+        HqSalesPerDay: salesPerDay);
 }

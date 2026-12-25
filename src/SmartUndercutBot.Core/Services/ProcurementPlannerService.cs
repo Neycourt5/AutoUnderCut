@@ -827,14 +827,15 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         public readonly PortfolioTier Tier = order.Tier;
         public readonly ulong Cost = order.CapitalAtRisk;
         public readonly decimal OwnSalesPerDay = order.OwnSalesPerDay;
-        /// <summary>Held to the part of the gil and the listings that other spare stock may take.</summary>
-        public readonly bool IsSpareStock = !rule.PreferredStock && order.Tier != PortfolioTier.Steady && !policy.IsGoodDeal(order.NetRoiPercent);
         public readonly decimal CoverageDays = PortfolioPolicy.CoverageDaysFor(policy, rule, order);
         public readonly CoverageRoom Room = InventoryCoveragePolicy.RoomFor(order.SalesPerDay, order.CaptureShare,
             PortfolioPolicy.CoverageDaysFor(policy, rule, order), policy.OvershootDaysFor(order.Tier));
         public readonly int MaximumSlots = EffectiveMaximumSlots(policy, rule, order);
         private readonly decimal weight = policy.ScoreWeightFor(order.Tier);
         private readonly int listingSize = ResaleStockPolicy.ListingQuantity(rule, rule.ItemName, order.TargetSalePrice);
+        private readonly bool isOtherStock = !rule.PreferredStock && order.Tier != PortfolioTier.Steady;
+        // Worked out once: most lots are none, and need no second look each time stock is placed.
+        private readonly bool hasGoodMargin = policy.IsGoodDeal(order.NetRoiPercent, decimal.MaxValue);
         private ulong heldBefore;
         private (PickBy PickedBy, decimal Worth, decimal Rank, double RoughRank)? first;
 
@@ -847,6 +848,12 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         /// tops up a listing the earlier lots left part-filled.
         /// </summary>
         public int Listings;
+
+        /// <summary>
+        /// Held to the part of the gil and the listings that other spare stock may take. A really
+        /// good deal is not, until enough of it is held to make the next lot wait.
+        /// </summary>
+        public bool IsSpareStock;
 
         public decimal DaysToClear => PortfolioPolicy.MarginalDaysToClear(heldBefore, Order.Quantity, OwnSalesPerDay);
 
@@ -887,6 +894,8 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             heldBefore = Market.Held;
             Listings = ListingSizePolicy.Count(Market.Bought + Order.Quantity, listingSize) -
                        ListingSizePolicy.Count(Market.Bought, listingSize);
+            IsSpareStock = isOtherStock && !(hasGoodMargin && policy.IsGoodDeal(Order.NetRoiPercent,
+                Order.GilPerDayOver(DaysToClear) / ConcentrationSlots));
         }
 
         /// <summary>What it is worth where it was last placed.</summary>

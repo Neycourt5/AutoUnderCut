@@ -2002,7 +2002,10 @@ public sealed partial class ProcurementController : IDisposable
         // The comparison held all its purchases to this allowance at once, at the prices they
         // are bought at. Asking again would count what a sweep has bought in the meantime
         // against purchases that were chosen before it.
-        if (!IsBuyingComparedDeals && !IsPreferredStock(currentOrder.ItemId) && !Economics.IsGoodDeal(margin) &&
+        var gilPerDay = PortfolioPolicy.MarginalGilPerDay((uint)Math.Clamp(expectedNetProceeds - totalCost, 0m, uint.MaxValue),
+            ownedUnits, live.Quantity, currentOrder.OwnSalesPerDay) / ListingSizePolicy.Count(live.Quantity,
+            ResaleStockPolicy.ListingQuantity(rule, currentOrder.ItemName, currentOrder.TargetSalePrice));
+        if (!IsBuyingComparedDeals && !IsPreferredStock(currentOrder.ItemId) && !Economics.IsGoodDeal(margin, gilPerDay) &&
             (OrdinaryPurchaseSlots() <= 0 || totalCost > NonPreferredSpendableGil()))
         {
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the part of the gil for other spare stock is used up; the rest is for preferred lines.");

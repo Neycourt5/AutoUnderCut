@@ -84,14 +84,34 @@ public sealed class StockBalanceTests
     [Theory]
     // Seventy-six listings wait in the bags. Nothing is added to them for an ordinary margin.
     [InlineData(32, 0)]
-    // Gil is there for exactly this.
-    [InlineData(60, 8)]
+    // Gil is there for exactly this, until the next lot would wait two days behind more of the same.
+    [InlineData(60, 4)]
     public void OnlyAReallyGoodDealOfAnotherGoodMayTakeAllTheGil(int margin, int lots)
     {
         using var run = December24(3.7m, potionDays: 0m, offers: [new("Gilgamesh", Potion, At(PotionPrice, margin), 99, 8)]);
         run.Config.Current.ProcurementRules[1].PreferredStock = false;
         Complete(run);
         Assert.Equal(lots, run.Game.Bought.Count(x => x.Item == Potion));
+    }
+
+    [Theory]
+    [InlineData(99, 1)]
+    // The margin is the same, but a listing of forty does not earn enough in a day to be one.
+    [InlineData(40, 0)]
+    public void WhatIsLeftOfAReallyGoodDealHasToBeOneToo(int units, int lots)
+    {
+        // Bought off a list of prices, without comparing the worlds first.
+        using var run = December24(3.7m, potionDays: 0m, offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), (uint)units, 1)]);
+        run.Config.Current.PriorityShoppingEnabled = false;
+        run.Config.Current.ProcurementRules[1].PreferredStock = false;
+        run.Game.DemandMarkets = run.Game.DemandMarkets!.Select(x => x.ItemId != Potion ? x : x with
+        {
+            Listings = [.. x.Listings, new(Potion, Potion * 1_000UL, 40, "Gilgamesh", 3, At(PotionPrice, 60), 99, true)],
+        }).ToArray();
+        Complete(run);
+        Assert.Contains(run.Game.Commands, x => x == "/li Gilgamesh");
+        Assert.Equal(lots, run.Game.Bought.Count);
+        Assert.Equal(lots == 0, run.Log.Messages.Any(x => x.Contains("SKIPPED BUY") && x.Contains("other spare stock is used up")));
     }
 
     [Fact]
