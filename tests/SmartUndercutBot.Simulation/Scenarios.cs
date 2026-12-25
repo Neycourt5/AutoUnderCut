@@ -233,5 +233,12 @@ public sealed record Scenario(string Key, string Title)
             Key = "price-fall", Title = "The same, food and potions lose 20% after a day and stay there",
             Shocks = [new("Gemdraught", 1, 99, .8), new("Popcorn", 1, 99, .8), new("Potage", 1, 99, .8), new("Nachos", 1, 99, .8)],
         },
+        // The gil that no longer goes into popcorn goes into materia. Last winter that stood at 72% of its
+        // price in early December by New Year.
+        Snapshot with
+        {
+            Key = "materia-fall", Title = "The same, materia loses 28% from 26 December to New Year",
+            Shocks = [.. Enumerable.Range(1, 4).Select(x => new Shock("Materia", 2 * x, 99, .92))],
+        },
     ];
 }

@@ -43,6 +43,8 @@ internal sealed record Settings
     public decimal SteadyPercent { get; init; } = Decisions.SteadyPercent;
     /// <summary>Kept in the bags of each pinned food and potion.</summary>
     public uint KeptBack { get; init; }
+    /// <summary>Lines that are never bought, by a part of their name and with commas between. What is held of them is still sold.</summary>
+    public string NotBought { get; init; } = string.Empty;
 
     // ---- what the version after 1.0.0.83 does differently; the values here are those of 1.0.0.83 ----
 

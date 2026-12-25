@@ -33,6 +33,7 @@ internal sealed partial class Decisions
     private readonly Trader trader;
     private readonly ProcurementPlannerService planner = new();
     private readonly ProcurementRule[] rules;
+    private readonly bool[] notBought;
     private readonly Dictionary<uint, int> lineOf;
     private readonly List<int> bagOrder = [];
 
@@ -40,6 +41,7 @@ internal sealed partial class Decisions
     {
         this.trader = trader;
         rules = trader.World.Lines.Select(RuleFor).ToArray();
+        notBought = LeftOut(trader.World.Lines, trader.Settings.NotBought);
         lineOf = rules.Select((x, i) => (x.ItemId, i)).ToDictionary(x => x.ItemId, x => x.i);
 #if !V77
         judged = new SteadyGood?[rules.Length];
@@ -100,11 +102,20 @@ internal sealed partial class Decisions
         return rule;
     }
 
+    /// <summary>Which lines a comparison does without, to see how much of a result hangs on them.</summary>
+    private static bool[] LeftOut(IReadOnlyList<LineSpec> lines, string names)
+    {
+        var parts = names.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.FirstOrDefault(x => !lines.Any(y => y.Name.Contains(x, StringComparison.OrdinalIgnoreCase))) is { } unknown)
+            throw new ArgumentException($"No line is called '{unknown}'.");
+        return lines.Select(x => parts.Any(y => x.Name.Contains(y, StringComparison.OrdinalIgnoreCase))).ToArray();
+    }
+
     // ---- slow goods --------------------------------------------------------------
 
 #if V77
     private static bool IsSlow(int line) => false;
-    private static bool MayBuy(int line) => true;
+    private bool MayBuy(int line) => !notBought[line];
     public void LookForSlowGoods() { }
     public double HoursBeforeALoss(int line) => Settings.StuckHours;
 #else
@@ -117,8 +128,8 @@ internal sealed partial class Decisions
 
     private bool IsSlow(int line) => rules[line].Steady;
 
-    private bool MayBuy(int line) => !rules[line].Steady || dealtIn[line] && !rules[line].LiquidateOnly &&
-        rules[line].PlanPriceAt is { } at && Moment(World.Now) - at < SteadyGoodsPolicy.GoodFor;
+    private bool MayBuy(int line) => !notBought[line] && (!rules[line].Steady || dealtIn[line] && !rules[line].LiquidateOnly &&
+        rules[line].PlanPriceAt is { } at && Moment(World.Now) - at < SteadyGoodsPolicy.GoodFor);
 
     public double HoursBeforeALoss(int line) => IsSlow(line) ? Math.Max(Settings.StuckHours, SteadyGoodsPolicy.HoursBeforeALoss) : Settings.StuckHours;
 
