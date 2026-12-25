@@ -120,6 +120,19 @@ public sealed class WealthGraphTests
     }
 
     [Fact]
+    public void HoursAreWrittenThePlayersWay()
+    {
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+        try
+        {
+            Assert.Equal(["12 PM", "6 PM", "24 Dec", "6 AM", "12 PM"],
+                Build(TimeSpan.Zero, At(24, 18_000_000), At(0, 18_000_000)).Moments.Select(x => x.Text));
+        }
+        finally { CultureInfo.CurrentCulture = culture; }
+    }
+
+    [Fact]
     public void ADayStartsAtMidnightAlsoWhenTheClocksChange()
     {
         // The clocks go back on 1 November: that day has 25 hours.

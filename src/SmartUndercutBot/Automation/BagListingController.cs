@@ -263,7 +263,8 @@ public sealed class BagListingController : IBagListing, IDisposable
         pending = null;
         automaticStartSuspended = true;
         ledger.ClearBagStockQueue();
-        Fail(reason);
+        // Whoever stops it says so in the log. It is not a fault.
+        Status = new(BagListingState.Failed, reason);
     }
 
     private void Tick()

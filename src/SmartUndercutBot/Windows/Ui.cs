@@ -235,6 +235,7 @@ internal static class Ui
     // Panels in one row are as tall as the tallest of them needed on the previous frame.
     private static readonly Dictionary<string, (float Height, float Needed)> Rows = [];
     private static string row = string.Empty;
+    private static float stretched;
 
     public static void BeginRow(string id)
     {
@@ -259,9 +260,21 @@ internal static class Ui
 
     public static void EndPanel()
     {
-        var needed = ImGui.GetCursorPosY() + 8 * Scale;
+        var needed = ImGui.GetCursorPosY() + 8 * Scale - stretched;
+        stretched = 0;
         Rows[row] = (Rows[row].Height, Math.Max(Rows[row].Needed, needed));
         ImGui.EndChild();
+    }
+
+    /// <summary>
+    /// The height for the last thing in a panel that may be as tall as there is room for. The panel
+    /// itself asks for no more than the least, or its row could never become smaller again.
+    /// </summary>
+    public static float Rest(float least)
+    {
+        var rest = Rows[row].Height - ImGui.GetCursorPosY() - ImGui.GetStyle().ItemSpacing.Y - 8 * Scale;
+        stretched = Math.Max(0, rest - least);
+        return least + stretched;
     }
 
     /// <summary>Small buttons in a row, one of them pressed.</summary>
@@ -369,16 +382,23 @@ internal static class Ui
         }
         for (var i = 0; i < parts.Count; i++)
         {
-            var line = ImGui.GetCursorScreenPos();
-            var font = ImGui.GetTextLineHeight();
-            draw.AddRectFilled(line + new Vector2(0, font * 0.25f), line + new Vector2(font * 0.6f, font * 0.85f), ImGui.GetColorU32(colors[i % colors.Length]), 2 * scale);
-            ImGui.Dummy(new Vector2(font * 0.6f, font));
-            ImGui.SameLine();
-            ImGui.TextUnformatted(parts[i].Name);
+            Key(parts[i].Name, colors[i % colors.Length]);
             if (parts[i].Detail.Length > 0)
                 Tip(parts[i].Detail);
             Right($"{Gil(parts[i].Value)}   {(total <= 0 ? 0 : parts[i].Value / total * 100):N0}%");
         }
+    }
+
+    /// <summary>The name of something that is drawn in a color, with that color before it.</summary>
+    public static void Key(string name, Vector4 color)
+    {
+        var at = ImGui.GetCursorScreenPos();
+        var font = ImGui.GetTextLineHeight();
+        ImGui.GetWindowDrawList().AddRectFilled(at + new Vector2(0, font * 0.25f), at + new Vector2(font * 0.6f, font * 0.85f),
+            ImGui.GetColorU32(color), 2 * Scale);
+        ImGui.Dummy(new Vector2(font * 0.6f, font));
+        ImGui.SameLine();
+        ImGui.TextUnformatted(name);
     }
 
     /// <summary>Text against the right edge of the line that was just started.</summary>

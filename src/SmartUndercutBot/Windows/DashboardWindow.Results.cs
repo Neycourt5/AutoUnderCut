@@ -162,40 +162,51 @@ public sealed partial class DashboardWindow
     private void DrawWealth()
     {
         Ui.Switch(WorthRangeNames, ref worthRange);
-        Ui.Help(WorthMeaning + " The gray line is the same with your stock at that day's prices: it rises as soon as you buy, before anything has sold.");
+        Ui.Help(WorthMeaning + " The gray line counts your stock at that day's prices instead. It rises as soon as you buy, before anything has sold.");
         ImGui.SameLine();
         ImGui.BeginDisabled(!ImGui.GetIO().KeyCtrl);
         if (ImGui.SmallButton("Clear"))
             wealthHistory.Clear();
         ImGui.EndDisabled();
         Ui.Tip("Hold Ctrl and click to throw this graph's points away and start again. The trade books are not touched.");
-        DrawWorth("##wealth", 200 * Ui.Scale, atPrices: true);
+        DrawWorth("##wealth", atPrices: true);
 
-        var portfolio = Numbers.Portfolio;
-        Ui.Heading("How the estimate is made up");
-        if (!ImGui.BeginTable("wealth-parts", 2, ImGuiTableFlags.BordersInnerH, new Vector2(MathF.Min(520 * Ui.Scale, ImGui.GetContentRegionAvail().X), 0)))
+        var (money, portfolio) = (Numbers.Money, Numbers.Portfolio);
+        Ui.Heading("What it is made of now");
+        if (!ImGui.BeginTable("wealth-parts", 3, ImGuiTableFlags.BordersInnerH, new Vector2(MathF.Min(620 * Ui.Scale, ImGui.GetContentRegionAvail().X), 0)))
             return;
         ImGui.TableSetupColumn("part", ImGuiTableColumnFlags.WidthStretch);
-        ImGui.TableSetupColumn("gil", ImGuiTableColumnFlags.WidthFixed, 120 * Ui.Scale);
-        Part("Wallet", portfolio.PlayerGil, string.Empty);
-        Part("Gil on retainers", portfolio.RetainerGil, string.Empty);
-        Part("Listings at today's prices", portfolio.EstimatedNetMarketAligned,
-            $"After the seller fee. {portfolio.LiveEstimatedListings} of {portfolio.Listings} listings are valued by a live board, the rest by their asking price. " +
-            $"At the asking prices it would be {Ui.Gil(portfolio.EstimatedNetAtAsking)}.");
-        Part("Stock in your bags", portfolio.EstimatedBagNetValue,
-            "After the seller fee, without what you keep for yourself." +
+        ImGui.TableSetupColumn("cost", ImGuiTableColumnFlags.WidthFixed, 130 * Ui.Scale);
+        ImGui.TableSetupColumn("prices", ImGuiTableColumnFlags.WidthFixed, 150 * Ui.Scale);
+        ImGui.TableNextRow();
+        ImGui.TableSetColumnIndex(1);
+        Ui.Figure("Stock at cost", Ui.Muted);
+        ImGui.TableNextColumn();
+        Ui.Figure("At today's prices", Ui.Muted);
+        Part("Gil", money.Gil, portfolio.PlayerGil + portfolio.RetainerGil, $"Wallet {Ui.Gil(money.Wallet)}, retainers {Ui.Gil(money.RetainerGil)}.");
+        Part("On sale", money.ListedCost, portfolio.EstimatedNetMarketAligned,
+            $"Prices are after the seller fee. {portfolio.LiveEstimatedListings} of {portfolio.Listings} listings are valued by a live board, the rest by " +
+            $"their asking price. At the asking prices it would be {Ui.Gil(portfolio.EstimatedNetAtAsking)}.");
+        Part("In your bags", money.BagCost, portfolio.EstimatedBagNetValue,
+            "Prices are after the seller fee, and leave out what you keep for yourself." +
             (portfolio.UnknownBagUnits > 0 ? $" {portfolio.UnknownBagUnits:N0} units have no known price and are left out." : string.Empty));
-        Part("Together", portfolio.ProjectedWealthMarketAligned, "An estimate, not a promise of what a sale brings.");
+        if (money.WorthOfUnknownCost > 0)
+            Part("Stock of unknown cost", money.WorthOfUnknownCost, null,
+                "Counted at today's price in the first column. In the second it is part of the lines above.");
+        Part("Net worth", money.Worth, portfolio.ProjectedWealthMarketAligned,
+            "The first column is the blue line: gil you have and gil you paid. The second is an estimate, not a promise of what a sale brings.");
         ImGui.EndTable();
 
-        static void Part(string name, ulong value, string help)
+        static void Part(string name, ulong atCost, ulong? atPrices, string help)
         {
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
             ImGui.TextUnformatted(name);
             Ui.Tip(help);
             ImGui.TableNextColumn();
-            Ui.Figure(Ui.Gil(value));
+            Ui.Figure(Ui.Gil(atCost));
+            ImGui.TableNextColumn();
+            Ui.Figure(atPrices is { } value ? Ui.Gil(value) : "-");
         }
     }
 }

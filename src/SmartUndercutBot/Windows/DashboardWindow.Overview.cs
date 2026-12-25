@@ -27,7 +27,7 @@ public sealed partial class DashboardWindow
         Ui.BeginRow("worth");
         Ui.BeginPanel("Net worth", left, WorthMeaning);
         Ui.PanelSwitch(WorthRangeNames, ref worthRange);
-        DrawWorth("##worth", 160 * Ui.Scale, atPrices: false);
+        DrawWorth("##worth", atPrices: false);
         Ui.EndPanel();
         ImGui.SameLine();
         Ui.BeginPanel("Now and next", room - left);
@@ -48,7 +48,7 @@ public sealed partial class DashboardWindow
 
         Ui.BeginRow("money");
         Ui.BeginPanel("Net profit by day", left, ProfitMeaning);
-        Ui.Bars("##days", numbers.Days, 168 * Ui.Scale);
+        Ui.Bars("##days", numbers.Days, Ui.Rest(160 * Ui.Scale));
         Ui.EndPanel();
         ImGui.SameLine();
         Ui.BeginPanel("Where your gil is", room - left,

@@ -38,17 +38,23 @@ public sealed partial class DashboardWindow
 
     /// <summary>The figure, how far it has moved, and the line that got it there.</summary>
     /// <param name="atPrices">Also draw what everything would be worth at today's prices.</param>
-    private void DrawWorth(string id, float height, bool atPrices)
+    private void DrawWorth(string id, bool atPrices)
     {
         var width = Math.Max(160 * Ui.Scale, ImGui.GetContentRegionAvail().X);
-        var graph = WorthGraph(atPrices, (int)(width / (ImGui.CalcTextSize("12:00 PM").X * 1.7f)));
+        var graph = WorthGraph(atPrices, (int)(width / (ImGui.CalcTextSize("24 Dec").X * 2.2f)));
         if (graph.Worth.Count == 0)
             Ui.Wrapped(wealthHistory.History.Samples.Any(x => x.Worth is not null) ? "Nothing was recorded in this time."
                 : "The line starts with the next complete retainer check.", Ui.Muted);
         else
             Ui.Headline(Ui.Gil(graph.Worth[^1].Value), WorthChange(graph), graph.Change is { Gil: < 0 } ? Ui.Critical : null);
+        if (atPrices)
+        {
+            Ui.Key("Stock at what it cost you", Ui.Blue);
+            ImGui.SameLine(0, 18 * Ui.Scale);
+            Ui.Key("Stock at that day's prices", Ui.Muted);
+        }
         if (graph.Worth.Count + graph.AtPrices.Count > 0)
-            DrawWorthLines(id, new Vector2(width, height), graph);
+            DrawWorthLines(id, new Vector2(width, atPrices ? 220 * Ui.Scale : Ui.Rest(150 * Ui.Scale)), graph);
     }
 
     private string WorthChange(WealthGraph graph)
@@ -56,8 +62,10 @@ public sealed partial class DashboardWindow
         var at = graph.Worth[^1].Sample.At;
         var last = now - at > TimeSpan.FromHours(1) ? $"Last checked {Ui.When(at)}." : string.Empty;
         if (graph.Change is not { } change)
-            return last;
-        var text = $"{(change.Gil >= 0 ? "+" : string.Empty)}{Ui.Short(change.Gil)} in {Ui.Span(change.Time)}";
+            return last.Length > 0 ? last : "The line grows from here with every full retainer check.";
+        var (name, window) = WorthRanges[worthRange];
+        var time = window > TimeSpan.Zero && change.Time > window * 0.98 ? name : Ui.Span(change.Time);
+        var text = $"{(change.Gil >= 0 ? "+" : string.Empty)}{Ui.Short(change.Gil)} in {time}";
         // An hour says nothing about a day.
         if (change.Time >= TimeSpan.FromDays(1))
             text += $", about {Ui.Short((long)(change.Gil / change.Time.TotalDays))} a day";

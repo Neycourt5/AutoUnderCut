@@ -121,8 +121,9 @@ public sealed class WealthGraph
             times = Enumerable.Range(0, (int)(span.TotalDays / 28) + 2).Select(x => new DateTime(midnight.Year, midnight.Month, 1).AddMonths(x))
                 .Where(x => (x.Month - 1) % months == 0);
         }
+        var hour = culture.DateTimeFormat.ShortTimePattern.Contains('t') ? "h tt" : "t";
         return times.Select(x => (At: new DateTimeOffset(x, zone.GetUtcOffset(x)),
-                Text: x.TimeOfDay > TimeSpan.Zero ? x.ToString("t", culture) : x.ToString("d MMM", culture)))
+                Text: x.ToString(x.TimeOfDay > TimeSpan.Zero ? hour : "d MMM", culture)))
             .Where(x => x.At >= from && x.At <= to);
     }
 }
