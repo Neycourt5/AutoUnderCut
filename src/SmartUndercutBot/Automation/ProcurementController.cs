@@ -252,7 +252,7 @@ public sealed partial class ProcurementController : IDisposable
     /// Listings' worth of stock in the bags that can follow whatever sells. Slow goods are no
     /// part of it: they only ever follow their own one listing.
     /// </summary>
-    public int ResaleBagSlots => CollectBagStock().Where(x => !IsSteady(x.ItemId)).Sum(x => x.SaleSlots);
+    public int ResaleBagSlots => CollectBagStock().Where(x => !IsSteady(x.ItemId)).Sum(x => x.WholeListings);
     /// <summary>
     /// How many open sale slots the stock in the bags could fill now, as the bag lister would:
     /// every item up to its usual listings, and past them where a slot would stay empty.
@@ -268,7 +268,7 @@ public sealed partial class ProcurementController : IDisposable
         {
             var rule = config.ProcurementRules.FirstOrDefault(x => x.ItemId == stock.Key);
             var up = listed[stock.Key].Sum(x => x.SaleSlots);
-            var usual = Math.Min(stock.Sum(x => x.SaleSlots),
+            var usual = Math.Min(stock.Sum(x => x.WholeListings),
                 Math.Max(0, ResaleStockPolicy.UsualListings(rule, config.ProcurementEmergencyMaximumSlotsPerItem) - up));
             slots += usual;
             if (rule is null || !ResaleStockPolicy.FillsEmptySlots(rule) || stock.MaxBy(x => x.Quantity) is not { } most)
@@ -329,7 +329,7 @@ public sealed partial class ProcurementController : IDisposable
                 return bagCover;
             bagCoverAt = now;
             var bags = CollectBagStock();
-            return bagCover = (ListableSlots(bags), bags.Where(x => !IsSteady(x.ItemId)).Sum(x => x.SaleSlots));
+            return bagCover = (ListableSlots(bags), bags.Where(x => !IsSteady(x.ItemId)).Sum(x => x.WholeListings));
         }
     }
 
@@ -3336,8 +3336,10 @@ public sealed partial class ProcurementController : IDisposable
                         SpareStockDays, size, config.ProcurementEmergencyMaximumSlotsPerItem))));
             if (entry is not null && rule?.PreferredStock != true)
                 slots = Math.Max(slots, (int)Math.Min(entry.PendingQuantity, (long)entry.MaximumListingSlots - entry.ListingsCreated));
-            if (quantity > 0)
-                stock.Add(new(key.ItemId, key.IsHighQuality, quantity, slots));
+            if (quantity == 0)
+                continue;
+            var onlyWhole = rule?.Steady != true && ResaleStockPolicy.IsCuratedConsumable(rule?.ItemName ?? entry?.ItemName ?? string.Empty);
+            stock.Add(new(key.ItemId, key.IsHighQuality, quantity, slots) { WholeListings = onlyWhole ? (int)Math.Min(slots, quantity / size) : slots });
         }
         return stock;
     }
@@ -3379,7 +3381,7 @@ public sealed partial class ProcurementController : IDisposable
         var ready = ListableSlots(bags);
         if (free > ready)
             return free - ready;
-        var held = bags.Sum(x => x.SaleSlots);
+        var held = bags.Sum(x => x.WholeListings);
         if (configuration.Current.ContinueShoppingWhenStocked)
             return Math.Min(Math.Max(0, free + ComfortableStockTarget - held),
                 Math.Max(0, (int)market.FreeInventorySlots - configuration.Current.ProcurementInventoryReserve));

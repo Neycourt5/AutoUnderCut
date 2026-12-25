@@ -235,7 +235,11 @@ public sealed record StockExposure(
     bool IsHighQuality,
     uint Quantity,
     int SaleSlots,
-    PortfolioTier Tier = PortfolioTier.Opportunistic);
+    PortfolioTier Tier = PortfolioTier.Opportunistic)
+{
+    /// <summary>Listings it could fill a sale slot with now. Of food and potions only whole ones go up, so a few units left over are none.</summary>
+    public int WholeListings { get; init; } = SaleSlots;
+}
 
 public sealed record ProcurementMarketListing(
     uint ItemId,

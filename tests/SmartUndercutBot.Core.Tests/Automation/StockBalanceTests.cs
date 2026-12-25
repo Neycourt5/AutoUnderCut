@@ -136,6 +136,18 @@ public sealed class StockBalanceTests
         Assert.True(run.Controller.HasAmpleResaleStock);
     }
 
+    [Theory]
+    // Food goes up in whole listings only, here of fifty. A few units left over fill no slot.
+    [InlineData(30, 0)]
+    [InlineData(80, 1)]
+    [InlineData(100, 2)]
+    public void AFewUnitsOfAFoodThatAreLeftOverCoverNoOpenSlot(int spare, int listings)
+    {
+        using var run = December24(0m, potionDays: 0m);
+        run.Game.OtherGoods[(Popcorn, true)] = 100 + spare;
+        Assert.Equal((listings, listings), (run.Controller.ListableBagSlots, run.Controller.ResaleBagSlots));
+    }
+
     [Fact]
     public void ThePlayerIsToldHowMuchThereIsAndWhatMoreOfItTakes()
     {
