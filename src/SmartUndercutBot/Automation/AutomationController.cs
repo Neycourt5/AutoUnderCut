@@ -1018,46 +1018,40 @@ public sealed class AutomationController : IRetainerAutomation, IDisposable
     }
 
     /// <summary>
-    /// Whether another listing of this item fits under the per-item cap. Counted
-    /// across every retainer: the one open now from its live sell list, the others
-    /// from what their last visit recorded. Without the cap a deep position filled
-    /// 28 of 51 slots with one item, and everything else waited behind it.
+    /// Expected gil a day from putting this stack up now, or null when the item may not
+    /// be listed again. The most productive stack gets the next free slot.
+    ///
+    /// Listings are counted across every retainer: the one open now from its live sell list,
+    /// the others from what their last visit recorded. One item has a usual limit, because a
+    /// deep holding once filled 28 of 51 slots and everything else waited behind it. Only the
+    /// visit that brings all of the bags along may go past it, for slots that nothing else fills.
     /// </summary>
-    private bool MayListAnotherOf(uint itemId, string itemName)
+    private ListingWorth? WorthOfListing(ProcurementLedgerEntry entry, uint quantity)
     {
-        var cap = configuration.Current.ProcurementEmergencyMaximumSlotsPerItem;
+        var rule = configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == entry.ItemId);
+        var limit = ResaleStockPolicy.UsualListings(rule, configuration.Current.ProcurementEmergencyMaximumSlotsPerItem);
         var here = retainerListings.ReadCurrentListings();
         var activeId = retainerListings.ActiveRetainerId != 0
             ? retainerListings.ActiveRetainerId
             : here.FirstOrDefault()?.RetainerId ?? 0;
-        var listed = here.Count(x => x.ItemId == itemId) +
-                     portfolioListings.Values.Count(x => x.RetainerId != activeId && x.ItemId == itemId);
-        if (listed < cap)
-            return true;
-        if (listingCapNoted.Add(itemId))
-            log.Add(AutomationLogLevel.Information,
-                $"LISTING CAP {itemName}: {listed} listing(s) are on sale, the most one item may have is {cap}. The rest waits in the bags.");
-        return false;
-    }
-
-    /// <summary>
-    /// Expected gil a day from putting this stack up now, or null when the item may not
-    /// be listed again. The most productive stack gets the next free slot.
-    /// </summary>
-    private decimal? WorthOfListing(ProcurementLedgerEntry entry, uint quantity)
-    {
-        if (!MayListAnotherOf(entry.ItemId, entry.ItemName))
+        var elsewhere = portfolioListings.Values.Where(x => x.RetainerId != activeId && x.ItemId == entry.ItemId).ToArray();
+        var listings = here.Count(x => x.ItemId == entry.ItemId) + elsewhere.Length;
+        var pastLimit = listings >= limit;
+        if (pastLimit && !(fillOnlyRun && entry.FillsEmptySlots && listings < BagListingPolicy.MostListingsToFillSlots))
+        {
+            if (listingCapNoted.Add(entry.ItemId))
+                log.Add(AutomationLogLevel.Information,
+                    $"LISTING CAP {entry.ItemName}: {listings} listing(s) are on sale and {limit} is its usual limit. " +
+                    "More of it only goes up where a slot would stay empty.");
             return null;
-        var here = retainerListings.ReadCurrentListings();
-        var activeId = retainerListings.ActiveRetainerId;
-        var listed = here.Where(x => x.ItemId == entry.ItemId && x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity) +
-            portfolioListings.Values.Where(x => x.RetainerId != activeId && x.ItemId == entry.ItemId &&
-                x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity);
+        }
+        var units = here.Where(x => x.ItemId == entry.ItemId && x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity) +
+            elsewhere.Where(x => x.IsHighQuality == entry.IsHighQuality).Sum(x => (long)x.Quantity);
         // One piece of a slow line earns more than another listing of a busy one, and there is
         // never more than one of it up. The limit on how many such lines there are is kept when buying.
-        if (configuration.Current.ProcurementRules.Any(x => x.ItemId == entry.ItemId && x.Steady))
-            return listed == 0 ? decimal.MaxValue : null;
-        return SaleSlotPolicy.GilPerDay(entry.TargetSalePrice, quantity, (ulong)listed, entry.OwnUnitsPerDay);
+        if (rule?.Steady == true)
+            return units == 0 ? new(decimal.MaxValue) : null;
+        return new(SaleSlotPolicy.GilPerDay(entry.TargetSalePrice, quantity, (ulong)units, entry.OwnUnitsPerDay), pastLimit);
     }
 
     private void CapturePortfolioListings(IReadOnlyList<RetainerListing> listings)

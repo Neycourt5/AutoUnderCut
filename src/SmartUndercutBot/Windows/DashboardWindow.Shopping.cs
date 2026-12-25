@@ -205,7 +205,7 @@ public sealed partial class DashboardWindow
         if (IsDue(homePriceTable))
             homePriceTable.Fill(procurement.HomeReferencePrices.Select(x =>
             {
-                var perDay = SoldAtHomePerDay(x.ItemId, x.IsHighQuality);
+                var perDay = procurement.SoldAtHomePerDay(x.ItemId, x.IsHighQuality);
                 return new Cell[]
                 {
                     Ui.Item(x.ItemName, x.IsHighQuality), perDay == 0 ? Cell.Unknown() : new($"{perDay:N1}", perDay), new($"{x.Listings:N0}", x.Listings),

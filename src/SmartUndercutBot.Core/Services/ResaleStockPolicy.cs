@@ -141,6 +141,17 @@ public static class ResaleStockPolicy
     /// </summary>
     public static bool ListsLeftovers(ProcurementRule? rule) => rule is { LiquidateOnly: true } or { Steady: true };
 
+    /// <summary>How many listings of a line go up before those of any other are held back for it.</summary>
+    /// <param name="perItem">The most any one item usually gets.</param>
+    public static int UsualListings(ProcurementRule? rule, int perItem) =>
+        rule is { LiquidateOnly: true } or { Steady: true } ? Math.Min(rule.MaximumSaleSlots, perItem) : perItem;
+
+    /// <summary>
+    /// Whether more than the usual listings may go up where a slot would stay empty. Of a slow
+    /// line there is never more than its own: a second one only waits behind the first.
+    /// </summary>
+    public static bool FillsEmptySlots(ProcurementRule? rule) => rule?.Steady != true;
+
     public static uint BagReserve(ProcurementRule? rule, string name, uint consumableReserve) =>
         Math.Max(rule?.OwnUnits ?? 0, rule?.BagReserveQuantity ?? (IsCuratedConsumable(name) ? consumableReserve : 0));
 

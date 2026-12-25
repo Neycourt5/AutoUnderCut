@@ -8,7 +8,7 @@ namespace SmartUndercutBot;
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
-    public int Version { get; set; } = 49;
+    public int Version { get; set; } = 50;
     public bool AutomationEnabled { get; set; }
     public bool ProcessAllRetainers { get; set; } = true;
     public bool RepeatBellRuns { get; set; }
@@ -56,9 +56,18 @@ public sealed class Configuration : IPluginConfiguration
     // How much stock to hold, measured in days of each market's own observed sales.
     // This is what lets an exceptional high-volume line absorb real capital while
     // stopping a slow line from accumulating dead inventory, whatever its ROI.
-    public decimal ProcurementPreferredCoverageDays { get; set; } = 7m;
+    // This much is bought at the usual margin. It was a week, whatever the margin: every
+    // million of gil then went into more popcorn at a fifth of profit, four thousand of it.
+    public decimal ProcurementPreferredCoverageDays { get; set; } = 1.5m;
     public decimal ProcurementSecondaryCoverageDays { get; set; } = 1.5m;
     public decimal ProcurementOpportunisticCoverageDays { get; set; } = 0.5m;
+    /// <summary>
+    /// Points of margin on top of the usual one that buy one more day of stock. The more of
+    /// something is held, the better an offer has to be. 0: never more than the days above.
+    /// </summary>
+    public decimal ProcurementMarginPointsPerDay { get; set; } = 10m;
+    /// <summary>The most days of stock to hold, however good the offer.</summary>
+    public decimal ProcurementMaximumCoverageDays { get; set; } = InventoryCoveragePolicy.FirstLotMaximumDays;
     // Stacks rarely land exactly on target. Buying is only allowed while holdings are
     // below target and may overshoot by at most this much, so one stack can complete
     // a position but a second cannot pile on top of it.
@@ -188,6 +197,8 @@ public sealed class Configuration : IPluginConfiguration
     // a known bargain takes five to ten minutes, in which the retainers would have earned
     // a few thousand gil more.
     public uint TargetedTripMinimumProfit { get; set; } = 25_000;
+    /// <summary>What a trip has to earn while the bags can fill every sale slot by themselves.</summary>
+    public uint StockedTripMinimumProfit { get; set; } = 100_000;
     // When a circuit is due, only the worlds without a recent price report are read.
     // On, it goes back to reading all of them.
     public bool FullCircuitReadsEveryWorld { get; set; }
@@ -391,7 +402,9 @@ public sealed class Configuration : IPluginConfiguration
         BulkPreferredPurchases: ContinueShoppingWhenStocked,
         CaptureShare: ProcurementCaptureSharePercent / 100m,
         QuickSaleRoiPercent: ProcurementQuickSaleRoiPercent,
-        QuickSaleDays: ProcurementQuickSaleDays);
+        QuickSaleDays: ProcurementQuickSaleDays,
+        MarginPointsPerDay: ProcurementMarginPointsPerDay,
+        MaximumCoverageDays: ProcurementMaximumCoverageDays);
 
     [IgnoreDataMember]
     public PortfolioGates PortfolioGates
@@ -1002,7 +1015,15 @@ public sealed class Configuration : IPluginConfiguration
             }
             Version = 49;
         }
-        Version = Math.Max(Version, 49);
+        if (Version < 50)
+        {
+            // A week of every preferred line was bought at the usual margin. From now on that
+            // buys a day and a half, and more only at a better one. A number the player chose stays.
+            if (ProcurementPreferredCoverageDays == 7m)
+                ProcurementPreferredCoverageDays = 1.5m;
+            Version = 50;
+        }
+        Version = Math.Max(Version, 50);
         CrossRegionRetryHours = Math.Clamp(CrossRegionRetryHours, 1, 168);
         UnattendedRecoveryAttempts = Math.Clamp(UnattendedRecoveryAttempts, 1, 20);
         DismissedDiscoveries ??= [];
@@ -1010,6 +1031,8 @@ public sealed class Configuration : IPluginConfiguration
         ProcurementPreferredCoverageDays = Math.Clamp(ProcurementPreferredCoverageDays, 0.25m, 7m);
         ProcurementSecondaryCoverageDays = Math.Clamp(ProcurementSecondaryCoverageDays, 0.25m, 7m);
         ProcurementOpportunisticCoverageDays = Math.Clamp(ProcurementOpportunisticCoverageDays, 0.1m, 2m);
+        ProcurementMarginPointsPerDay = Math.Clamp(ProcurementMarginPointsPerDay, 0m, 1_000m);
+        ProcurementMaximumCoverageDays = Math.Clamp(ProcurementMaximumCoverageDays, 0.25m, 30m);
         ProcurementCoverageOvershootDays = Math.Clamp(ProcurementCoverageOvershootDays, 0m, 1m);
         ProcurementHighVolumeMinimumSalesPerDay = Math.Clamp(ProcurementHighVolumeMinimumSalesPerDay, 10m, 10_000m);
         ProcurementHighVolumeMinimumValuePerSlot = Math.Clamp(ProcurementHighVolumeMinimumValuePerSlot, 150_000u, 100_000_000u);
@@ -1060,6 +1083,7 @@ public sealed class Configuration : IPluginConfiguration
         TargetedTripMinutes = Math.Clamp(TargetedTripMinutes, 10, 240);
         FullCircuitIntervalHours = Math.Clamp(FullCircuitIntervalHours, 1, 168);
         TargetedTripMinimumProfit = Math.Min(TargetedTripMinimumProfit, 100_000_000u);
+        StockedTripMinimumProfit = Math.Min(StockedTripMinimumProfit, 100_000_000u);
         HomePriceMaxAgeMinutes = Math.Clamp(HomePriceMaxAgeMinutes, 5, 30);
         LiveWorldStockHuntMaximumItems = Math.Clamp(LiveWorldStockHuntMaximumItems, 1, 40);
         ProcurementBufferGilPercent = Math.Clamp(ProcurementBufferGilPercent, 0m, 100m);

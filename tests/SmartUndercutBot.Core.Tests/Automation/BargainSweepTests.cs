@@ -163,7 +163,7 @@ public sealed class BargainSweepTests
         };
         Complete(run);
         Assert.Contains(run.Log.Messages, x => x.StartsWith("SKIPPED WORLD Gilgamesh: none of its 3 planned purchase(s) can still be made. " +
-            "Popcorn: current demand coverage does not permit more stock."));
+            "Popcorn: ") && x.Contains("days of stock are held already"));
         Assert.DoesNotContain(run.Game.Bought, x => x.World == "Gilgamesh");
         // Seen once while comparing, and not again.
         Assert.Single(run.Game.Commands, x => x == "/li Gilgamesh");
@@ -285,8 +285,9 @@ public sealed class BargainSweepTests
         run.Config.Current.LiveWorldStockHuntEnabled = liveTour;
         run.Config.Current.ShoppingTripMinimumGil = 1_000_000;
         run.Config.Current.ShoppingTripMinimumFreeSaleSlots = 10;
-        run.Repricing.LastKnownFreeSaleSlots = 3;
-        run.Game.Inventory = 11 * 99; // one sale below the old 12-stack target
+        // Eleven stacks for thirteen slots: however much is waiting, some of them would stay empty.
+        run.Repricing.LastKnownFreeSaleSlots = 13;
+        run.Game.Inventory = 11 * 99;
         Assert.False(run.Controller.HoldingForResaleStock);
         Assert.False(run.Controller.HoldingForSaleSlots);
         Assert.Null(run.Controller.ShoppingWaitReason);
@@ -296,15 +297,16 @@ public sealed class BargainSweepTests
     }
 
     [Theory]
-    [InlineData(3, 7)]
+    [InlineData(3, 1.5)]
     [InlineData(2, 2)]
     [InlineData(5, 5)]
-    public void BulkCoverageMigrationPreservesCustomTargets(int oldDays, int expectedDays)
+    public void BulkCoverageMigrationPreservesCustomTargets(int oldDays, double expectedDays)
     {
         var config = new Configuration { Version = 43, ProcurementPreferredCoverageDays = oldDays,
             RepeatMinimumMinutes = 5, RepeatMaximumMinutes = 10 };
         config.Normalize();
-        Assert.Equal(expectedDays, config.ProcurementPreferredCoverageDays);
+        // The three days of old became seven, and those became one and a half in v50.
+        Assert.Equal((decimal)expectedDays, config.ProcurementPreferredCoverageDays);
         // Later migrations may follow; this one only has to have run. The v46 one
         // that follows moves retainer passes to two minutes apart.
         Assert.True(config.Version >= 44);
@@ -363,6 +365,8 @@ public sealed class BargainSweepTests
         var run = new Route(priority: true);
         var config = run.Config.Current;
         config.ContinueShoppingWhenStocked = true;
+        // A week of stock whatever the margin, so that nothing but the sweep is looked at.
+        (config.ProcurementPreferredCoverageDays, config.ProcurementMarginPointsPerDay) = (7m, 0m);
         config.ProcurementRules[0].PreferredStock = true;
         config.ProcurementRules[0].BagReserveQuantity = 0;
         run.Repricing.LastKnownFreeSaleSlots = 0;

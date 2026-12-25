@@ -104,10 +104,13 @@ public sealed partial class ProcurementController
         var config = configuration.Current;
         var now = timeProvider.GetUtcNow();
         var enough = Math.Clamp(config.TargetedTripMinimumWorlds, 1, Math.Max(1, config.TargetedTripMaximumWorlds));
+        // While the bags keep the shelves full by themselves, only a good trip is worth the time.
+        var stocked = !manual && HasAmpleResaleStock;
+        var minimum = stocked ? Math.Max(config.TargetedTripMinimumProfit, config.StockedTripMinimumProfit) : config.TargetedTripMinimumProfit;
         var forecast = ForecastTrip(rules, now, new(
             Math.Clamp(config.TargetedTripMaximumWorlds, 1, 20),
             Math.Max(1u, config.ProcurementMinimumProfitPerSaleSlot),
-            config.TargetedTripMinimumProfit, enough));
+            minimum, enough));
         var known = forecast.Worlds.Count();
         TripDecision Aim() => new(TripChoice.Targeted, forecast, [],
             $"{forecast.Stops.Count} world(s) hold stock worth about {forecast.ExpectedProfit:N0} gil of profit");
@@ -143,7 +146,7 @@ public sealed partial class ProcurementController
             : $"Worlds without recent prices are read again from {NextFullCircuitAllowedAt?.LocalDateTime:t}";
         return new(TripChoice.StayHome, forecast, [], (forecast.Stops.Count > 0
             ? $"the best trip known is worth about {forecast.ExpectedProfit:N0} gil, under the " +
-              $"{config.TargetedTripMinimumProfit:N0} gil a trip has to earn"
+              $"{minimum:N0} gil a trip has to earn{(stocked ? " while the bags can fill every sale slot" : string.Empty)}"
             : forecast.BestKnownProfit > 0
                 ? $"no single world holds more than about {forecast.BestKnownProfit:N0} gil of profit"
                 : "no remembered price on any world passes the buying rules") + $". {next}");

@@ -56,7 +56,15 @@ public sealed record ProcurementEconomicPolicy(
     // expected to clear, stock in front of it included, within QuickSaleDays. The usual
     // margins pay for the time a price can fall in; a lot gone by tonight needs less.
     decimal QuickSaleRoiPercent = 0m,
-    decimal QuickSaleDays = 1m)
+    decimal QuickSaleDays = 1m,
+    // Points of margin on top of the usual one that buy a line one more day of stock. The
+    // coverage days above are then what is held at the usual margin. Zero makes them the
+    // most that is ever held, whatever the offer.
+    decimal MarginPointsPerDay = 0m,
+    // However good the offer, no more days of stock than this. Food and potions have a limit
+    // of their own, because a new season can end their market on a known day.
+    decimal MaximumCoverageDays = InventoryCoveragePolicy.FirstLotMaximumDays,
+    decimal MaximumConsumableCoverageDays = decimal.MaxValue)
 {
     public static ProcurementEconomicPolicy Default { get; } = new();
 
@@ -128,6 +136,23 @@ public sealed record ProcurementEconomicPolicy(
         PortfolioTier.Steady => InventoryCoveragePolicy.FirstLotMaximumDays,
         _ => OpportunisticCoverageDays,
     };
+
+    /// <summary>
+    /// Days of stock a lot with this margin may be bought on top of. Stock past the usual days
+    /// waits behind all of that, while its price can fall and the gil cannot buy anything
+    /// better, so every further day has to be paid for with a better margin.
+    /// </summary>
+    /// <param name="usualPercent">The margin the line has to clear in any case.</param>
+    public decimal CoverageDaysFor(PortfolioTier tier, decimal marginPercent, decimal usualPercent)
+    {
+        var usual = CoverageDaysFor(tier);
+        // No days at all means that stock is not measured in days. And slow goods have a limit
+        // of their own, which is about how long a price can be trusted to hold.
+        if (MarginPointsPerDay <= 0 || usual <= 0 || tier == PortfolioTier.Steady)
+            return usual;
+        return Math.Clamp(usual + (marginPercent - usualPercent) / MarginPointsPerDay,
+            Math.Min(usual, 0.1m), Math.Max(usual, MaximumCoverageDays));
+    }
 
     /// <summary>Slow goods are never bought past their days: a lot too many takes weeks to clear.</summary>
     public decimal OvershootDaysFor(PortfolioTier tier) => tier == PortfolioTier.Steady ? 0m : CoverageOvershootDays;

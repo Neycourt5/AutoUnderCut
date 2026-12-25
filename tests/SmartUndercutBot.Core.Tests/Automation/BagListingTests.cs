@@ -13,16 +13,16 @@ public sealed class BagListingTests
     private const uint Popcorn = 49240, Dexterity = 49235, Dye = 900;
 
     [Fact]
-    public void OpenSlotsAreFilledWithWholeListingsUpToTheLimitOfTheItem()
+    public void OpenSlotsAreFilledWithWholeListings()
     {
         using var bell = new Bell();
         bell.Sell(Popcorn, "Caramel Popcorn", 2_017, perDay: 2_287, listing: 50);
         bell.PutInBags(Popcorn, 999);
         bell.Fill();
-        // Nine listings of fifty, and the hundred units kept back are among what stays.
-        Assert.Equal(9, bell.Up(Popcorn).Length);
+        // Nothing else wants the slots: seventeen listings of fifty, and the hundred units kept back are among what stays.
+        Assert.Equal(17, bell.Up(Popcorn).Length);
         Assert.All(bell.Up(Popcorn), x => Assert.Equal(50u, x.Quantity));
-        Assert.Equal(549u, bell.InBags(Popcorn));
+        Assert.Equal(149u, bell.InBags(Popcorn));
     }
 
     [Fact]

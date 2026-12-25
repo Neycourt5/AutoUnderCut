@@ -1,0 +1,181 @@
+using SmartUndercutBot.Automation;
+using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
+using SmartUndercutBot.Services;
+using Xunit;
+using Route = SmartUndercutBot.Core.Tests.Automation.ProcurementControllerTests.Route;
+
+namespace SmartUndercutBot.Core.Tests.Automation;
+
+/// <summary>
+/// 24 December 2026: four thousand popcorn in the bags with its nine listings up, one sale slot open, and every
+/// million of gil spent on more popcorn at a fifth of margin, while much better offers were turned down.
+/// </summary>
+public sealed class StockBalanceTests
+{
+    private const uint Popcorn = 49240;
+    private const uint Potion = 49237;
+    private const uint PopcornPrice = 2_017;
+    private const uint PotionPrice = 2_407;
+    private const decimal PopcornPerDay = 2_287m;
+    private const decimal PotionPerDay = 376m;
+
+    /// <summary>What one unit costs before the buyer tax at a margin, with no seller fee.</summary>
+    private static uint At(uint home, decimal margin) => (uint)((home - 1) / (1m + margin / 100m) / 1.05m);
+
+    [Theory]
+    // As the planner had it that afternoon, and with the largest share of the market it may believe in.
+    [InlineData(3.7, 50)]
+    [InlineData(2.4, 90)]
+    public void MoreOfADeepPileAtAThinMarginIsLeftOnTheBoard(double days, int share)
+    {
+        using var run = December24((decimal)days, share: share, offers:
+        [
+            new("Gilgamesh", Popcorn, At(PopcornPrice, 21), 99, 12),
+            new("Gilgamesh", Potion, At(PotionPrice, 134), 89, 1),
+        ]);
+        Complete(run);
+
+        Assert.Equal(("Gilgamesh", Potion, 89u), Assert.Single(run.Game.Bought));
+        Assert.True(run.Game.Gil > 1_100_000, $"{run.Game.Gil:N0} gil left");
+    }
+
+    [Fact]
+    public void AGreatOfferOfADeepPileIsStillTaken()
+    {
+        using var run = December24(3.7m, offers: [new("Gilgamesh", Popcorn, At(PopcornPrice, 80), 99, 3)]);
+        Complete(run);
+        Assert.Equal(3, run.Game.Bought.Count(x => x.Item == Popcorn));
+    }
+
+    [Fact]
+    public void ThinOffersOfADeepPileSendNobodyOut()
+    {
+        using var run = December24(3.7m, offers: [new("Gilgamesh", Popcorn, At(PopcornPrice, 21), 99, 12)]);
+        Schedule(run);
+        for (var i = 0; i < 2 * 60 * 6; i++) run.Tick(10);
+        Assert.DoesNotContain(run.Game.Commands, IsTravel);
+        Assert.Empty(run.Game.Bought);
+    }
+
+    [Fact]
+    public void EmptyShelvesAreFilledWithAllTheGilThereIs()
+    {
+        // A small wallet, twelve open slots and nothing in the bags: a fifth of margin is what fills them.
+        using var run = December24(0m, potionDays: 0m, gil: 1_200_000, open: 12,
+            offers: [new("Gilgamesh", Popcorn, At(PopcornPrice, 21), 99, 20)]);
+        Complete(run);
+        Assert.Equal(7, run.Game.Bought.Count(x => x.Item == Popcorn));
+    }
+
+    [Fact]
+    public void FullShelvesOfSlowGoodsDoNotKeepFourMillionAtHome()
+    {
+        // The state of September: sixty of sixty, all of it slow, and no food or potions left.
+        using var run = December24(0m, potionDays: 0m, gil: 4_000_000, open: 0,
+            offers: [new("Gilgamesh", Popcorn, At(PopcornPrice, 21), 99, 40)]);
+        Schedule(run);
+        for (var i = 0; i < 60 * 6 && run.Game.Bought.Count < 10; i++) run.Tick(10);
+        Assert.True(run.Game.Bought.Count >= 10, $"{run.Game.Bought.Count} lots bought");
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(13)]
+    public void StockThatWaitsInTheBagsCoversTheOpenSlots(int open)
+    {
+        using var run = December24(3.7m, open: open);
+        Assert.True(run.Controller.ListableBagSlots >= open, $"{run.Controller.ListableBagSlots} listings ready");
+        Assert.True(run.Controller.HasAmpleResaleStock);
+    }
+
+    private sealed record Offer(string World, uint Item, uint Price, uint Units, int Lots);
+
+    private static Route December24(decimal popcornDays, decimal potionDays = 7.3m, uint gil = 1_268_617, int open = 1,
+        int share = 50, Offer[]? offers = null)
+    {
+        var memory = new PriceMemory();
+        var run = new Route(priority: true, memory: memory);
+        var config = run.Config.Current;
+        // The player's own settings, as they were saved.
+        config.ContinueShoppingWhenStocked = config.TargetedTripsEnabled = true;
+        config.ShoppingTripMinimumGil = 1_000_000;
+        config.ShoppingTripMinimumFreeSaleSlots = 10;
+        config.ProcurementFastMoverRoiPercent = config.ProcurementAbsoluteMinimumRoiPercent = 20m;
+        config.ProcurementMinimumRoiPercent = config.ProcurementHighVolumeRoiPercent = config.ProcurementFillRoiPercent = 25m;
+        config.ProcurementLowValueRoiPercent = 35m;
+        config.ProcurementMinimumProfitPerSaleSlot = 25_000;
+        config.ProcurementEmergencyMaximumSlotsPerItem = 9;
+        config.ProcurementCaptureSharePercent = share;
+        config.ObservedMarketTaxPercent = 0m;
+        config.LastFullCircuitAt = run.Now;
+        config.FullCircuitIntervalHours = 24;
+        config.ProcurementRules.Clear();
+        config.ProcurementRules.Add(Line(Popcorn, "Caramel Popcorn", 50));
+        config.ProcurementRules.Add(Line(Potion, "Grade 4 Gemdraught of Intelligence", 99));
+
+        var held = new Dictionary<uint, long>
+        {
+            [Popcorn] = (long)(popcornDays * PopcornPerDay * share / 100m), [Potion] = (long)(potionDays * PotionPerDay * share / 100m),
+        };
+        var listed = new List<StockExposure>();
+        foreach (var (item, units) in held.Where(x => x.Value > 0))
+        {
+            var size = item == Popcorn ? 50u : 99u;
+            listed.Add(new(item, true, 9 * size, 9));
+            run.Game.OtherGoods[(item, true)] = (int)(units - 9 * size) + 100;
+        }
+        listed.Add(new(900, false, 1, 60 - open - listed.Sum(x => x.SaleSlots)));
+        run.Repricing.ListedStock = listed;
+        run.Repricing.LastKnownFreeSaleSlots = open;
+        run.Repricing.LastKnownSaleSlotCapacity = 60;
+
+        run.Game.AutomaticWorldArrival = run.Game.AutomaticPurchaseConfirmation = true;
+        run.Game.Gil = gil;
+        offers ??= [];
+        run.Game.LiveProvider = (world, item) => world == "Siren"
+            ? Enumerable.Range(0, 40).Select(i => new LivePurchaseListing(i, item, 500 + (ulong)i, 600 + (ulong)i,
+                item == Popcorn ? PopcornPrice : PotionPrice, 99, true, 0)).ToArray()
+            : offers.Where(x => x.World == world && x.Item == item).SelectMany(x => Enumerable.Range(0, x.Lots)
+                .Where(i => !run.Game.BoughtListingIds.Contains(Id(x, i)))
+                .Select(i => new LivePurchaseListing(i, item, Id(x, i), 40, x.Price, x.Units, true, x.Price * x.Units / 20))).ToArray();
+        run.Game.DemandMarkets = [Market(Popcorn, PopcornPrice, PopcornPerDay), Market(Potion, PotionPrice, PotionPerDay)];
+        foreach (var (item, price, perDay) in new[] { (Popcorn, PopcornPrice, PopcornPerDay), (Potion, PotionPrice, PotionPerDay) })
+            memory.RecordHome(new HomeMarketSnapshot(item, true, PriceSource.Universalis, run.Now, price, 40, 3_960, perDay, perDay / 60m,
+                price, 99, price, 200, (ulong)(perDay * 7m)));
+        foreach (var offer in offers)
+            memory.RecordWorld(new WorldPriceSnapshot(offer.World, offer.Item, true, PriceSource.Universalis, run.Now, offer.Lots,
+                (ulong)(offer.Lots * offer.Units), Enumerable.Range(0, offer.Lots)
+                    .Select(i => new RememberedListing(Id(offer, i), 40, offer.Price, offer.Units)).ToArray()));
+        return run;
+
+        static ulong Id(Offer offer, int i) => offer.Item * 1_000UL + (ulong)i;
+        ProcurementMarketItem Market(uint item, uint price, decimal perDay) => new(item, item == Popcorn ? "Caramel Popcorn"
+                : "Grade 4 Gemdraught of Intelligence", [new(item, 500, 600, "Siren", 2, price, 3_960, true)],
+            Enumerable.Range(1, 160).Select(i => new ProcurementSale(price, (uint)(perDay / 24m), true, run.Now.AddHours(-i))).ToArray(), HqSalesPerDay: perDay);
+    }
+
+    private static ProcurementRule Line(uint item, string name, int listing) => new()
+    {
+        ItemId = item, ItemName = name, TargetStackSize = 99, ListingStackSize = listing, MaximumSaleSlots = 8, MinimumWeeklyUnitsSold = 20,
+        AllowHighQuality = true, RequireHighQuality = true, PreferredStock = true, HuntOnTour = true, AlwaysScout = true, Consumable = true,
+    };
+
+    private static void Schedule(Route run)
+    {
+        run.Config.Current.EnableStockAutomation();
+        run.Config.Current.ShoppingTripMinimumGil = 1_000_000;
+        run.Config.Current.LastFullCircuitAt = run.Now;
+    }
+
+    private static void Complete(Route run)
+    {
+        run.Controller.RunNow();
+        for (var i = 0; i < 3000 && run.Controller.IsActive; i++) run.Tick(2);
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+    }
+
+    private static bool IsTravel(string command) =>
+        command.StartsWith("/li ") && !command.StartsWith("/li tp ") && command != "/li mb";
+}

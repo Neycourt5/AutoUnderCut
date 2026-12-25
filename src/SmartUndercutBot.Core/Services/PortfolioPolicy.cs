@@ -79,6 +79,21 @@ public static class PortfolioPolicy
         return rule.Steady ? Math.Min(bar, Math.Max(policy.StandardRoiPercent, policy.AbsoluteMinimumRoiPercent)) : bar;
     }
 
+    /// <summary>Days of stock of its line this lot may be bought on top of, at the margin it has.</summary>
+    public static decimal CoverageDaysFor(ProcurementEconomicPolicy policy, ProcurementRule rule, ProcurementOrder order) =>
+        CoverageDaysFor(policy, rule, order, order.NetRoiPercent);
+
+    /// <param name="marginPercent">The margin at the price that is really asked, where that is known better.</param>
+    public static decimal CoverageDaysFor(ProcurementEconomicPolicy policy, ProcurementRule rule, ProcurementOrder order, decimal marginPercent)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        ArgumentNullException.ThrowIfNull(rule);
+        ArgumentNullException.ThrowIfNull(order);
+        var days = policy.CoverageDaysFor(order.Tier, marginPercent,
+            UsualRoiPercent(policy, rule, order.SalesPerDay, order.TargetSalePrice, order.Quantity));
+        return rule.Consumable || rule.PreferredStock ? Math.Min(days, policy.MaximumConsumableCoverageDays) : days;
+    }
+
     /// <summary>
     /// The bar for one lot: <paramref name="usual"/>, or the lower one the player allowed
     /// for stock that is expected to be sold again within a day.

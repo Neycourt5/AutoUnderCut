@@ -435,7 +435,7 @@ public sealed class RetainerAutomationTests
         run.Bot.StartNow();
         for (var i = 0; i < 100 && run.Game.ListingCapAnswers.Count == 0; i++)
             run.Tick();
-        // Nine of sixty slots is the most one item may hold.
+        // Nine of sixty slots is the most one item gets, unless a visit for that fills slots nothing else can.
         Assert.Equal(allowed, run.Game.ListingCapAnswers.First());
     }
 
@@ -839,8 +839,8 @@ public sealed class RetainerAutomationTests
         // Both sell 99 a day. Item 10 has two days of sales listed ahead of a third stack.
         var another = run.Game.WorthOfListing!(Queued(10, 1_000, 99m), 99);
         var first = run.Game.WorthOfListing!(Queued(20, 500, 99m), 99);
-        Assert.Equal(33_000m, another);
-        Assert.Equal(49_500m, first);
+        Assert.Equal(new(33_000m), another);
+        Assert.Equal(new(49_500m), first);
     }
 
     [Fact]
@@ -855,7 +855,7 @@ public sealed class RetainerAutomationTests
         run.CompletePass();
         ProcurementLedgerEntry Queued(uint item) => new(item, $"Mount {item}", 1, 0, 1_000, 1, false, OwnUnitsPerDay: 1m);
         Assert.Null(run.Game.WorthOfListing!(Queued(10), 1));
-        Assert.Equal(decimal.MaxValue, run.Game.WorthOfListing!(Queued(20), 1));
+        Assert.Equal(new(decimal.MaxValue), run.Game.WorthOfListing!(Queued(20), 1));
     }
 
     [Fact]
@@ -1279,9 +1279,9 @@ public sealed class RetainerAutomationTests
         // An item queued for listing: each attempt records whether the cap allowed it.
         public uint QueuedListingItem;
         public List<bool> ListingCapAnswers = [];
-        public Func<ProcurementLedgerEntry, uint, decimal?>? WorthOfListing;
+        public Func<ProcurementLedgerEntry, uint, ListingWorth?>? WorthOfListing;
         public override bool TryAutoListPurchase(
-            ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, decimal?>? worthOfListing, out PendingAutoListing? pending)
+            ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, ListingWorth?>? worthOfListing, out PendingAutoListing? pending)
         {
             WorthOfListing = worthOfListing;
             if (QueuedListingItem != 0 && worthOfListing is not null)
@@ -1303,7 +1303,7 @@ public sealed class RetainerAutomationTests
         public Dictionary<uint, string> ItemNames = [];
         public override IReadOnlyList<BagListingCandidate> ReadBagListingCandidates() => Bags
             .Select(x => new BagListingCandidate(x.Type, x.Slot, x.ItemId, ItemNames[x.ItemId], x.Quantity, x.IsHighQuality, 999)).ToArray();
-        private bool ListFromBags(ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, decimal?>? worthOfListing, out PendingAutoListing? pending)
+        private bool ListFromBags(ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, ListingWorth?>? worthOfListing, out PendingAutoListing? pending)
         {
             pending = null;
             var taken = ReadCurrentListings().Select(x => x.Slot).ToHashSet();

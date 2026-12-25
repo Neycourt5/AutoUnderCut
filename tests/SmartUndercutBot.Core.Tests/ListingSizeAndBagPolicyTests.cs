@@ -148,15 +148,63 @@ public sealed class ListingSizeAndBagPolicyTests
     {
         BagLine[] bags = [Line(1, 150, 60), Line(2, 30, 60, perDay: 500m), Line(3, 30, 60)];
 
-        // Six slots: two full listings of the first line, three kept free, one to spare.
+        // Three slots: two full listings of the first line, and one to spare.
         // It goes to the leftover that sells fastest.
-        var some = BagListingPolicy.Choose(bags, 6).ToDictionary(x => x.Line.ItemId);
+        var some = BagListingPolicy.Choose(bags, 3).ToDictionary(x => x.Line.ItemId);
         Assert.Equal((2, 120u, 30u), (some[1].Listings, some[1].Units, some[1].Rest));
         Assert.Equal((1, 30u, 0u), (some[2].Listings, some[2].Units, some[2].Rest));
         Assert.Equal((0, 0u, 30u), (some[3].Listings, some[3].Units, some[3].Rest));
 
-        var none = BagListingPolicy.Choose(bags, 4).ToDictionary(x => x.Line.ItemId);
+        var none = BagListingPolicy.Choose(bags, 2).ToDictionary(x => x.Line.ItemId);
         Assert.Equal((0, 30u), (none[2].Listings, none[2].Rest));
+        // No slot is left empty while anything can fill it.
+        Assert.Equal(5, BagListingPolicy.Choose(bags, 60).Sum(x => x.Listings));
+    }
+
+    [Fact]
+    public void MoreThanItsUsualListingsOnlyGoUpWhereASlotWouldStayEmpty()
+    {
+        // Popcorn has its nine listings and thousands of units left, and a dye waits for its slot.
+        BagLine[] bags =
+        [
+            Line(1, 4_159, 50, slotsLeft: 0, price: 2_017, perDay: 1_143m, fullOnly: true, stacks: [999, 999, 999, 999, 263]) with
+                { ListingsUp = 9, UnitsListed = 597, MayPassLimit = true },
+            Line(2, 1, 1, price: 60_000, perDay: 0.5m),
+        ];
+        var one = BagListingPolicy.Choose(bags, 1).ToDictionary(x => x.Line.ItemId);
+        Assert.Equal((0, 0), (one[1].Listings, one[1].PastLimit));
+        Assert.Equal(1, one[2].Listings);
+
+        var four = BagListingPolicy.Choose(bags, 4).ToDictionary(x => x.Line.ItemId);
+        Assert.Equal((3, 3, 150u), (four[1].Listings, four[1].PastLimit, four[1].Units));
+
+        // Never more than twenty of one item, however many slots stand empty.
+        Assert.Equal(11, BagListingPolicy.Choose(bags, 50).Single(x => x.Line.ItemId == 1).Listings);
+        // And none of a line that does not do it.
+        bags[0] = bags[0] with { MayPassLimit = false };
+        Assert.Equal(0, BagListingPolicy.Choose(bags, 50).Single(x => x.Line.ItemId == 1).Listings);
+    }
+
+    [Fact]
+    public void ASlotIsNotFilledWithWhatWouldStayUpForWeeks()
+    {
+        // Nine listings of 99 are up. At 65 a day that is nearly fourteen days; at 100 there is room for five more.
+        Assert.Equal(0, BagListingPolicy.FillersFor(9, 891, 2_000, 99, 65m));
+        Assert.Equal(5, BagListingPolicy.FillersFor(9, 891, 2_000, 99, 100m));
+        // Whole listings only, and none when nobody is known to buy it.
+        Assert.Equal(1, BagListingPolicy.FillersFor(9, 891, 197, 99, 200m));
+        Assert.Equal(0, BagListingPolicy.FillersFor(9, 891, 2_000, 99, 0m));
+    }
+
+    [Fact]
+    public void EmptySlotsGoToWhateverBringsInMostADay()
+    {
+        BagLine Full(uint id, uint price, decimal perDay, ulong up) => Line(id, 900, 99, slotsLeft: 0, price: price, perDay: perDay) with
+            { ListingsUp = 9, UnitsListed = up, MayPassLimit = true };
+        // The slower good is worth more a listing until enough of it is up.
+        var chosen = BagListingPolicy.Choose([Full(1, 2_000, 1_000m, 891), Full(2, 2_400, 900m, 891)], 4).ToDictionary(x => x.Line.ItemId);
+        Assert.Equal(4, chosen[1].Listings + chosen[2].Listings);
+        Assert.True(chosen[1].Listings >= 1 && chosen[2].Listings >= 1);
     }
 
     [Fact]
@@ -172,13 +220,14 @@ public sealed class ListingSizeAndBagPolicyTests
     public void TheRestOfASteadyLotFollowsAsSoonAsItsListingIsGone()
     {
         // Thirty were bought for listings of twenty. Nothing new is bought before all of them are gone.
-        BagListings Choose(ProcurementRule rule, int slotsLeft) => Assert.Single(BagListingPolicy.Choose(
-            [Line(1, 10, 20, slotsLeft: slotsLeft, sellOff: ResaleStockPolicy.ListsLeftovers(rule))], freeSlots: 1));
+        BagListings Choose(ProcurementRule rule, int slotsLeft, int freeSlots = 0) => Assert.Single(BagListingPolicy.Choose(
+            [Line(1, 10, 20, slotsLeft: slotsLeft, sellOff: ResaleStockPolicy.ListsLeftovers(rule))], freeSlots));
 
         Assert.Equal((0, 0u), (Choose(new() { ItemId = 1, Steady = true }, 0) is var waiting ? waiting.Listings : -1, waiting.Units));
         Assert.Equal((1, 10u), (Choose(new() { ItemId = 1, Steady = true }, 1) is var follows ? follows.Listings : -1, follows.Units));
-        // Any other line waits for more of it to come.
+        // Any other line waits for more of it to come, unless a slot would stay empty meanwhile.
         Assert.Equal((0, 0u), (Choose(new() { ItemId = 1 }, 1) is var ordinary ? ordinary.Listings : -1, ordinary.Units));
+        Assert.Equal(1, Choose(new() { ItemId = 1 }, 1, freeSlots: 1).Listings);
         Assert.False(ResaleStockPolicy.ListsLeftovers(null));
     }
 

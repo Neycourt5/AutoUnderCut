@@ -61,12 +61,23 @@ public sealed partial class ProcurementController
     {
         if (RuledOut(order, owned) is { } reason)
             return reason;
-        var policy = Economics;
-        var units = (ulong)owned.Where(x => x.ItemId == order.ItemId && x.IsHighQuality == order.IsHighQuality)
-            .Sum(x => (long)x.Quantity);
-        return InventoryCoveragePolicy.CanAdd(units, 1, order.SalesPerDay, order.CaptureShare,
-            policy.CoverageDaysFor(order.Tier), policy.OvershootDaysFor(order.Tier))
-            ? null : "current demand coverage does not permit more stock.";
+        return HasRoomFor(order, 1, order.NetRoiPercent,
+            (ulong)owned.Where(x => x.ItemId == order.ItemId && x.IsHighQuality == order.IsHighQuality).Sum(x => (long)x.Quantity));
+    }
+
+    /// <summary>
+    /// Why no more of a line is bought at this margin, or null. How much of it may be held
+    /// depends on how good the offer is, so what counts here is the price that is really asked.
+    /// </summary>
+    private string? HasRoomFor(ProcurementOrder order, uint units, decimal marginPercent, ulong held)
+    {
+        var policy = PolicyFor(order);
+        // An order whose rule is gone is turned down by the other checks.
+        var days = RuleFor(order) is { } rule ? PortfolioPolicy.CoverageDaysFor(policy, rule, order, marginPercent) : policy.CoverageDaysFor(order.Tier);
+        return InventoryCoveragePolicy.CanAdd(held, units, order.SalesPerDay, order.CaptureShare, days, policy.OvershootDaysFor(order.Tier))
+            ? null
+            : $"{InventoryCoveragePolicy.CoverageDays(held, order.OwnSalesPerDay):0.#} days of stock are held already, and at a margin of " +
+              $"{marginPercent:0}% no more than {days:0.#} are bought.";
     }
 
     /// <summary>

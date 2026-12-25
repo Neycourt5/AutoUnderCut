@@ -254,16 +254,33 @@ public sealed partial class ProcurementController : IDisposable
     /// </summary>
     public int ResaleBagSlots => CollectBagStock().Where(x => !IsSteady(x.ItemId)).Sum(x => x.SaleSlots);
     /// <summary>
-    /// Bag stock that could fill an open sale slot now. An item already on its most
-    /// listings cannot, however much of it waits in the bags.
+    /// How many open sale slots the stock in the bags could fill now, as the bag lister would:
+    /// every item up to its usual listings, and past them where a slot would stay empty.
     /// </summary>
     public int ListableBagSlots => ListableSlots(CollectBagStock());
 
     private int ListableSlots(IEnumerable<StockExposure> bags)
     {
-        var listed = repricing.ListedStock.GroupBy(x => x.ItemId).ToDictionary(x => x.Key, x => x.Sum(y => y.SaleSlots));
-        return bags.GroupBy(x => x.ItemId).Sum(x => Math.Min(x.Sum(y => y.SaleSlots), Math.Max(0,
-            (IsSteady(x.Key) ? 1 : configuration.Current.ProcurementEmergencyMaximumSlotsPerItem) - listed.GetValueOrDefault(x.Key))));
+        var config = configuration.Current;
+        var listed = repricing.ListedStock.ToLookup(x => x.ItemId);
+        var slots = 0;
+        foreach (var stock in bags.GroupBy(x => x.ItemId))
+        {
+            var rule = config.ProcurementRules.FirstOrDefault(x => x.ItemId == stock.Key);
+            var up = listed[stock.Key].Sum(x => x.SaleSlots);
+            var usual = Math.Min(stock.Sum(x => x.SaleSlots),
+                Math.Max(0, ResaleStockPolicy.UsualListings(rule, config.ProcurementEmergencyMaximumSlotsPerItem) - up));
+            slots += usual;
+            if (rule is null || !ResaleStockPolicy.FillsEmptySlots(rule) || stock.MaxBy(x => x.Quantity) is not { } most)
+                continue;
+            var size = ListingUnits(rule, most.ItemId, most.IsHighQuality, rule.ItemName, KnownUnitPrice(most.ItemId, most.IsHighQuality));
+            var taken = (ulong)usual * (ulong)size;
+            slots += BagListingPolicy.FillersFor(up + usual,
+                listed[stock.Key].Where(x => x.IsHighQuality == most.IsHighQuality).Aggregate(taken, (sum, x) => sum + x.Quantity),
+                most.Quantity > taken ? most.Quantity - taken : 0, size,
+                SoldAtHomePerDay(most.ItemId, most.IsHighQuality) * CaptureShareFor(most.ItemId, most.IsHighQuality));
+        }
+        return slots;
     }
 
     private bool IsSteady(uint itemId) => configuration.Current.ProcurementRules.Any(x => x.Steady && x.ItemId == itemId);
@@ -283,10 +300,35 @@ public sealed partial class ProcurementController : IDisposable
     private int PreferredStackSize(uint itemId) => Math.Max(1,
         configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == itemId)?.TargetStackSize ?? 99);
 
+    /// <summary>
+    /// Whether the bags can fill every open sale slot and have enough left for the next sales.
+    /// Shopping then only looks for better offers than usual, and less often. That a slot is
+    /// open says nothing by itself: one stayed open for days beside four thousand popcorn that
+    /// had its nine listings, and every million of gil went into more of it.
+    /// </summary>
     public bool HasAmpleResaleStock => configuration.Current.ContinueShoppingWhenStocked &&
-        repricing.LastKnownFreeSaleSlots is not null &&
-        FreeSaleSlots == 0 && PreferredRestockSlots == 0 &&
-        ResaleBagSlots >= Math.Max(1, (ComfortableStockTarget + 1) / 2);
+        repricing.LastKnownFreeSaleSlots is not null && BagCover is var (fillable, waiting) &&
+        fillable >= Math.Min(FreeSaleSlots, TargetSaleSlots) && waiting >= Math.Max(1, (ComfortableStockTarget + 1) / 2);
+
+    private (int Fillable, int Waiting) bagCover;
+    private DateTimeOffset bagCoverAt = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// <see cref="ListableBagSlots"/> and <see cref="ResaleBagSlots"/>, counted at most every two
+    /// seconds: the scheduler and the window ask on every frame.
+    /// </summary>
+    private (int Fillable, int Waiting) BagCover
+    {
+        get
+        {
+            var now = timeProvider.GetUtcNow();
+            if (now - bagCoverAt < TimeSpan.FromSeconds(2))
+                return bagCover;
+            bagCoverAt = now;
+            var bags = CollectBagStock();
+            return bagCover = (ListableSlots(bags), bags.Where(x => !IsSteady(x.ItemId)).Sum(x => x.SaleSlots));
+        }
+    }
 
     public int StockedDealHuntIntervalMinutes => Math.Max(60, configuration.Current.ProcurementIntervalMinutes * 6);
     private DateTimeOffset NextStockedDealHunt => lastDealHuntAt.AddMinutes(StockedDealHuntIntervalMinutes);
@@ -1896,14 +1938,12 @@ public sealed partial class ProcurementController : IDisposable
         }
         var ownedUnits = (ulong)CollectOwnedStock().Where(x => x.ItemId == live.ItemId &&
             x.IsHighQuality == live.IsHighQuality).Sum(x => (long)x.Quantity);
-        var economics = Economics;
-        if (!InventoryCoveragePolicy.CanAdd(ownedUnits, live.Quantity, currentOrder.SalesPerDay,
-                currentOrder.CaptureShare, economics.CoverageDaysFor(currentOrder.Tier), economics.OvershootDaysFor(currentOrder.Tier)))
+        var expectedNetProceeds = (decimal)configuration.Current.Fees.NetProceeds(currentOrder.TargetSalePrice, live.Quantity);
+        if (HasRoomFor(currentOrder, live.Quantity, FeeModel.NetRoiPercent((ulong)expectedNetProceeds, totalCost), ownedUnits) is { } full)
         {
-            SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: current demand coverage does not permit more stock.");
+            SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: {full}");
             return;
         }
-        var expectedNetProceeds = (decimal)configuration.Current.Fees.NetProceeds(currentOrder.TargetSalePrice, live.Quantity);
         if (expectedNetProceeds < totalCost * (1m + RequiredPurchaseRoi(currentOrder) / 100m) ||
             expectedNetProceeds - totalCost < (decimal)configuration.Current.ProcurementMinimumProfitPerUnit * live.Quantity)
         {
@@ -2075,11 +2115,15 @@ public sealed partial class ProcurementController : IDisposable
         // Listed in the size its buyers take, not the size it was bought in.
         var stackSize = buyRule is null ? 99
             : ListingUnits(buyRule, actual.ItemId, actual.IsHighQuality, buyRule.ItemName, actual.TargetSalePrice);
+        // Up to the amount to keep, what was in the bags before stays the player's.
+        var before = bought.UnitsBefore - (ledger.TryGetPending(bought.ItemId, bought.IsHighQuality, out var waiting) ? waiting!.PendingQuantity : 0L);
         ledger.RecordPurchase(actual, stackSize, buyRule is { Steady: true }
-            ? Math.Max(0, buyRule.MaximumSaleSlots - repricing.ListedStock.Where(x => x.ItemId == bought.ItemId).Sum(x => x.SaleSlots)) : null);
+            ? Math.Max(0, buyRule.MaximumSaleSlots - repricing.ListedStock.Where(x => x.ItemId == bought.ItemId).Sum(x => x.SaleSlots)) : null,
+            (uint)Math.Clamp(before, 0L, ResaleStockPolicy.BagReserve(buyRule, bought.ItemName, (uint)config.BagListingReservePerItem)));
         unresolvedPurchasesSinceConfirmed = 0;
         // Owned stock just changed, so the next cap check must not use the cache.
         portfolioSummary = null;
+        bagCoverAt = DateTimeOffset.MinValue;
         configuration.Save();
         tradeLedger?.Purchased(bought, actual.ExpectedProfit, ExpectedDaysToSell(bought), bought.TripId);
         return actual;
@@ -2405,22 +2449,11 @@ public sealed partial class ProcurementController : IDisposable
     /// </summary>
     private decimal RequiredPurchaseRoi(ProcurementOrder order)
     {
-        var config = configuration.Current;
-        var rule = config.ProcurementRules.FirstOrDefault(x => x.ItemId == order.ItemId);
-        // A fill order was planned under the relaxed bar, so it has to be re-checked
-        // under that same bar. Re-deriving it at the full bar here would reject at
-        // the board exactly what the planner just approved.
-        var policy = order.IsFillOrder
-            ? Economics.RelaxedTo(config.ProcurementFillRoiPercent)
-            : Economics;
-        // The planner's own measure, so a lot cannot land in a different margin band here
-        // than it did during planning.
         // The bar the order was planned against is kept as a floor, so a plan built
         // before the settings changed can never buy under a laxer rule than the one
         // now in force.
-        var usual = rule is null
-            ? PortfolioPolicy.RequiredRoiPercent(policy, false, order.SalesPerDay, (ulong)order.TargetSalePrice * Math.Max(1, order.Quantity))
-            : PortfolioPolicy.UsualRoiPercent(policy, rule, order.SalesPerDay, order.TargetSalePrice, order.Quantity);
+        var policy = PolicyFor(order);
+        var usual = UsualRoiPercent(policy, order);
         // The thinner margin for quick sales is judged on what is held now, not on what was
         // held when the trip was planned.
         if (policy.QuickSaleRoiPercent > 0)
@@ -2429,6 +2462,23 @@ public sealed partial class ProcurementController : IDisposable
                     .Sum(x => (long)x.Quantity), order.Quantity, order.OwnSalesPerDay));
         return Math.Max(order.RequiredRoiPercent, usual);
     }
+
+    /// <summary>
+    /// The policy an order is checked under. A fill order was planned under the relaxed bar,
+    /// so it is checked under that same bar: the full one would reject at the board exactly
+    /// what the planner just approved.
+    /// </summary>
+    private ProcurementEconomicPolicy PolicyFor(ProcurementOrder order) => order.IsFillOrder
+        ? Economics.RelaxedTo(configuration.Current.ProcurementFillRoiPercent) : Economics;
+
+    /// <summary>
+    /// The planner's own measure, so a lot cannot land in a different margin band here than
+    /// it did during planning.
+    /// </summary>
+    private decimal UsualRoiPercent(ProcurementEconomicPolicy policy, ProcurementOrder order) =>
+        configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == order.ItemId) is { } rule
+            ? PortfolioPolicy.UsualRoiPercent(policy, rule, order.SalesPerDay, order.TargetSalePrice, order.Quantity)
+            : PortfolioPolicy.RequiredRoiPercent(policy, false, order.SalesPerDay, (ulong)order.TargetSalePrice * Math.Max(1, order.Quantity));
 
     private bool RetryListingRequest(string itemName)
     {
@@ -3272,8 +3322,7 @@ public sealed partial class ProcurementController : IDisposable
                     Math.Max(rule.MaximumSaleSlots, InventoryCoveragePolicy.DemandJustifiedSlots(
                         HomeSalesPerDay(key.ItemId, key.IsHighQuality) *
                         Economics.CaptureShareFor(key.ItemId, key.IsHighQuality),
-                        config.ProcurementPreferredCoverageDays,
-                        size, config.ProcurementEmergencyMaximumSlotsPerItem))));
+                        SpareStockDays, size, config.ProcurementEmergencyMaximumSlotsPerItem))));
             if (entry is not null && rule?.PreferredStock != true)
                 slots = Math.Max(slots, (int)Math.Min(entry.PendingQuantity, (long)entry.MaximumListingSlots - entry.ListingsCreated));
             if (quantity > 0)
@@ -3281,6 +3330,9 @@ public sealed partial class ProcurementController : IDisposable
         }
         return stock;
     }
+
+    // A pile that lasts longer than a week is not that much spare stock.
+    private const decimal SpareStockDays = 7m;
 
     // Every capacity decision - planning, the pre-purchase guard, and the
     // scheduler's "capacity changed" trigger - must agree on this number.

@@ -1,5 +1,6 @@
 using System.Numerics;
 using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
 using SmartUndercutBot.Services;
 
 namespace FFXIVClientStructs.FFXIV.Client.Game
@@ -46,7 +47,7 @@ namespace SmartUndercutBot.Core.Tests.Automation
         public virtual void CancelBankDialog() { }
         public virtual Vector3? GetPlayerPosition() => Vector3.Zero;
         public virtual bool TryAutoListPurchase(
-            ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, decimal?>? worthOfListing, out PendingAutoListing? pending)
+            ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, ListingWorth?>? worthOfListing, out PendingAutoListing? pending)
         { pending = null; return false; }
         public virtual bool VerifyAutoListing(PendingAutoListing pending) => throw new NotSupportedException();
         public virtual bool TryReadListing(short slot, out RetainerListing? listing) => throw new NotSupportedException();

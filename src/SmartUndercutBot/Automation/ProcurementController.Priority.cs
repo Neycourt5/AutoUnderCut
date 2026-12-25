@@ -48,6 +48,10 @@ public sealed partial class ProcurementController
     public decimal HomeSalesPerDay(uint itemId, bool highQuality) => SalesVelocityPolicy.DailyUnits(
         priorityDemand.FirstOrDefault(m => m.ItemId == itemId), highQuality, timeProvider.GetUtcNow());
 
+    /// <summary>Units the home market buys in a day, from the last trip or else from the last market scan.</summary>
+    public decimal SoldAtHomePerDay(uint itemId, bool highQuality) => HomeSalesPerDay(itemId, highQuality) is > 0 and var live
+        ? live : priceMemory?.Invoke()?.LatestHome(itemId, highQuality, timeProvider.GetUtcNow(), TimeSpan.FromDays(2))?.UnitsPerDay ?? 0m;
+
     private decimal RuleSalesPerDay(ProcurementRule rule) => new[] { false, true }
         .Where(q => ResaleStockPolicy.BuyableQuality(rule, q, configuration.Current.BuyHighQualityOnly))
         .Select(q => HomeSalesPerDay(rule.ItemId, q)).DefaultIfEmpty().Max();

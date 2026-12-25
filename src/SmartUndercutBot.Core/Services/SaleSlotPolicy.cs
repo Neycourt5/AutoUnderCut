@@ -1,5 +1,13 @@
 namespace SmartUndercutBot.Core.Services;
 
+/// <summary>What a stack is worth to the next free sale slot.</summary>
+/// <param name="OnlyFills">It has its usual listings already, so it comes after every stack that has not.</param>
+public readonly record struct ListingWorth(decimal GilPerDay, bool OnlyFills = false) : IComparable<ListingWorth>
+{
+    public int CompareTo(ListingWorth other) =>
+        OnlyFills == other.OnlyFills ? GilPerDay.CompareTo(other.GilPerDay) : OnlyFills ? -1 : 1;
+}
+
 /// <summary>Which stack in the bags deserves the next free sale slot.</summary>
 public static class SaleSlotPolicy
 {

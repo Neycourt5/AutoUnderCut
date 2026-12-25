@@ -304,11 +304,11 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     {
         var tier = rule.Steady ? PortfolioTier.Steady : PortfolioPolicy.ClassifyCandidate(rule.PreferredStock, candidate.SalesPerDay,
             candidate.ResaleValuePerSaleSlot, candidate.ExpectedProfitPerSaleSlot, context.Gates, context.Policy);
-        var tiered = candidate with
+        var tiered = candidate with { Tier = tier };
+        tiered = tiered with
         {
-            Tier = tier,
             TargetUnits = InventoryCoveragePolicy.TargetUnits(
-                candidate.OwnSalesPerDay, context.Policy.CoverageDaysFor(tier)),
+                candidate.OwnSalesPerDay, PortfolioPolicy.CoverageDaysFor(context.Policy, rule, tiered)),
         };
         // Core stock is held to the profit floor too: a twenty-unit lot of popcorn
         // is the same wasted purchase as a twenty-unit lot of anything else.
@@ -535,7 +535,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                                     lot.Order.SalesPerDay <= 0
                                         ? "no reliable sales velocity to size a position against"
                                         : $"demand coverage reached ({InventoryCoveragePolicy.CoverageDays(market.Held, lot.OwnSalesPerDay):N1}d held, " +
-                                          $"{lot.CoverageDays:N1}d target)"));
+                                          $"{lot.CoverageDays:N1}d target{(policy.MarginPointsPerDay > 0 ? " at its margin" : string.Empty)})"));
                             continue;
                         }
                     }
@@ -826,9 +826,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         public readonly PortfolioTier Tier = order.Tier;
         public readonly ulong Cost = order.CapitalAtRisk;
         public readonly decimal OwnSalesPerDay = order.OwnSalesPerDay;
-        public readonly decimal CoverageDays = policy.CoverageDaysFor(order.Tier);
+        public readonly decimal CoverageDays = PortfolioPolicy.CoverageDaysFor(policy, rule, order);
         public readonly CoverageRoom Room = InventoryCoveragePolicy.RoomFor(order.SalesPerDay, order.CaptureShare,
-            policy.CoverageDaysFor(order.Tier), policy.OvershootDaysFor(order.Tier));
+            PortfolioPolicy.CoverageDaysFor(policy, rule, order), policy.OvershootDaysFor(order.Tier));
         public readonly int MaximumSlots = EffectiveMaximumSlots(policy, rule, order);
         private readonly decimal weight = policy.ScoreWeightFor(order.Tier);
         private readonly int listingSize = ResaleStockPolicy.ListingQuantity(rule, rule.ItemName, order.TargetSalePrice);
@@ -947,7 +947,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         if (policy.UsesBulkStockTarget(rule.PreferredStock, candidate.SalesPerDay,
                 (ulong)candidate.TargetSalePrice * (uint)Math.Max(1, rule.TargetStackSize)))
             return int.MaxValue;
-        var days = policy.CoverageDaysFor(candidate.Tier);
+        var days = PortfolioPolicy.CoverageDaysFor(policy, rule, candidate);
         if (days <= 0)
             return rule.MaximumSaleSlots;
         var demandSlots = InventoryCoveragePolicy.DemandJustifiedSlots(

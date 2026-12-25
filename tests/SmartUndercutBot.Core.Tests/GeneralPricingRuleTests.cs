@@ -100,7 +100,7 @@ public sealed class GeneralPricingRuleTests
 
         config.Normalize();
 
-        Assert.Equal(49, config.Version);
+        Assert.Equal(new Configuration().Version, config.Version);
         Assert.True(config.PerItemRules[Potion].FollowsGeneralRule);
         Assert.False(config.PerItemRules[Dye].FollowsGeneralRule);
         config.GlobalRule.UndercutAmount = 7;

@@ -585,7 +585,7 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
     }
 
     public bool TryAutoListPurchase(
-        ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, decimal?>? worthOfListing, out PendingAutoListing? pending)
+        ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, ListingWorth?>? worthOfListing, out PendingAutoListing? pending)
     {
         pending = null;
         var manager = InventoryManager.Instance();

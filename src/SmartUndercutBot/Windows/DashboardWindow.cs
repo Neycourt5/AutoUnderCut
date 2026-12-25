@@ -267,7 +267,7 @@ public sealed partial class DashboardWindow : Window
         var stock = StockOverview.Build(
             procurement.HeldTradeStock() ?? new Dictionary<(uint, bool), HeldStock>(),
             books.Positions(), automation.KnownListings, automation.KnownBagStock, books.Listings,
-            (item, quality) => SoldAtHomePerDay(item, quality) * procurement.CaptureShareFor(item, quality), now);
+            (item, quality) => procurement.SoldAtHomePerDay(item, quality) * procurement.CaptureShareFor(item, quality), now);
         var week = books.Totals(now, 7);
         var fees = SellerCities.Advise(books.RetainersInUse(now), CityFees(), week.Revenue);
         var (used, slots) = automation.SaleSlots;
@@ -280,10 +280,6 @@ public sealed partial class DashboardWindow : Window
             stock, StockOverview.Place(portfolio.PlayerGil, portfolio.RetainerGil, stock), portfolio, fees, Notices(books, fees, stock),
             used, slots, ready, CurrentActivity(retainers, trip), retainers, BagText(ready, used < slots), trip, LastTripText(books), RoomText());
     }
-
-    /// <summary>Units the home market buys in a day, from the last trip or else the last market scan.</summary>
-    private decimal SoldAtHomePerDay(uint itemId, bool highQuality) => procurement.HomeSalesPerDay(itemId, highQuality) is > 0 and var live
-        ? live : priceMemory.Memory.LatestHome(itemId, highQuality, now, TimeSpan.FromDays(2))?.UnitsPerDay ?? 0;
 
     /// <summary>What each city charges this week: what a vocate quoted, or else what Universalis reports.</summary>
     private IReadOnlyDictionary<uint, decimal> CityFees()

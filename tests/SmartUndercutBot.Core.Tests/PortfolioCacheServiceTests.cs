@@ -136,8 +136,12 @@ public sealed class PortfolioCacheServiceTests : IDisposable
         }
         Assert.Equal(500u, Read(PrimaryPath)!.PlayerGil);
         clock.Now += PortfolioCacheService.SaveInterval;
-        service.Update();
-        Until(() => Read(PrimaryPath)?.PlayerGil == 560);
+        // It asks on every frame: while the first save still runs, the next one waits.
+        Until(() =>
+        {
+            service.Update();
+            return Read(PrimaryPath)?.PlayerGil == 560;
+        });
 
         service.Observe(Snapshot(600));
         service.Flush();

@@ -1,6 +1,7 @@
 using System.Numerics;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using SmartUndercutBot.Core.Models;
+using SmartUndercutBot.Core.Services;
 
 namespace SmartUndercutBot.Services;
 
@@ -74,7 +75,7 @@ public interface IRetainerListingService
     // Puts the queued stack worth most to a sale slot into the next free one.
     // worthOfListing answers null for an item that already fills its share of the retainers.
     bool TryAutoListPurchase(
-        ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, decimal?>? worthOfListing, out PendingAutoListing? pending);
+        ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, ListingWorth?>? worthOfListing, out PendingAutoListing? pending);
     IReadOnlyList<BagListingCandidate> ReadBagListingCandidates();
     bool TryListBagItem(
         BagListingCandidate candidate,

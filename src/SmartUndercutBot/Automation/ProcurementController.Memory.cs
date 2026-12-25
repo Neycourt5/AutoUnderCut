@@ -33,11 +33,14 @@ public sealed partial class ProcurementController
         get
         {
             var policy = configuration.Current.EconomicPolicy;
+            var (ends, now) = (configuration.Current.ConsumableSeasonEnds, timeProvider.GetUtcNow());
             return policy with
             {
                 MeasuredCaptureShares = MeasuredCaptureShares(),
-                PreferredCoverageDays = ConsumableSeasonPolicy.CoverageDays(
-                    policy.PreferredCoverageDays, configuration.Current.ConsumableSeasonEnds, timeProvider.GetUtcNow()),
+                PreferredCoverageDays = ConsumableSeasonPolicy.CoverageDays(policy.PreferredCoverageDays, ends, now),
+                // A great offer may be stocked for longer, but not past the day nobody wants it any more.
+                MaximumConsumableCoverageDays = ConsumableSeasonPolicy.CoverageDays(
+                    Math.Max(policy.PreferredCoverageDays, policy.MaximumCoverageDays), ends, now),
             };
         }
     }

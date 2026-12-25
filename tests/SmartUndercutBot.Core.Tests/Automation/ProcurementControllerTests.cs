@@ -236,7 +236,7 @@ public sealed class ProcurementControllerTests
             _ => [],
         };
         Assert.Equal(3_995_000u, run.Controller.ShoppingBudget);
-        Assert.Equal(12, run.Controller.PreferredRestockSlots);
+        Assert.False(run.Controller.HasAmpleResaleStock);
         Assert.False(run.Controller.HoldingForSaleSlots);
         Assert.Null(run.Controller.ShoppingWaitReason);
         run.Tick();
@@ -263,7 +263,6 @@ public sealed class ProcurementControllerTests
         run.Repricing.ListedStock = [new(999, false, 60, 60)];
         run.Game.Inventory = 12 * 99;
         run.Game.Gil = 4_000_000;
-        Assert.Equal(0, run.Controller.PreferredRestockSlots);
         Assert.False(run.Controller.HoldingForSaleSlots);
         Assert.True(run.Controller.HoldingForResaleStock);
         run.Tick(601);
@@ -406,14 +405,14 @@ public sealed class ProcurementControllerTests
     [Fact]
     public void RestockingStopsOnceDemandCoverageIsSatisfied()
     {
-        // Same market, but the shelves are already full: 6,000 units against about
-        // 1,414 a day is over four days of cover, past the target and its overshoot
-        // allowance. Nothing more is bought however good the listing looks.
+        // Same market, but the shelves are already full: 15,000 units against about
+        // 1,414 a day is more than the ten days any offer is stocked for. Nothing
+        // more is bought however good the listing looks.
         using var run = new Route();
         run.Config.Current.EnableStockAutomation();
         run.Config.Current.ContinueShoppingWhenStocked = true;
         run.Repricing.LastKnownFreeSaleSlots = 0;
-        run.Repricing.ListedStock = [new(1, true, 6_000, 10)];
+        run.Repricing.ListedStock = [new(1, true, 15_000, 10)];
         run.Game.Gil = 10_000_000;
         run.Game.WeeklySalesQuantity = 9_900;
         run.Game.ExtraBuyListings = 10;

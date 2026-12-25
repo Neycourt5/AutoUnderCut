@@ -52,17 +52,19 @@ public sealed class ProcurementSafetyTests
     }
 
     [Fact]
-    public void PendingPurchasesReserveCapacityAndCannotBeReplacedByBagQueue()
+    public void PendingPurchasesReserveCapacityUntilTheBagQueueTakesThemOver()
     {
         var ledger = new ProcurementLedger();
-        ledger.RecordPurchase(new(1, "Item", 1, 1, "Siren", 1, 100, 100, true, 200, 150, 1000, 2), 99);
+        ledger.RecordPurchase(new(1, "Item", 1, 1, "Siren", 1, 100, 100, true, 200, 150, 1000, 2), 99, reserveQuantity: 40);
         Assert.Equal(2, ledger.PendingSaleSlots);
-        ledger.QueueExistingStock(1, "Item", 999, 300, 99, true, 100);
-        var entry = Assert.Single(ledger.Snapshot());
-        Assert.False(entry.IsBagStock);
-        Assert.Equal(100u, entry.PendingQuantity);
+        Assert.Equal(40u, Assert.Single(ledger.Snapshot()).ReserveQuantity);
         ledger.MarkListed(1, true, 99);
         Assert.Equal(1, ledger.PendingSaleSlots);
+        // The bags hold the rest of it beside more of the same: one queue, one price.
+        ledger.QueueExistingStock(1, "Item", 899, 300, 99, true, 100);
+        var entry = Assert.Single(ledger.Snapshot());
+        Assert.True(entry.IsBagStock);
+        Assert.Equal((899u, 300u, 100u), (entry.PendingQuantity, entry.TargetSalePrice, entry.ReserveQuantity));
         ledger.MarkListed(1, true, uint.MaxValue);
         Assert.Equal(0, ledger.PendingSaleSlots);
     }

@@ -28,12 +28,19 @@ public sealed class ShoppingCadenceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void FullShelvesAndBackupStockStillDepartWhenTheSlowerHuntIsDue(bool live)
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    // Three slots that the bags fill at the next check are no reason to leave at once either.
+    [InlineData(false, 3)]
+    public void FullShelvesAndBackupStockStillDepartWhenTheSlowerHuntIsDue(bool live, int open)
     {
         using var run = StockedRoute();
         run.Config.Current.LiveWorldStockHuntEnabled = live;
+        if (open > 0)
+        {
+            run.Repricing.LastKnownFreeSaleSlots = open;
+            run.Repricing.ListedStock = [new(1, true, 5 * 99, 5), new(999, false, 100, 55 - open)];
+        }
         var due = run.Controller.Status.NextAutomaticScan;
         Assert.True(run.Controller.HoldingForResaleStock);
         run.Tick(3599);
@@ -74,16 +81,18 @@ public sealed class ShoppingCadenceTests
         Assert.Equal(1, run.Game.Scans);
     }
 
-    [Fact]
-    public void MissingPreferredReplacementsLiftTheCooldownDespiteCheapFullShelves()
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    public void TooLittleToFollowTheNextSalesLiftsTheCooldownDespiteFullShelves(int stacks, bool leaves)
     {
+        // Half of the twelve replacements that sixty slots should have waiting.
         using var run = StockedRoute();
         run.Repricing.ListedStock = [new(999, false, 60, 60)];
-        run.Game.Inventory = 11 * 99;
-        Assert.Equal(1, run.Controller.PreferredRestockSlots);
-        Assert.False(run.Controller.HoldingForResaleStock);
+        run.Game.Inventory = stacks * 99;
+        Assert.Equal(!leaves, run.Controller.HoldingForResaleStock);
         run.Tick();
-        Assert.Equal(1, run.Game.Scans);
+        Assert.Equal(leaves ? 1 : 0, run.Game.Scans);
     }
 
     [Fact]

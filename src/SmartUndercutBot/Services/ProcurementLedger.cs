@@ -17,7 +17,9 @@ public sealed record ProcurementLedgerEntry(
     int MaximumListingSlots = int.MaxValue,
     int ListingsCreated = 0,
     // Units a day our own listings are expected to sell; zero when nothing is known.
-    decimal OwnUnitsPerDay = 0m)
+    decimal OwnUnitsPerDay = 0m,
+    // More than the item's usual listings may go up, into slots nothing else can fill.
+    bool FillsEmptySlots = false)
 {
     public uint PendingQuantity => ListingsCreated < MaximumListingSlots && PurchasedQuantity > ListedQuantity
         ? PurchasedQuantity - ListedQuantity : 0;
@@ -46,7 +48,8 @@ public sealed class ProcurementLedger
     }
 
     /// <param name="openListings">How many more listings of it may go up now; the rest waits in the bags. Null for no limit.</param>
-    public void RecordPurchase(ProcurementOrder order, int targetStackSize, int? openListings = null)
+    /// <param name="reserveQuantity">Units the player keeps in the bags. Bought ones do not go up out of them.</param>
+    public void RecordPurchase(ProcurementOrder order, int targetStackSize, int? openListings = null, uint reserveQuantity = 0)
     {
         lock (sync)
         {
@@ -64,17 +67,22 @@ public sealed class ProcurementLedger
                     TargetStackSize = targetStackSize,
                     MaximumListingSlots = (int)Math.Min(int.MaxValue, (long)existing.MaximumListingSlots + requiredSlots),
                     OwnUnitsPerDay = order.OwnSalesPerDay,
+                    ReserveQuantity = reserveQuantity,
                 };
             }
             else
             {
                 entries[key] = new(
                     order.ItemId, order.ItemName, order.Quantity, 0, order.TargetSalePrice, targetStackSize,
-                    order.IsHighQuality, MaximumListingSlots: requiredSlots, OwnUnitsPerDay: order.OwnSalesPerDay);
+                    order.IsHighQuality, ReserveQuantity: reserveQuantity, MaximumListingSlots: requiredSlots, OwnUnitsPerDay: order.OwnSalesPerDay);
             }
         }
     }
 
+    /// <summary>
+    /// Queue what the bags hold of an item. Purchases of it that still wait are part of that, so
+    /// this takes the place of their entry: one price, and one amount kept back.
+    /// </summary>
     public void QueueExistingStock(
         uint itemId,
         string itemName,
@@ -85,14 +93,11 @@ public sealed class ProcurementLedger
         uint reserveQuantity,
         bool requireFullStacks = true,
         int? maximumListingSlots = null,
-        decimal ownUnitsPerDay = 0m)
+        decimal ownUnitsPerDay = 0m,
+        bool fillsEmptySlots = false)
     {
         lock (sync)
-        {
-            var key = (itemId, isHighQuality);
-            if (entries.TryGetValue(key, out var existing) && !existing.IsBagStock && existing.PendingQuantity > 0)
-                return;
-            entries[key] = new(
+            entries[(itemId, isHighQuality)] = new(
                 itemId,
                 itemName,
                 quantity,
@@ -104,8 +109,8 @@ public sealed class ProcurementLedger
                 reserveQuantity,
                 true,
                 maximumListingSlots ?? (int)(((long)quantity + Math.Max(1, targetStackSize) - 1) / Math.Max(1, targetStackSize)),
-                OwnUnitsPerDay: ownUnitsPerDay);
-        }
+                OwnUnitsPerDay: ownUnitsPerDay,
+                FillsEmptySlots: fillsEmptySlots);
     }
 
     public void ClearBagStockQueue()
