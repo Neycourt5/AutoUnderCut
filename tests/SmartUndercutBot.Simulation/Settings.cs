@@ -43,11 +43,50 @@ internal sealed record Settings
     public decimal SteadyPercent { get; init; } = Decisions.SteadyPercent;
     /// <summary>Kept in the bags of each pinned food and potion.</summary>
     public uint KeptBack { get; init; }
+    /// <summary>Lines that are never bought, by a part of their name and with commas between. What is held of them is still sold.</summary>
+    public string NotBought { get; init; } = string.Empty;
+
+    // ---- what the version after 1.0.0.83 does differently; the values here are those of 1.0.0.83 ----
+
+    /// <summary>Points of margin on top of the usual one that buy another day of stock; zero holds CoverageDays of it at any margin.</summary>
+    public decimal MarginPointsPerDay { get; init; }
+    /// <summary>There is enough stock when the bags can fill every open slot, instead of when no slot is open and three quarters are pinned lines.</summary>
+    public bool EnoughFillsOpenSlots { get; init; }
+    /// <summary>Minutes between two trips while there is enough stock.</summary>
+    public double MinutesBetweenStockedTrips { get; init; } = 60;
+    /// <summary>What a trip must promise while there is enough stock, where that is more than usual.</summary>
+    public uint StockedTripProfit { get; init; }
+    /// <summary>The most listings of one item where a slot would stay empty; zero never goes past MostListingsPerItem.</summary>
+    public int MostListingsToFillSlots { get; init; }
+    /// <summary>Open slots that are not filled with less than a whole listing.</summary>
+    public int SlotsKeptForWholeListings { get; init; } = 3;
+    /// <summary>The margin from which a lot of other than pinned lines may take all the gil, not only their part of it; zero for none.</summary>
+    public decimal GoodDealRoiPercent { get; init; }
+    /// <summary>Those lines get all the gil only when nothing in the bags can fill the open slots, instead of when they cannot themselves.</summary>
+    public bool PinnedStockFillsSlots { get; init; }
+
+    /// <summary>The settings above and the days of stock, as one name: "Rules=old" is 1.0.0.83, "Rules=new" the version after it.</summary>
+    private Settings Ruled(string name) => name switch
+    {
+        "old" => this with
+        {
+            CoverageDays = 7m, MarginPointsPerDay = 0, EnoughFillsOpenSlots = false, StockedTripProfit = 0,
+            MostListingsToFillSlots = 0, SlotsKeptForWholeListings = 3, GoodDealRoiPercent = 0, PinnedStockFillsSlots = false,
+        },
+        "new" => this with
+        {
+            CoverageDays = 1.5m, MarginPointsPerDay = 10, EnoughFillsOpenSlots = true, StockedTripProfit = 100_000,
+            MostListingsToFillSlots = 20, SlotsKeptForWholeListings = 0, GoodDealRoiPercent = 45, PinnedStockFillsSlots = true,
+        },
+        _ => throw new ArgumentException($"There are old and new rules, but no '{name}'."),
+    };
 
     /// <summary>One "name=value" change, for sweeps from the command line.</summary>
     public Settings With(string change)
     {
         var parts = change.Split('=', 2);
+        if (parts[0].Equals("Rules", StringComparison.OrdinalIgnoreCase))
+            return Ruled(parts[1]);
         var property = typeof(Settings).GetProperty(parts[0], System.Reflection.BindingFlags.IgnoreCase |
             System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance) ??
             throw new ArgumentException($"No setting is called '{parts[0]}'.");

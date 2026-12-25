@@ -6,10 +6,11 @@ namespace SmartUndercutBot.Simulation;
 /// <summary>
 /// The choices the plugin's controllers make, on top of the Core library they share: which
 /// limits a plan gets, whether to leave and where to, and what goes into a free slot. The
-/// controllers themselves need the game, so their rules are repeated here. Parts marked
-/// V77 repeat that release's and are only used when built against its Core.
+/// controllers themselves need the game, so their rules are repeated here, and in Rules.cs those
+/// that are likely to change. Parts marked V77 repeat that release's and are only used when
+/// built against its Core.
 /// </summary>
-internal sealed class Decisions
+internal sealed partial class Decisions
 {
 #if V77
     public const string Version = "1.0.0.77";
@@ -32,6 +33,7 @@ internal sealed class Decisions
     private readonly Trader trader;
     private readonly ProcurementPlannerService planner = new();
     private readonly ProcurementRule[] rules;
+    private readonly bool[] notBought;
     private readonly Dictionary<uint, int> lineOf;
     private readonly List<int> bagOrder = [];
 
@@ -39,9 +41,11 @@ internal sealed class Decisions
     {
         this.trader = trader;
         rules = trader.World.Lines.Select(RuleFor).ToArray();
+        notBought = LeftOut(trader.World.Lines, trader.Settings.NotBought);
         lineOf = rules.Select((x, i) => (x.ItemId, i)).ToDictionary(x => x.ItemId, x => x.i);
 #if !V77
         judged = new SteadyGood?[rules.Length];
+        sizedRules = new ProcurementRule?[rules.Length];
         dealtIn = trader.World.Lines.Select(x => !x.Slow).ToArray();
 #endif
         bagOrder.AddRange(Enumerable.Range(0, rules.Length));
@@ -66,7 +70,7 @@ internal sealed class Decisions
 #if V77
         FeeModel.Default;
 #else
-        World.Now < World.Start + 24 * 60 ? FeeModel.Default : new(World.Scenario.SellerFeePercent);
+        World.Now < World.Start + 24 * 60 && !World.Scenario.FeeKnown ? FeeModel.Default : new(World.Scenario.SellerFeePercent);
 #endif
 
     private static ProcurementRule RuleFor(LineSpec line)
@@ -98,24 +102,34 @@ internal sealed class Decisions
         return rule;
     }
 
+    /// <summary>Which lines a comparison does without, to see how much of a result hangs on them.</summary>
+    private static bool[] LeftOut(IReadOnlyList<LineSpec> lines, string names)
+    {
+        var parts = names.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.FirstOrDefault(x => !lines.Any(y => y.Name.Contains(x, StringComparison.OrdinalIgnoreCase))) is { } unknown)
+            throw new ArgumentException($"No line is called '{unknown}'.");
+        return lines.Select(x => parts.Any(y => x.Name.Contains(y, StringComparison.OrdinalIgnoreCase))).ToArray();
+    }
+
     // ---- slow goods --------------------------------------------------------------
 
 #if V77
     private static bool IsSlow(int line) => false;
-    private static bool MayBuy(int line) => true;
+    private bool MayBuy(int line) => !notBought[line];
     public void LookForSlowGoods() { }
     public double HoursBeforeALoss(int line) => Settings.StuckHours;
 #else
     private const int MostSlowLines = 60;
     private readonly SteadyGood?[] judged;
+    private readonly ProcurementRule?[] sizedRules;
     private readonly bool[] dealtIn;
     private double lastJudged = double.NegativeInfinity;
     private double lastOffers = double.NegativeInfinity;
 
     private bool IsSlow(int line) => rules[line].Steady;
 
-    private bool MayBuy(int line) => !rules[line].Steady || dealtIn[line] && !rules[line].LiquidateOnly &&
-        rules[line].PlanPriceAt is { } at && Moment(World.Now) - at < SteadyGoodsPolicy.GoodFor;
+    private bool MayBuy(int line) => !notBought[line] && (!rules[line].Steady || dealtIn[line] && !rules[line].LiquidateOnly &&
+        rules[line].PlanPriceAt is { } at && Moment(World.Now) - at < SteadyGoodsPolicy.GoodFor);
 
     public double HoursBeforeALoss(int line) => IsSlow(line) ? Math.Max(Settings.StuckHours, SteadyGoodsPolicy.HoursBeforeALoss) : Settings.StuckHours;
 
@@ -152,6 +166,7 @@ internal sealed class Decisions
         {
             dealtIn[i] = wanted.Contains(i) || dealtIn[i] && trader.Positions[i].Units > 0;
             rules[i].LiquidateOnly = dealtIn[i] && judged[i] is null;
+            sizedRules[i] = null;
             if (!dealtIn[i] || judged[i] is not { } good)
                 continue;
             rules[i].PlanPrice = good.Market.PlanPrice;
@@ -204,45 +219,57 @@ internal sealed class Decisions
     private bool HasHomeDemand(int line) =>
         MayBuy(line) && Latest(line)?.WeekSales.TakeLast(SalesAskedFor).Sum(x => (long)x.Units) >= rules[line].MinimumWeeklyUnitsSold;
 
+    private (double At, long Changes, ProcurementEconomicPolicy Policy)? economics;
+
     private ProcurementEconomicPolicy Economics
     {
         get
         {
-            var shares = new Dictionary<(uint, bool), decimal>();
-            var assumed = Settings.AssumedSharePercent / 100m;
-            for (var i = 0; i < rules.Length; i++)
-            {
-                if (Latest(i) is not { } home || !MayBuy(i) && trader.Positions[i].Units == 0)
-                    continue;
-                var own = trader.OwnSales[i];
-#if V77
-                var measured = CaptureShareEstimator.Measure(own.Select(x => new RetainerSale(Moment(x.At), rules[i].ItemId, World.Lines[i].HighQuality,
-                        x.Units, (ulong)x.Price * x.Units, 1)).ToArray(), [new(Moment(World.Start), Moment(World.Now))],
-                    rules[i].ItemId, World.Lines[i].HighQuality, home.UnitsPerDay, Moment(World.Now)) ?? assumed;
-#else
-                var size = ListingUnits(i, KnownPrice(i));
-                var expected = ListingSizePolicy.ExpectedShare(rules[i], Purchases(home), size, assumed);
-                var days = (decimal)(trader.ListedMinutes[i] / (24 * 60));
-                var measured = CaptureShareEstimator.Estimate(new(own.Count, own.Aggregate(0UL, (sum, x) => sum + x.Units), days, days),
-                    home.UnitsPerDay, (uint)size, expected) ?? expected;
-#endif
-                if (measured != assumed)
-                    shares[(rules[i].ItemId, World.Lines[i].HighQuality)] = measured;
-            }
-            return new(Settings.CoverageDays, Settings.SecondaryCoverageDays, 0.5m, 1m, 10m, 150_000,
-                Settings.FoodRoiPercent, Settings.RoiPercent, Settings.RoiPercent, Settings.LowValueRoiPercent, Settings.FoodRoiPercent,
-                EmergencyMaximumSlotsPerItem: Settings.MostListingsPerItem, AnchorAbsorptionDays: 0.5m, BulkPreferredPurchases: true,
-                CaptureShare: assumed, MeasuredCaptureShares: shares
-#if !V77
-                , QuickSaleRoiPercent: Settings.QuickSaleRoiPercent, QuickSaleDays: Settings.QuickSaleDays
-#endif
-                );
+            if (economics is not { } known || known.At != World.Now || known.Changes != trader.Changes)
+                economics = known = (World.Now, trader.Changes, WorkOutEconomics());
+            return known.Policy;
         }
     }
 
+    private ProcurementEconomicPolicy WorkOutEconomics()
+    {
+        var shares = new Dictionary<(uint, bool), decimal>();
+        var assumed = Settings.AssumedSharePercent / 100m;
+        for (var i = 0; i < rules.Length; i++)
+        {
+            if (Latest(i) is not { } home || !MayBuy(i) && trader.Positions[i].Units == 0)
+                continue;
+            var own = trader.OwnSales[i];
+#if V77
+            var measured = CaptureShareEstimator.Measure(own.Select(x => new RetainerSale(Moment(x.At), rules[i].ItemId, World.Lines[i].HighQuality,
+                    x.Units, (ulong)x.Price * x.Units, 1)).ToArray(), [new(Moment(World.Start), Moment(World.Now))],
+                rules[i].ItemId, World.Lines[i].HighQuality, home.UnitsPerDay, Moment(World.Now)) ?? assumed;
+#else
+            var size = ListingUnits(i, KnownPrice(i));
+            var expected = ListingSizePolicy.ExpectedShare(rules[i], Purchases(home), size, assumed);
+            var before = trader.SoldBefore[i];
+            var days = (decimal)(trader.ListedMinutes[i] / (24 * 60) + (before?.Days ?? 0));
+            var measured = CaptureShareEstimator.Estimate(new(own.Count + (before?.Sales ?? 0),
+                    own.Aggregate((ulong)(before?.Units ?? 0), (sum, x) => sum + x.Units), days, days),
+                home.UnitsPerDay, (uint)size, expected) ?? expected;
+#endif
+            if (measured != assumed)
+                shares[(rules[i].ItemId, World.Lines[i].HighQuality)] = measured;
+        }
+        return WithLaterRules(new(Settings.CoverageDays, Settings.SecondaryCoverageDays, 0.5m, 1m, 10m, 150_000,
+            Settings.FoodRoiPercent, Settings.RoiPercent, Settings.RoiPercent, Settings.LowValueRoiPercent, Settings.FoodRoiPercent,
+            EmergencyMaximumSlotsPerItem: Settings.MostListingsPerItem, AnchorAbsorptionDays: 0.5m, BulkPreferredPurchases: true,
+            CaptureShare: assumed, MeasuredCaptureShares: shares
 #if !V77
-    private static PurchaseSize[] Purchases(HomeReading home) =>
-        ListingSizePolicy.CountSizes(home.WeekSales.TakeLast(SalesAskedFor).Select(x => x.Units));
+            , QuickSaleRoiPercent: Settings.QuickSaleRoiPercent, QuickSaleDays: Settings.QuickSaleDays
+#endif
+            ));
+    }
+
+#if !V77
+    private static PurchaseSize[] Purchases(HomeReading home) => home.Sizes;
+
+    private (double At, long Changes, uint Value)? listingValue;
 
     private uint ListingValue
     {
@@ -250,10 +277,14 @@ internal sealed class Decisions
         {
             if (Settings.ListingValue > 0)
                 return Settings.ListingValue;
+            if (listingValue is { } known && known.At == World.Now && known.Changes == trader.Changes)
+                return known.Value;
             var value = 0m;
             for (var i = 0; i < rules.Length; i++)
-                value += (decimal)KnownPrice(i) * trader.Positions[i].Units;
-            return ListingSizePolicy.TargetValue(value, Settings.SaleSlots);
+                if (trader.Positions[i].Units > 0)
+                    value += (decimal)KnownPrice(i) * (trader.Positions[i].Units - trader.Positions[i].InBags + Spare(i));
+            listingValue = (World.Now, trader.Changes, ListingSizePolicy.TargetValue(value, Settings.SaleSlots));
+            return listingValue.Value.Value;
         }
     }
 
@@ -270,6 +301,18 @@ internal sealed class Decisions
         var kept = rules[line].PreferredStock ? Settings.KeptBack : 0;
         return trader.Positions[line].InBags > kept ? trader.Positions[line].InBags - kept : 0;
     }
+
+    /// <summary>Days until everything owned of a line is sold, as the planner reckons it.</summary>
+    public double DaysHeld(int line)
+    {
+        var perDay = (Latest(line)?.UnitsPerDay ?? 0) * Economics.CaptureShareFor(rules[line].ItemId, World.Lines[line].HighQuality);
+        return trader.Positions[line].Units == 0 ? 0 : perDay <= 0 ? 99 : Math.Min(99, trader.Positions[line].Units / (double)perDay);
+    }
+
+    /// <summary>What lies in the bags of items that have as many listings up as they may.</summary>
+    public IEnumerable<(int Line, uint Units, bool WholeListing)> UnlistableUnits() => trader.Listings.GroupBy(x => x.Line)
+        .Where(x => Spare(x.Key) > 0 && x.Count() >= UsualListings(x.Key))
+        .Select(x => (x.Key, Spare(x.Key), Spare(x.Key) >= ListingUnits(x.Key, KnownPrice(x.Key))));
 
     private IReadOnlyList<StockExposure> InBags()
     {
@@ -293,7 +336,7 @@ internal sealed class Decisions
                 economics ??= Economics;
                 slots = Math.Min(slots, Math.Min(Settings.MostListingsPerItem, Math.Max(rules[i].MaximumSaleSlots,
                     InventoryCoveragePolicy.DemandJustifiedSlots((Latest(i)?.UnitsPerDay ?? 0) * economics.CaptureShareFor(rules[i].ItemId, high),
-                        Settings.CoverageDays, size, Settings.MostListingsPerItem))));
+                        SpareStockDays, size, Settings.MostListingsPerItem))));
             }
             stock.Add(new(rules[i].ItemId, high, units, slots));
         }
@@ -302,56 +345,6 @@ internal sealed class Decisions
 
     private IEnumerable<StockExposure> Listed() => trader.Listings.Select(x =>
         new StockExposure(rules[x.Line].ItemId, World.Lines[x.Line].HighQuality, x.Units, 1));
-
-    private int Spares => ResaleStockPolicy.ComfortableBagTarget(Settings.SaleSlots);
-
-    private int PinnedWanted(IReadOnlyList<StockExposure> bags)
-    {
-        bool Pinned(uint item) => rules[Line(item)].PreferredStock;
-        return AdaptiveShoppingPolicy.PreferredRestockSlots(Settings.SaleSlots,
-            Listed().Count(x => Pinned(x.ItemId)), bags.Where(x => Pinned(x.ItemId)).Sum(x => x.SaleSlots), 75m);
-    }
-
-    /// <summary>Full retainers with replacements ready: deals are then only looked for once an hour.</summary>
-    public bool HasAmpleStock
-    {
-        get
-        {
-            if (trader.FreeSaleSlots > 0)
-                return false;
-            var bags = InBags();
-            return PinnedWanted(bags) == 0 && bags.Where(x => !IsSlow(Line(x.ItemId))).Sum(x => x.SaleSlots) >= Math.Max(1, (Spares + 1) / 2);
-        }
-    }
-
-    private int OrdinarySlots(IReadOnlyList<StockExposure> bags)
-    {
-        var free = trader.FreeSaleSlots;
-#if V77
-        var held = bags.Sum(x => x.SaleSlots);
-        var ready = held;
-#else
-        var listed = trader.Listings.GroupBy(x => rules[x.Line].ItemId).ToDictionary(x => x.Key, x => x.Count());
-        int Listable(IEnumerable<StockExposure> stock) => stock.Sum(x => Math.Min(x.SaleSlots,
-            Math.Max(0, (IsSlow(Line(x.ItemId)) ? 1 : Settings.MostListingsPerItem) - listed.GetValueOrDefault(x.ItemId))));
-        // Slow goods take their open slots, and are no spare stock for the others.
-        free = Math.Max(0, free - Listable(bags.Where(x => IsSlow(Line(x.ItemId)))));
-        bags = bags.Where(x => !IsSlow(Line(x.ItemId))).ToArray();
-        var held = bags.Sum(x => x.SaleSlots);
-        var ready = Listable(bags);
-#endif
-        return free > ready ? free - ready
-            : Math.Min(Math.Max(0, free + Spares - held), Math.Max(0, trader.FreeInventorySlots - 5));
-    }
-
-    private uint OrdinaryGil(IReadOnlyList<StockExposure> bags)
-    {
-        var ordinary = bags.Where(x => !rules[Line(x.ItemId)].PreferredStock).ToArray();
-        if (trader.FreeSaleSlots > ordinary.Sum(x => x.SaleSlots))
-            return trader.SpendableGil;
-        var cost = ordinary.Where(x => !IsSlow(Line(x.ItemId))).Aggregate(0UL, (sum, x) => sum + (ulong)x.Quantity * trader.CostRules[Line(x.ItemId)].CostBasis);
-        return Math.Min(trader.SpendableGil, ResaleStockPolicy.BufferSpendableGil(trader.SpendableGil, cost, 20m));
-    }
 
     private int Line(uint item) => lineOf[item];
 
@@ -364,37 +357,15 @@ internal sealed class Decisions
         var price = KnownPrice(i);
         if (price == 0 || rule.ListingStackSize <= 0 && !rule.ListByValue)
             return rule;
+        // The planner only reads its rules, so one copy serves until the size or the rule changes.
+        var units = ListingUnits(i, price);
+        if (sizedRules[i] is { } before && before.MarketListingUnits == units)
+            return before;
         var sized = rule.Clone();
-        sized.MarketListingUnits = ListingUnits(i, price);
-        return sized;
+        sized.MarketListingUnits = units;
+        return sizedRules[i] = sized;
 #endif
     }).ToArray();
-
-    private ProcurementPlanRequest Limits(IReadOnlyList<ProcurementMarketItem> markets, IReadOnlyList<ProcurementMarketListing>? home)
-    {
-        var bags = InBags();
-        var ordinary = OrdinarySlots(bags);
-        return new(markets, SizedRules(), trader.SpendableGil,
-            Math.Min(Math.Max(ordinary, Spares), Math.Max(0, trader.FreeInventorySlots - 5)), Math.Max(0, trader.FreeInventorySlots - 5),
-            Settings.RoiPercent, 100, Fees.MarketTaxPercent, Fees.BuyerFeePercent, World.Home, Trader.OwnRetainers,
-            Listed().Concat(bags).Select(x => x with { Tier = TierOf(x) }).ToArray(), 25m, true, home,
-#if V77
-            Gates with { MinimumProfitPerSaleSlot = Settings.LotProfit },
-#else
-            SteadyGates,
-#endif
-            Settings.SaleSlots, Economics, OrdinaryGil(bags), ordinary)
-#if !V77
-            { Now = Moment(World.Now) }
-#endif
-            ;
-    }
-
-    private PortfolioTier TierOf(StockExposure stock) =>
-#if !V77
-        IsSlow(Line(stock.ItemId)) ? PortfolioTier.Steady :
-#endif
-        rules[Line(stock.ItemId)].PreferredStock ? PortfolioTier.Core : PortfolioTier.Secondary;
 
     // ---- trips -------------------------------------------------------------------
 
@@ -497,7 +468,7 @@ internal sealed class Decisions
             return TripForecast.Nothing;
         var limits = Limits([], null);
         var forecast = TripPlanner.Forecast(planner, limits, lines, offers,
-            new(Settings.TripMaximumWorlds, Settings.LotProfit, Settings.TripMinimumProfit, Settings.TripMinimumWorlds), Moment(World.Now));
+            new(Settings.TripMaximumWorlds, Settings.LotProfit, LeastTripProfit, Settings.TripMinimumWorlds), Moment(World.Now));
         if (trader.Results.PassedOver is not null)
             Explain(limits, lines, forecast);
         return forecast;
@@ -612,47 +583,4 @@ internal sealed class Decisions
         bagOrder.Remove(line);
         bagOrder.Add(line);
     }
-
-    // ---- listing -----------------------------------------------------------------
-
-    /// <summary>The stack for the next free sale slot, or nothing.</summary>
-    public (int Line, uint Units) NextListing()
-    {
-        var best = (Line: -1, Units: 0u);
-#if !V77
-        var bestWorth = -1m;
-#endif
-        foreach (var line in bagOrder)
-        {
-            var spare = Spare(line);
-            if (spare == 0 || trader.Listings.Count(x => x.Line == line) >= (IsSlow(line) ? 1 : Settings.MostListingsPerItem))
-                continue;
-            var size = ListingUnits(line, KnownPrice(line));
-#if V77
-            var units = Math.Min(spare, (uint)size);
-            if (rules[line].PreferredStock && units < size)
-                continue;
-            return (line, units);
-#else
-            var units = ListingSizePolicy.Next(Math.Min(spare, 99), size);
-            if (rules[line].PreferredStock && units < size)
-                continue;
-            // There is one listing of each slow good, and it goes up before anything else.
-            if (IsSlow(line))
-                return (line, units);
-            var listed = (ulong)trader.Listings.Where(x => x.Line == line).Sum(x => (long)x.Units);
-            economicsForListing ??= (World.Now, Economics);
-            if (World.Now - economicsForListing.Value.At > 30)
-                economicsForListing = (World.Now, Economics);
-            var worth = SaleSlotPolicy.GilPerDay(KnownPrice(line), units, listed, (Latest(line)?.UnitsPerDay ?? 0) *
-                economicsForListing.Value.Policy.CaptureShareFor(rules[line].ItemId, World.Lines[line].HighQuality));
-            if (worth > bestWorth)
-                (best, bestWorth) = ((line, units), worth);
-#endif
-        }
-        return best;
-    }
-#if !V77
-    private (double At, ProcurementEconomicPolicy Policy)? economicsForListing;
-#endif
 }
