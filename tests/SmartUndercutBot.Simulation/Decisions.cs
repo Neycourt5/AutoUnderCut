@@ -29,7 +29,7 @@ internal sealed partial class Decisions
 #endif
     private const int ReadsPerWorld = 14;
     private static readonly DateTimeOffset Epoch = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
-    private static readonly PortfolioGates Gates = new(75m, 10m, 25_000);
+    private static readonly PortfolioGates Gates = new(OpportunisticMaximumPercent: 10m, MinimumProfitPerSaleSlot: 25_000);
     private readonly Trader trader;
     private readonly ProcurementPlannerService planner = new();
     private readonly ProcurementRule[] rules;

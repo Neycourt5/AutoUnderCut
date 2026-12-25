@@ -18,7 +18,7 @@ public sealed class ProfitOptimizationTests
 
     /// <summary>The shipped economic policy and portfolio shape.</summary>
     private static ProcurementEconomicPolicy Policy => ProcurementEconomicPolicy.Default;
-    private static PortfolioGates Gates => new(75m, 10m, 2_500);
+    private static PortfolioGates Gates => new(10m, 2_500);
     private static FeeModel Fees => FeeModel.Default;
 
     private static IReadOnlyList<ProcurementSale> History(uint price, uint quantity, bool hq)

@@ -111,9 +111,7 @@ public sealed class Configuration : IPluginConfiguration
     /// standard 5% until the retainer sell window has actually been read.
     /// </summary>
     public decimal ObservedMarketTaxPercent { get; set; } = 5m;
-    // Portfolio shape. Preferred (core) stock should occupy most of the retainers;
-    // opportunistic arbitrage is capped so it cannot crowd out capital or slots.
-    public decimal PreferredPortfolioTargetPercent { get; set; } = 75m;
+    // Opportunistic arbitrage is capped so it cannot crowd out capital or slots.
     public decimal OpportunisticPortfolioMaximumPercent { get; set; } = 10m;
     // A whole retainer slot is the scarce resource. A deal that cannot clear this
     // much profit is not worth occupying one, however good its ROI percentage is.
@@ -437,7 +435,7 @@ public sealed class Configuration : IPluginConfiguration
                 if (ProcurementRules.Any(x => x.Steady && x.ItemId == item))
                     steady += cost;
             }
-            return new(PreferredPortfolioTargetPercent, OpportunisticPortfolioMaximumPercent, ProcurementMinimumProfitPerSaleSlot,
+            return new(OpportunisticPortfolioMaximumPercent, ProcurementMinimumProfitPerSaleSlot,
                 SteadyGoodsEnabled ? SteadyGoodsMaximumPercent : 0m, all, steady);
         }
     }
@@ -839,10 +837,8 @@ public sealed class Configuration : IPluginConfiguration
         if (Version < 36)
         {
             // The objective changed from "fill every sale slot" to "hold a good
-            // portfolio". Pin the curated consumables as preferred stock so the
-            // core target means something on an existing configuration, and adopt
+            // portfolio". Pin the curated consumables as preferred stock, and adopt
             // the new portfolio shape and slot-value gate.
-            PreferredPortfolioTargetPercent = 75m;
             OpportunisticPortfolioMaximumPercent = 10m;
             ProcurementMinimumProfitPerSaleSlot = 2_500;
             MarketDiscoveryEnabled = true;
@@ -1068,7 +1064,6 @@ public sealed class Configuration : IPluginConfiguration
         // the game can actually charge falls back to the standard rate.
         if (ObservedMarketTaxPercent is < 0m or >= 100m)
             ObservedMarketTaxPercent = 5m;
-        PreferredPortfolioTargetPercent = Math.Clamp(PreferredPortfolioTargetPercent, 0m, 100m);
         OpportunisticPortfolioMaximumPercent = Math.Clamp(OpportunisticPortfolioMaximumPercent, 0m, 100m);
         ProcurementMinimumProfitPerSaleSlot = Math.Min(ProcurementMinimumProfitPerSaleSlot, 100_000_000u);
         MarketDiscoveryCacheHours = Math.Clamp(MarketDiscoveryCacheHours, 1, 168);

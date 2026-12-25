@@ -16,7 +16,7 @@ public sealed class MarginalAllocationTests(ITestOutputHelper output)
     private readonly ProcurementPlannerService planner = new();
 
     private static ProcurementEconomicPolicy Policy => ProcurementEconomicPolicy.Default;
-    private static PortfolioGates Gates => new(75m, 10m, 2_500);
+    private static PortfolioGates Gates => new(10m, 2_500);
 
     private static IReadOnlyList<ProcurementSale> History(uint price, uint quantity, bool hq)
     {
@@ -188,7 +188,7 @@ public sealed class MarginalAllocationTests(ITestOutputHelper output)
             new ProcurementRule { ItemId = 2, TargetStackSize = 20 },
             new ProcurementRule { ItemId = 3, TargetStackSize = 20 } };
         var plan = planner.BuildPlan(new([bulk, .. dyes], rules, 1_000_000, 4, 60, 20m, 100,
-            HomeWorld: "Siren", Economics: Policy, Portfolio: new(75m, percent, 2_500),
+            HomeWorld: "Siren", Economics: Policy, Portfolio: new(percent, 2_500),
             PortfolioCapacitySlots: capacity,
             OwnedStock: ownedSlots > 0 ? [new(999, false, 100, ownedSlots, PortfolioTier.Opportunistic)] : []));
         Assert.Equal(improves ? new[] { 2u, 3u } : [1u], plan.Orders.Select(x => x.ItemId).ToArray());

@@ -19,10 +19,9 @@ public enum PortfolioTier
 
 /// <summary>
 /// Portfolio shape and the value gate. The secondary liquidity floors live in
-/// <see cref="PortfolioPolicy"/> as constants; only these three are configurable.
+/// <see cref="PortfolioPolicy"/> as constants; only these are configurable.
 /// </summary>
 public sealed record PortfolioGates(
-    decimal PreferredTargetPercent = 75m,
     decimal OpportunisticMaximumPercent = 10m,
     uint MinimumProfitPerSaleSlot = 0,
     // The part that slow but steady goods may take: of the gil of a trip, of everything put into
@@ -40,12 +39,11 @@ public sealed record PortfolioGates(
     /// ordering still applies, but nothing is capped or rejected on value, so a
     /// caller that has not opted in keeps plain profitability behaviour.
     /// </summary>
-    public static PortfolioGates Unrestricted { get; } = new(0m, 100m, 0);
+    public static PortfolioGates Unrestricted { get; } = new(100m, 0);
 }
 
 public sealed record PortfolioAllocationSummary(
     int CoreSlots,
-    int CoreTarget,
     int SecondarySlots,
     int OpportunisticSlots,
     int OpportunisticCap,
@@ -53,11 +51,10 @@ public sealed record PortfolioAllocationSummary(
     int SteadySlots = 0,
     int SteadyCap = 0)
 {
-    public static PortfolioAllocationSummary Empty { get; } = new(0, 0, 0, 0, 0, 0);
-    public int CoreDeficit => Math.Max(0, CoreTarget - CoreSlots);
+    public static PortfolioAllocationSummary Empty { get; } = new(0, 0, 0, 0, 0);
     public int OpportunisticHeadroom => Math.Max(0, OpportunisticCap - OpportunisticSlots);
     public override string ToString() =>
-        $"Preferred {CoreSlots}/{CoreTarget} target | Secondary {SecondarySlots} | " +
+        $"Preferred {CoreSlots} | Secondary {SecondarySlots} | " +
         $"Opportunistic {OpportunisticSlots}/{OpportunisticCap} cap" +
         (SteadyCap > 0 || SteadySlots > 0 ? $" | Steady {SteadySlots}/{SteadyCap} cap" : string.Empty);
 }

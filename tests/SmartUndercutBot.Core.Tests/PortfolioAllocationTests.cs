@@ -11,7 +11,7 @@ namespace SmartUndercutBot.Core.Tests;
 public sealed class PortfolioAllocationTests
 {
     private static readonly PortfolioGates Gates = new(
-        PreferredTargetPercent: 75m, OpportunisticMaximumPercent: 10m, MinimumProfitPerSaleSlot: 2_500);
+        OpportunisticMaximumPercent: 10m, MinimumProfitPerSaleSlot: 2_500);
 
     private static ProcurementMarketItem Consumable(uint id, string name, int listings = 2) => new(
         id, name,
@@ -92,7 +92,6 @@ public sealed class PortfolioAllocationTests
         // available; the extra slots stay empty rather than fill with junk.
         Assert.Equal(9, plan.Orders.Count);
         Assert.Equal(8, plan.Summary.CoreSlots);
-        Assert.Equal(9, plan.Summary.CoreTarget);
         Assert.Equal(1, plan.Summary.OpportunisticCap);
     }
 
@@ -139,7 +138,7 @@ public sealed class PortfolioAllocationTests
     }
 
     [Fact]
-    public void ListedPreferredStockCountsTowardThePreferredTarget()
+    public void ListedStockCountsInTheSummaryOfAPlan()
     {
         var plan = new ProcurementPlannerService().BuildPlan(new(
             [Consumable(1, "Caramel Popcorn", listings: 1)], [ConsumableRule(1, "Caramel Popcorn")],
@@ -148,11 +147,7 @@ public sealed class PortfolioAllocationTests
             OwnedStock: [new(1, true, 990, 10, PortfolioTier.Core), new(999, false, 20, 1, PortfolioTier.Opportunistic)],
             Portfolio: Gates, PortfolioCapacitySlots: 20));
 
-        // Ten preferred slots are already listed, so the summary counts them and
-        // reports the remaining deficit against the fifteen-slot target.
         Assert.Equal(10, plan.Summary.CoreSlots);
-        Assert.Equal(15, plan.Summary.CoreTarget);
-        Assert.Equal(5, plan.Summary.CoreDeficit);
         Assert.Equal(1, plan.Summary.OpportunisticSlots);
         Assert.Equal(1, plan.Summary.OpportunisticHeadroom);
     }

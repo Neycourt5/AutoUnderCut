@@ -7,18 +7,6 @@ namespace SmartUndercutBot.Core.Tests;
 public sealed class AdaptiveShoppingTests
 {
     [Theory]
-    [InlineData(60, 6, 0, 12)] // mostly materia: build useful replacements
-    [InlineData(60, 6, 12, 0)] // replacements already bought: sell them first
-    [InlineData(60, 44, 0, 1)] // nearly at the 75% target
-    [InlineData(60, 45, 0, 0)] // healthy listed mix: wait for a batch of sales
-    [InlineData(20, 0, 0, 5)]
-    [InlineData(100, 0, 0, 20)]
-    [InlineData(0, 0, 0, 0)]
-    public void ReplacementCapacityFollowsTheListedMixAndExistingBuffer(
-        int capacity, int listed, int bags, int expected) =>
-        Assert.Equal(expected, AdaptiveShoppingPolicy.PreferredRestockSlots(capacity, listed, bags, 75m));
-
-    [Theory]
     [InlineData(false, 100_000u, 10)]
     [InlineData(true, 100_000u, 10)]
     [InlineData(false, 4_000_000u, 0)]

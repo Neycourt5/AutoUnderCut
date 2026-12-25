@@ -301,7 +301,6 @@ public sealed class ProcurementControllerTests
         run.Config.Current.ShoppingTripMinimumFreeSaleSlots = 10;
         run.Repricing.LastKnownFreeSaleSlots = 0;
         run.Repricing.ListedStock = [new(999, false, 60, 60)];
-        Assert.Equal(0, run.Controller.PreferredRestockSlots);
         Assert.Equal(!continuous, run.Controller.HoldingForSaleSlots);
     }
 

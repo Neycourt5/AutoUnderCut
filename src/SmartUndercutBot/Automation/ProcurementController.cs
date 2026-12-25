@@ -339,32 +339,6 @@ public sealed partial class ProcurementController : IDisposable
     public DateTimeOffset? StockedHuntAt => HoldingForResaleStock ? NextStockedDealHunt : null;
     public bool HoldingForResaleStock => HasAmpleResaleStock && timeProvider.GetUtcNow() < NextStockedDealHunt;
 
-    public int PreferredRestockSlots
-    {
-        get
-        {
-            var config = configuration.Current;
-            if (!config.ContinueShoppingWhenStocked || !config.ProcessAllRetainers ||
-                repricing.LastKnownFreeSaleSlots is null)
-                return 0;
-            var rules = config.ProcurementRules.Where(x => x.Enabled && x.ItemId != 0 &&
-                x.PreferredStock && !x.LiquidateOnly).DistinctBy(x => x.ItemId).ToDictionary(x => x.ItemId);
-            if (rules.Count == 0) return 0;
-            bool IsCore(StockExposure stock) => rules.TryGetValue(stock.ItemId, out var rule) &&
-                ResaleStockPolicy.BuyableQuality(rule, stock.IsHighQuality, config.BuyHighQualityOnly);
-            var listed = repricing.ListedStock;
-            return AdaptiveShoppingPolicy.PreferredRestockSlots(
-                FreeSaleSlots + listed.Sum(x => x.SaleSlots),
-                listed.Where(IsCore).Sum(x => x.SaleSlots),
-                // Count actual replacement lots even before demand is loaded. The
-                // general buffer can cap a deep holding by its old per-rule limit.
-                CollectBagStock().Where(IsCore).Sum(x => (int)Math.Min(int.MaxValue,
-                    ((long)x.Quantity + ListingSize(rules[x.ItemId]) - 1) / ListingSize(rules[x.ItemId]))),
-                config.PreferredPortfolioTargetPercent);
-            static int ListingSize(ProcurementRule rule) => ResaleStockPolicy.ListingSize(rule, rule.ItemName);
-        }
-    }
-
     /// <summary>
     /// Travelling with pocket change spends the trip to buy one cheap stack, so the
     /// route waits for a war chest. Measured on what the trip could actually spend,

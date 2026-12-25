@@ -294,7 +294,6 @@ public sealed class StockBalanceTests
         config.ProcurementEmergencyMaximumSlotsPerItem = 9;
         config.ProcurementCaptureSharePercent = 30m;
         config.ObservedMarketTaxPercent = 0m;
-        config.PreferredPortfolioTargetPercent = 75m;
         config.OpportunisticPortfolioMaximumPercent = 10m;
         config.ProcurementBufferGilPercent = 20m;
         config.ProcurementBufferValueTarget = 3_000_000;

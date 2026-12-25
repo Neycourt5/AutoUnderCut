@@ -126,6 +126,6 @@ public sealed class StockDepthTests
         };
         return new ProcurementPlannerService().BuildPlan(new([market], [rule], 50_000_000, 20, 60, 25m, 100, HomeWorld: "Siren",
             OwnedStock: held == 0 ? null : [new(1, true, held, 5)], MaximumWeeklySalesSharePercent: 25m, MarketTaxPercent: 0m,
-            Portfolio: new(75m, 10m, 25_000), PortfolioCapacitySlots: 60, Economics: policy));
+            Portfolio: new(10m, 25_000), PortfolioCapacitySlots: 60, Economics: policy));
     }
 }

@@ -34,16 +34,16 @@ internal sealed partial class Decisions
         }
     }
 
-    /// <summary>ProcurementController.PreferredRestockSlots: listings of pinned lines that are missing until three quarters of all are.</summary>
+    /// <summary>Listings of pinned lines that 1.0.0.83 found missing until three quarters of all were, or the spares were full.</summary>
     private int PreferredRestockSlots(IReadOnlyList<StockExposure> bags)
     {
         bool Pinned(uint item) => rules[Line(item)].PreferredStock && !rules[Line(item)].LiquidateOnly;
-        return AdaptiveShoppingPolicy.PreferredRestockSlots(Settings.SaleSlots, Listed().Count(x => Pinned(x.ItemId)),
-            bags.Where(x => Pinned(x.ItemId)).Sum(x =>
-            {
-                var size = ResaleStockPolicy.ListingSize(rules[Line(x.ItemId)], rules[Line(x.ItemId)].ItemName);
-                return (int)((x.Quantity + size - 1) / size);
-            }), 75m);
+        var missing = Math.Max(0, (int)Math.Ceiling(Settings.SaleSlots * 0.75) - Listed().Count(x => Pinned(x.ItemId)));
+        return Math.Max(0, Math.Min(missing, Spares) - bags.Where(x => Pinned(x.ItemId)).Sum(x =>
+        {
+            var size = ResaleStockPolicy.ListingSize(rules[Line(x.ItemId)], rules[Line(x.ItemId)].ItemName);
+            return (int)((x.Quantity + size - 1) / size);
+        }));
     }
 
     private double nextLook;

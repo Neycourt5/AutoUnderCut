@@ -155,7 +155,7 @@ public sealed class CaptureShareAndListingSizeTests
 
         var plan = planner.BuildPlan(new([nachos], [rule], 20_000_000, 100, 140, 20m, 100,
             HomeWorld: "Siren", OwnedStock: [new(49239, true, 60, 3, PortfolioTier.Secondary)],
-            Portfolio: new(75m, 10m, 2_500), PortfolioCapacitySlots: 60,
+            Portfolio: new(10m, 2_500), PortfolioCapacitySlots: 60,
             Economics: ProcurementEconomicPolicy.Default with { CaptureShare = 0.3m }));
 
         Assert.Equal(40u, Assert.Single(plan.Orders).Quantity);
@@ -190,7 +190,7 @@ public sealed class CaptureShareAndListingSizeTests
     private ProcurementPlan Plan(ProcurementMarketItem market, ProcurementRule rule, ProcurementEconomicPolicy policy,
         uint minimumProfitPerLot = 2_500) =>
         planner.BuildPlan(new([market], [rule], 20_000_000, 100, 140, 20m, 100,
-            HomeWorld: "Siren", Portfolio: new(75m, 10m, minimumProfitPerLot), PortfolioCapacitySlots: 60,
+            HomeWorld: "Siren", Portfolio: new(10m, minimumProfitPerLot), PortfolioCapacitySlots: 60,
             Economics: policy));
 
     private static ProcurementRule Rule(uint id, bool preferred) => new()

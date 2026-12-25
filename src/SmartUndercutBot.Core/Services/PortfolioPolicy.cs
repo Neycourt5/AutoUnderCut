@@ -248,7 +248,6 @@ public static class PortfolioPolicy
         var capacity = Math.Max(capacitySlots, core + secondary + opportunistic + steady + Math.Max(0, addedSlots));
         return new(
             core,
-            (int)decimal.Ceiling(capacity * Math.Clamp(gates.PreferredTargetPercent, 0m, 100m) / 100m),
             secondary,
             opportunistic,
             (int)decimal.Floor(capacity * Math.Clamp(gates.OpportunisticMaximumPercent, 0m, 100m) / 100m),
