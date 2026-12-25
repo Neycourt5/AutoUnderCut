@@ -62,7 +62,8 @@ public static class StockOverview
                 costedUnits == 0 || worth <= 0 ? null : (long)(worth * costedUnits / units) - (long)paid,
                 oldest is null ? null : (decimal)Math.Max(0, (now - oldest.FirstSeenAt).TotalDays),
                 oldest is { AgeKnown: false }, pace, pace > 0 ? units / pace : null,
-                (ulong)Math.Max(0, held.GetValueOrDefault(key)?.Kept ?? 0)));
+                // Nothing on a retainer is kept, however little of it is left in the bags.
+                Math.Min(inBag, (ulong)Math.Max(0, held.GetValueOrDefault(key)?.Kept ?? 0))));
         }
         return lines.OrderByDescending(x => x.Cost).ThenByDescending(x => x.WorthNow)
             .ThenBy(x => x.ItemName, StringComparer.OrdinalIgnoreCase).ToArray();

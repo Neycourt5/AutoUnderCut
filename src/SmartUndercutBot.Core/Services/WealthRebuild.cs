@@ -22,9 +22,11 @@ public static class WealthRebuild
         ArgumentNullException.ThrowIfNull(books);
         if (samples.Count < 2 || samples[^1].StockCost is not { } cost || books.StartedAt is not { } reach)
             return null;
-        // Older sales have left the books.
+        // Older sales have left the books, and so have the first of many trips.
         if (reach < now - TradeLedger.SaleLife)
             reach = now - TradeLedger.SaleLife;
+        if (books.Trips.FirstOrDefault() is { Id: > 1 } oldest && oldest.StartedAt > reach)
+            reach = oldest.StartedAt;
         var points = samples.ToArray();
         var first = Array.FindIndex(points, x => x.At >= reach);
         if (first < 0 || points.Skip(first).All(x => x.StockCost is not null))

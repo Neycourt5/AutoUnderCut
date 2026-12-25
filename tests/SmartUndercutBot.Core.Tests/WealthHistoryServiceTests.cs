@@ -133,6 +133,10 @@ public sealed class WealthHistoryServiceTests
         fixture.Pulse();
         Assert.Single(service.History.Samples);
         Assert.False(File.Exists(fixture.HistoryFile));
+        // It is tried again every few seconds. The log says so once.
+        for (var i = 0; i < 5; i++)
+            fixture.Pulse(TimeSpan.FromSeconds(6));
+        Assert.Single(fixture.Log.Messages, x => x.StartsWith("Could not save the wealth history"));
 
         Directory.Delete(fixture.HistoryFile);
         fixture.Pulse(TimeSpan.FromSeconds(6));
@@ -291,6 +295,31 @@ public sealed class WealthHistoryServiceTests
         using var next = fixture.CreateService();
         fixture.Pulse(TimeSpan.FromMinutes(20));
         Assert.Contains($"up to {5_667:N0} gil higher", Assert.Single(fixture.Log.Messages, x => x.StartsWith("NET WORTH")));
+    }
+
+    [Fact]
+    public void WeeksLaterTheOldPointsAreLeftAsTheyAre()
+    {
+        using var fixture = new Fixture { StockCost = () => 6_000 };
+        // The books hold a hundred and fifty trips. By now the ones that paid for this stock are gone.
+        var start = new DateTimeOffset(2026, 12, 23, 9, 0, 0, TimeSpan.Zero);
+        fixture.Clock.Advance(start.AddDays(18) - fixture.Clock.GetUtcNow());
+        fixture.Valuation = fixture.Valuation with { CompletedAt = fixture.Clock.GetUtcNow() };
+        File.WriteAllText(fixture.HistoryFile, JsonSerializer.Serialize(new[]
+        {
+            new WealthSample(start, 4_500, 4_000, 8_500) { StockCost = 2_000 },
+            new WealthSample(start.AddDays(9), 500, 8_500, 9_000) { StockCost = 6_000 },
+        }));
+        fixture.Books = () => new()
+        {
+            StartedAt = start.AddDays(-1),
+            Sales = [new(start.AddDays(3), 1, "Potion", true, 99, 40_000, SaleEvidence.Message, 99, 30_000)],
+            Trips = [new() { Id = 41, StartedAt = start.AddDays(8), EndedAt = start.AddDays(8).AddHours(1), Spent = 4_000 }],
+        };
+        using var service = fixture.CreateService();
+        fixture.Pulse();
+        Assert.Equal([2_000ul, 6_000ul, 6_000ul], service.History.Samples.Select(x => x.StockCost!.Value));
+        Assert.DoesNotContain(fixture.Log.Messages, x => x.StartsWith("NET WORTH"));
     }
 
     [Fact]

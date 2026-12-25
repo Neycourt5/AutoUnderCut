@@ -101,6 +101,10 @@ public sealed class StockOverviewTests
         Assert.Equal(4_000_000UL, Money(3_833_680, 176, [new(Potion, "Potion", true, 176, 99, 166_320, Now)], priced).Worth);
         // What is held beyond the hundred counts, at today's price.
         Assert.Equal(4_000_000UL + 50 * 1_950, Money(4_000_000, 150, [new(Potion, "Potion", true, 150, 0, 0, Now)], priced).Worth);
+        // So does all that is on a retainer, even when the player has used up what was to be kept.
+        var listed = StockOverview.Build(new Dictionary<(uint, bool), HeldStock> { [(Potion, true)] = new("Potion", 109, 100) },
+            [new(Potion, "Potion", true, 109, 0, 0, Now)], [Listing(0, Potion, 99, 2_000)], [], [], (_, _) => 0m, Now);
+        Assert.Equal(1_000_000UL + 99 * 1_900, StockOverview.Place(1_000_000, 0, listed).Worth);
     }
 
     [Fact]

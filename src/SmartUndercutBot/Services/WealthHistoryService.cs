@@ -17,7 +17,10 @@ public sealed class WealthHistoryService : IDisposable
     private static readonly TimeSpan FreshCheck = TimeSpan.FromHours(2);
     // The cost of the stock is only noted since 1.0.0.84. That version filled it in for the points
     // before, half a million too low where stock had sold unseen, so those are worked out again.
+    // Only in the first days: later the books no longer hold every trip and sale since, and what
+    // came of it is in the file by then.
     private static readonly DateTimeOffset CostNotedSince = new(2026, 12, 25, 15, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset WorkedOutAgainUntil = CostNotedSince.AddDays(5);
 
     private readonly IFramework framework;
     private readonly Func<PortfolioValuation> readValuation;
@@ -36,6 +39,7 @@ public sealed class WealthHistoryService : IDisposable
     private DateTimeOffset lastSavedAt;
     private bool dirty;
     private bool primaryValidated;
+    private string? saveProblem;
     // Whether the books have been asked about the points saved without a cost.
     private bool olderPointsFilled;
     // The write under way; its result is what went wrong, or null.
@@ -124,7 +128,7 @@ public sealed class WealthHistoryService : IDisposable
             {
                 olderPointsFilled = true;
                 var saved = history.Samples;
-                if (WealthRebuild.FillStockCost(saved.Select((x, i) => i < saved.Count - 1 && x.At < CostNotedSince
+                if (WealthRebuild.FillStockCost(saved.Select((x, i) => i < saved.Count - 1 && x.At < CostNotedSince && now < WorkedOutAgainUntil
                         ? x with { StockCost = null } : x).ToArray(), readBooks(), now) is { } filled)
                 {
                     // What the books no longer reach back to stays as it was.
@@ -247,10 +251,14 @@ public sealed class WealthHistoryService : IDisposable
         {
             primaryValidated = true;
             lastSavedAt = time.GetUtcNow();
+            saveProblem = null;
             return;
         }
         dirty = true;
-        log.Add(AutomationLogLevel.Warning, $"Could not save the wealth history: {problem}");
+        // It is tried again every few seconds, which one line is enough for.
+        if (problem != saveProblem)
+            log.Add(AutomationLogLevel.Warning, $"Could not save the wealth history: {problem} It is tried again until it works.");
+        saveProblem = problem;
     }
 
     /// <summary>Write anything unsaved on the calling thread. For shutting down and changing character.</summary>

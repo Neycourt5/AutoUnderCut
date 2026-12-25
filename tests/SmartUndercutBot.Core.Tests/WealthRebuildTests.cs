@@ -97,6 +97,12 @@ public sealed class WealthRebuildTests
         old.StartedAt = Now.AddDays(-90);
         Assert.Equal([null, 1_500_000ul, 1_500_000],
             Fill(old, Point(-24 * 60, 900_000), Point(0, 500_000), Point(2, 500_000, 1_000_000)));
+        // So have trips, once there were very many. What the missing ones had cost nobody can tell.
+        var busy = Books(trips: [Trip(0.5, 0.7, 400_000)]);
+        WealthSample[] points = [Point(0, 900_000), Point(1, 500_000), Point(2, 500_000, 1_000_000)];
+        Assert.Equal([1_500_000ul, 1_500_000, 1_500_000], Fill(busy, points));
+        busy.Trips[0].Id = 41;
+        Assert.Equal([null, 1_500_000ul, 1_500_000], Fill(busy, points));
         // Books that do not fit the points say nothing.
         Assert.Empty(Fill(Books(trips: [Trip(0.5, 1, 9_000_000)]), Point(0, 500_000), Point(2, 500_000, 1_000_000)));
     }
