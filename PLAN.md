@@ -20,10 +20,11 @@
 - [x] E. A small cheap lot in front no longer hides the full one behind it: a lot that earns less than 25,000 gil is passed over by itself.
 - [x] F. What the player adds to a stack that was just bought is kept back for them, like the rest of their own.
 - [x] G. **The books are on disk five seconds after something happened.**
-- [x] H. **Net worth.** Stock of unknown cost that sold unseen counts, in the points before, at what so many units brought that day at most. What the player keeps of a potion gets no price from the first purchase of it. No point is taken between a new listing and the next full check, when it is in neither count. The points worked out by v1.0.0.84 are worked out again, and `NET WORTH` in the log says once how far that moved them.
+- [x] H. **Net worth.** Stock of unknown cost that sold unseen counts, in the points before, at what so many units brought that day at most. What the player keeps of a potion gets no price from the first purchase of it. No point is taken between a new listing and the next full check, when it is in neither count. The points worked out by v1.0.0.84 are worked out again in the first five days, while the books still hold every trip since, and `NET WORTH` in the log says how far that moved them.
 - [x] I. The log and the window say why an open slot stays empty, whether the gil or the listings for other goods ran out, and what `LEAVING with` really allows.
 - [x] J. The simulator buys past the plan as the plugin does, which it had left out, and plays all of this as `Rules=now`.
 - [x] K. Two settings of the old live tour, which no window showed any more, are gone with their code.
+- [x] L. A plan of more than 24 lots is no longer tried again without each of them. With everything abroad a third cheaper that took half a second of the game's own thread, every minute. At the player's prices a plan takes 11 to 49 milliseconds, as before.
 
 Settings stay at version 50. No margin, limit or price rule changed.
 
@@ -43,6 +44,7 @@ Settings stay at version 50. No margin, limit or price rule changed.
 - **One lot that takes longer than ten days to sell** when what sells by then pays for it several times over. 96 Craftsman's Cunning Materia XII for 42,840 gil were refused twice that day, worth about 277,000 gil of profit within ten days. The ten days are the player's own limit, so the choice is theirs.
 - **Holding the extra listings back while a trip is out**, so that better goods find an open slot at once: 35,000 to 40,000 gil, once, and nothing in the simulator. Slots would stand open for it.
 - **Booking the two lost sales by guesswork.** The books only take what the gil proves.
+- **Which units a sale takes first.** The books take the oldest, which are the player's own when they held some of a potion before the first purchase. The bought ones then count as those that are kept, so the first sale of such a line shows too little profit, once: about 45,000 gil for one stack.
 
 ## Publication
 
