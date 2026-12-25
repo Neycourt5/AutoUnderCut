@@ -27,6 +27,20 @@ public sealed class StockDepthTests
         Assert.Equal((decimal)days, Policy.CoverageDaysFor(PortfolioTier.Core, (decimal)margin, 20m));
 
     [Fact]
+    public void EveryStyleHoldsMoreThanTheOneBeforeAndTheMiddleOneIsTheUsual()
+    {
+        var usual = new Configuration();
+        Assert.Equal("Balanced", StockUpStyle.All[StockUpStyle.Of(usual.ProcurementPreferredCoverageDays, usual.ProcurementMarginPointsPerDay)].Name);
+        Assert.Equal(-1, StockUpStyle.Of(2m, 10m));
+        foreach (var margin in new[] { 20m, 25m, 45m, 80m })
+        {
+            var days = StockUpStyle.All.Select(x => (Policy with { PreferredCoverageDays = x.Days, MarginPointsPerDay = x.PointsPerDay })
+                .CoverageDaysFor(PortfolioTier.Core, margin, 20m)).ToArray();
+            Assert.True(days[0] < days[1] && days[1] < days[2], $"{margin}%: {string.Join(", ", days)}");
+        }
+    }
+
+    [Fact]
     public void WithoutTheLadderTheDaysAreTheSameAtEveryMargin()
     {
         var flat = Policy with { MarginPointsPerDay = 0m };

@@ -126,6 +126,7 @@ public sealed partial class DashboardWindow
                 "needs the usual margin. Stock behind that waits until all of it has sold, while its price can fall and its gil cannot buy anything else, " +
                 "so the more there is already, the better the next offer has to be."))
         {
+            StockUp(config);
             Number("Preferred lines", "Bought up to this many days at the usual margin.", 0.25m, 7m, 0.5f, "%g d",
                 static x => x.ProcurementPreferredCoverageDays, static (x, v) => x.ProcurementPreferredCoverageDays = v);
             Number("Secondary lines", "Other markets with real value and demand.", 0.25m, 7m, 0.25f, "%g d",
@@ -187,6 +188,24 @@ public sealed partial class DashboardWindow
     }
 
     /// <summary>The numbers of this page at work on a preferred line, so nobody has to do the sum.</summary>
+    private static readonly string[] StockUpNames = StockUpStyle.All.Select(x => x.Name).ToArray();
+
+    /// <summary>One choice for the numbers most of the balance hangs on. None is pressed when they are the player's own.</summary>
+    private void StockUp(Configuration config)
+    {
+        Name("How much to stock up", "Careful: least gil in stock, and a line may sell out between two trips. Eager: the bags fill up, and more is bought at " +
+            "ordinary margins. It sets the days for preferred lines and the margin for each further day.");
+        var style = StockUpStyle.Of(config.ProcurementPreferredCoverageDays, config.ProcurementMarginPointsPerDay);
+        var chosen = style;
+        Ui.Switch(StockUpNames, ref chosen);
+        if (chosen != style)
+            Change(static (x, v) =>
+            {
+                x.ProcurementPreferredCoverageDays = v.Days;
+                x.ProcurementMarginPointsPerDay = v.PointsPerDay;
+            }, StockUpStyle.All[chosen]);
+    }
+
     private static string StockByMargin(Configuration config)
     {
         var policy = config.EconomicPolicy;

@@ -215,9 +215,9 @@ public sealed partial class DashboardWindow
         var deep = procurement.DeepLines();
         if (deep.Count == 0)
             return null;
-        var lines = deep.Take(4).Select(x => $"{ItemName(x.ItemId)} {x.Days:N1} days ({(x.MarginNeeded is { } margin
-            ? $"more only at a margin of {margin:N0}%" : "no more is bought")})").ToArray();
-        return $"Plenty of {Names(lines)}{(deep.Count > lines.Length ? $", and {deep.Count - lines.Length} more" : string.Empty)}.";
+        var lines = deep.Take(3).Select(x => $"{ItemName(x.ItemId)}: {x.Days:N1} days in stock. " +
+            (x.MarginNeeded is { } margin ? $"More only at {margin:N0}% margin." : "No more is bought."));
+        return string.Join('\n', lines) + (deep.Count > 3 ? $"\nPlenty of {deep.Count - 3} more." : string.Empty);
     }
 
     private string TripText()
