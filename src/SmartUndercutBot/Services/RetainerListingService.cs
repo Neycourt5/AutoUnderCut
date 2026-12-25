@@ -608,59 +608,19 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
         if (destinationSlot < 0)
             return false;
 
-        var inventoryTypes = new[]
-        {
-            InventoryType.Inventory1,
-            InventoryType.Inventory2,
-            InventoryType.Inventory3,
-            InventoryType.Inventory4,
-        };
-        (InventoryType Type, ushort Slot, uint Quantity, ProcurementLedgerEntry Entry, decimal Worth)? best = null;
-        foreach (var type in inventoryTypes)
-        {
-            var inventory = manager->GetInventoryContainer(type);
-            if (inventory == null || !inventory->IsLoaded)
-                continue;
-            for (ushort sourceSlot = 0; sourceSlot < inventory->Size; sourceSlot++)
-            {
-                var item = inventory->GetInventorySlot(sourceSlot);
-                var isHighQuality = item != null &&
-                                    (item->Flags & InventoryItem.ItemFlags.HighQuality) != 0;
-                if (item == null || item->ItemId == 0 || item->Quantity <= 0 ||
-                    !ledger.TryGetPending(item->ItemId, isHighQuality, out var entry) || entry is null)
-                    continue;
-                if (entry.RequireFullStacks && item->Quantity < entry.TargetStackSize)
-                    continue;
-                var quantity = entry.RequireFullStacks
-                    ? (uint)entry.TargetStackSize
-                    : ListingSizePolicy.Next(Math.Min((uint)item->Quantity, entry.PendingQuantity), entry.TargetStackSize);
-                quantity = Math.Min(quantity, entry.PendingQuantity);
-                var bagQuantity = GetBagQuantity(manager, entry.ItemId, entry.IsHighQuality);
-                var surplus = bagQuantity > entry.ReserveQuantity ? bagQuantity - entry.ReserveQuantity : 0;
-                quantity = Math.Min(quantity, surplus);
-                if (quantity == 0 || entry.RequireFullStacks && quantity < entry.TargetStackSize ||
-                    !MarketPriceSafety.IsSafeAutomaticUnitPrice(entry.ItemName, entry.TargetSalePrice, quantity))
-                    continue;
-
-                // Bags are in no useful order, and a free slot is worth more under one
-                // stack than another. The first of equals wins, as before.
-                var worth = worthOfListing is null ? 0m : worthOfListing(entry, quantity);
-                if (worth is { } value && (best is null || value > best.Value.Worth))
-                    best = (type, sourceSlot, quantity, entry, value);
-            }
-        }
-        if (best is not { } chosen)
+        ReadBagSlots(manager);
+        if (NextBagListing.Choose(bagSlots, ledger, worthOfListing) is not { } chosen)
             return false;
 
-        manager->MoveToRetainerMarket(chosen.Type, chosen.Slot, InventoryType.RetainerMarket,
+        manager->MoveToRetainerMarket(chosen.From.Type, chosen.From.Slot, InventoryType.RetainerMarket,
             (ushort)destinationSlot, chosen.Quantity, chosen.Entry.TargetSalePrice);
         pending = new(chosen.Entry.ItemId, chosen.Entry.ItemName, chosen.Quantity, chosen.Entry.TargetSalePrice,
             destinationSlot, chosen.Entry.IsHighQuality);
         return true;
     }
 
-    private readonly List<(InventoryType Type, ushort Slot, uint ItemId, uint Quantity, bool HighQuality)> bagSlots = [];
-    private (InventoryType Type, ushort Slot, uint ItemId, uint Quantity, bool HighQuality)[] bagSlotsBefore = [];
+    private readonly List<BagSlot> bagSlots = [];
+    private BagSlot[] bagSlotsBefore = [];
     private BagListingCandidate[]? bagCandidates;
 
     public IReadOnlyList<BagListingCandidate> ReadBagListingCandidates()
@@ -671,19 +631,7 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
 
         // The slots are read every time, because purchase checks depend on what is really in
         // them. Names, facts and sorting are only worked out again when something changed.
-        bagSlots.Clear();
-        foreach (var type in PlayerInventoryTypes)
-        {
-            var inventory = manager->GetInventoryContainer(type);
-            if (inventory == null || !inventory->IsLoaded)
-                continue;
-            for (ushort slot = 0; slot < inventory->Size; slot++)
-            {
-                var item = inventory->GetInventorySlot(slot);
-                if (item != null && item->ItemId != 0 && item->Quantity > 0)
-                    bagSlots.Add((type, slot, item->ItemId, (uint)item->Quantity, (item->Flags & InventoryItem.ItemFlags.HighQuality) != 0));
-            }
-        }
+        ReadBagSlots(manager);
         if (bagCandidates is not null && CollectionsMarshal.AsSpan(bagSlots).SequenceEqual(bagSlotsBefore))
             return bagCandidates;
 
@@ -699,6 +647,23 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
             .ThenBy(x => x.SourceType)
             .ThenBy(x => x.SourceSlot)
             .ToArray();
+    }
+
+    private void ReadBagSlots(InventoryManager* manager)
+    {
+        bagSlots.Clear();
+        foreach (var type in PlayerInventoryTypes)
+        {
+            var inventory = manager->GetInventoryContainer(type);
+            if (inventory == null || !inventory->IsLoaded)
+                continue;
+            for (ushort slot = 0; slot < inventory->Size; slot++)
+            {
+                var item = inventory->GetInventorySlot(slot);
+                if (item != null && item->ItemId != 0 && item->Quantity > 0)
+                    bagSlots.Add(new(type, slot, item->ItemId, (uint)item->Quantity, (item->Flags & InventoryItem.ItemFlags.HighQuality) != 0));
+            }
+        }
     }
 
     public bool TryListBagItem(
@@ -786,25 +751,6 @@ public sealed unsafe class RetainerListingService : IRetainerListingService
     }
 
     private bool IsAddonVisible(string name) => GetAddon(name) != null;
-
-    private static uint GetBagQuantity(InventoryManager* manager, uint itemId, bool isHighQuality)
-    {
-        uint total = 0;
-        foreach (var type in PlayerInventoryTypes)
-        {
-            var inventory = manager->GetInventoryContainer(type);
-            if (inventory == null || !inventory->IsLoaded)
-                continue;
-            for (ushort slot = 0; slot < inventory->Size; slot++)
-            {
-                var item = inventory->GetInventorySlot(slot);
-                if (item != null && item->ItemId == itemId && item->Quantity > 0 &&
-                    ((item->Flags & InventoryItem.ItemFlags.HighQuality) != 0) == isHighQuality)
-                    total += (uint)item->Quantity;
-            }
-        }
-        return total;
-    }
 
     private static readonly InventoryType[] PlayerInventoryTypes =
     [

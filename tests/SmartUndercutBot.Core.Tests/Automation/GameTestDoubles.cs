@@ -115,7 +115,7 @@ namespace SmartUndercutBot.Automation
         public void StartNow() { Starts++; IsActive = true; RequiresManualRestart = false; }
     }
 
-    public sealed class BagListingController
+    public sealed class TestBagListing : IBagListing
     {
         public bool IsBusy { get; set; }
         public bool IsRetainerListOpen { get; set; } = true;

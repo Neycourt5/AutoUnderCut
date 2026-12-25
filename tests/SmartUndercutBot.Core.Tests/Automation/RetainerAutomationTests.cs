@@ -1286,6 +1286,8 @@ public sealed class RetainerAutomationTests
             WorthOfListing = worthOfListing;
             if (QueuedListingItem != 0 && worthOfListing is not null)
                 ListingCapAnswers.Add(worthOfListing(new(QueuedListingItem, "Queued", 1, 0, 1_000, 1, false), 1) is not null);
+            if (Bags.Count > 0)
+                return ListFromBags(ledger, worthOfListing, out pending);
             if (RefillSlots.TryDequeue(out var refill))
             {
                 Listings.Add(refill);
@@ -1295,6 +1297,25 @@ public sealed class RetainerAutomationTests
             pending = UnverifiedListing ? new(1, "Test Dye", 1, 1000, 0, false) : null;
             if (pending is not null) ListingSubmissions++;
             return pending is not null;
+        }
+        // What is in the player's bags. While there is anything, the plugin's own choice decides what goes up.
+        public List<BagSlot> Bags = [];
+        public Dictionary<uint, string> ItemNames = [];
+        public override IReadOnlyList<BagListingCandidate> ReadBagListingCandidates() => Bags
+            .Select(x => new BagListingCandidate(x.Type, x.Slot, x.ItemId, ItemNames[x.ItemId], x.Quantity, x.IsHighQuality, 999)).ToArray();
+        private bool ListFromBags(ProcurementLedger ledger, Func<ProcurementLedgerEntry, uint, decimal?>? worthOfListing, out PendingAutoListing? pending)
+        {
+            pending = null;
+            var taken = ReadCurrentListings().Select(x => x.Slot).ToHashSet();
+            var open = Enumerable.Range(0, 20).Select(x => (short)x).Where(x => !taken.Contains(x)).DefaultIfEmpty((short)-1).First();
+            if (open < 0 || NextBagListing.Choose(Bags, ledger, worthOfListing) is not { } next)
+                return false;
+            Bags[Bags.IndexOf(next.From)] = next.From with { Quantity = next.From.Quantity - next.Quantity };
+            Bags.RemoveAll(x => x.Quantity == 0);
+            Listings.Add(new(ActiveRetainerId, ActiveRetainerName, open, next.Entry.ItemId, next.Entry.ItemName, next.Quantity,
+                next.Entry.TargetSalePrice, next.Entry.IsHighQuality));
+            pending = new(next.Entry.ItemId, next.Entry.ItemName, next.Quantity, next.Entry.TargetSalePrice, open, next.Entry.IsHighQuality);
+            return true;
         }
         // Stacks the bags put into free slots as soon as a retainer is opened.
         public Queue<RetainerListing> RefillSlots = [];

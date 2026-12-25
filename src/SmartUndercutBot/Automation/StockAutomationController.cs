@@ -7,7 +7,7 @@ public sealed class StockAutomationController(
     ConfigurationService configuration,
     IRetainerAutomation automation,
     ProcurementController procurement,
-    BagListingController bagListing)
+    IBagListing bagListing)
 {
     public bool IsBusy => automation.IsActive || procurement.IsActive || bagListing.IsBusy;
     /// <summary>Working, or waiting between two retainer checks: the time automation is on.</summary>

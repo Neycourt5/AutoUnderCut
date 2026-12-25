@@ -1,4 +1,3 @@
-using Dalamud.Game.Command;
 using Dalamud.Plugin.Services;
 using SmartUndercutBot.Core.Models;
 using SmartUndercutBot.Core.Services;
@@ -40,7 +39,7 @@ public sealed record CuratedBagStock(
     bool SellOff,
     bool ListsLeftovers);
 
-public sealed class BagListingController : IDisposable
+public sealed class BagListingController : IBagListing, IDisposable
 {
     private static readonly HashSet<string> CuratedItems = new(StringComparer.OrdinalIgnoreCase)
     {

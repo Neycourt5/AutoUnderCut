@@ -1006,7 +1006,7 @@ public sealed class ProcurementControllerTests
     public void UnifiedStartResumesStoppedControllersAndChecksRetainersFirst()
     {
         using var run = new Route();
-        var bags = new BagListingController();
+        var bags = new TestBagListing();
         var stock = new StockAutomationController(run.Config, run.Repricing, run.Controller, bags);
         run.Config.Current.ProcurementBudget = 123_000;
         run.Config.Current.BagListingReservePerItem = 250;
@@ -1030,7 +1030,7 @@ public sealed class ProcurementControllerTests
     public void UnifiedStopDisarmsRecurringWorkAndCannotRestartFromBellReopen()
     {
         using var run = new Route();
-        var bags = new BagListingController();
+        var bags = new TestBagListing();
         var stock = new StockAutomationController(run.Config, run.Repricing, run.Controller, bags);
         Assert.True(stock.Start());
         stock.Stop();
@@ -1052,7 +1052,7 @@ public sealed class ProcurementControllerTests
     public void AStopThatCannotBeSavedIsNotedForTheNextStart()
     {
         using var run = new Route();
-        var stock = new StockAutomationController(run.Config, run.Repricing, run.Controller, new BagListingController());
+        var stock = new StockAutomationController(run.Config, run.Repricing, run.Controller, new TestBagListing());
         Assert.True(stock.Start());
         run.Config.SaveProblem = "The disk is full.";
         stock.Stop();
@@ -1066,7 +1066,7 @@ public sealed class ProcurementControllerTests
     public void UnifiedStartDoesNotArmWhenBellIsClosedOrAnotherOperationIsBusy(bool bellOpen, bool busy)
     {
         using var run = new Route();
-        var bags = new BagListingController { IsRetainerListOpen = bellOpen, IsBusy = busy };
+        var bags = new TestBagListing { IsRetainerListOpen = bellOpen, IsBusy = busy };
         var stock = new StockAutomationController(run.Config, run.Repricing, run.Controller, bags);
         Assert.False(stock.Start());
         Assert.NotNull(stock.StartIssue);

@@ -20,7 +20,10 @@
     <Compile Include="../../src/SmartUndercutBot/Services/WealthHistoryService.cs" Link="Production/WealthHistoryService.cs" />
     <Compile Include="../../src/SmartUndercutBot/Automation/AutomationController.cs" Link="Production/AutomationController.cs" />
     <Compile Include="../../src/SmartUndercutBot/Automation/IRetainerAutomation.cs" Link="Production/IRetainerAutomation.cs" />
+    <Compile Include="../../src/SmartUndercutBot/Automation/IBagListing.cs" Link="Production/IBagListing.cs" />
+    <Compile Include="../../src/SmartUndercutBot/Automation/BagListingController.cs" Link="Production/BagListingController.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/IRetainerListingService.cs" Link="Production/IRetainerListingService.cs" />
+    <Compile Include="../../src/SmartUndercutBot/Services/NextBagListing.cs" Link="Production/NextBagListing.cs" />
     <Compile Include="../../src/SmartUndercutBot/Services/IMarketDataService.cs" Link="Production/IMarketDataService.cs" />
     <Compile Include="../../src/SmartUndercutBot/Automation/ProcurementController.cs" Link="Production/ProcurementController.cs" />
     <Compile Include="../../src/SmartUndercutBot/Automation/ProcurementController.Priority.cs" Link="Production/ProcurementController.Priority.cs" />
