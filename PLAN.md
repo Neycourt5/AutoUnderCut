@@ -1,6 +1,6 @@
 # Completed: full slots first, gil kept for good deals, and a net worth graph (v1.0.0.84)
 
-Started 2026-12-24. The user saw 600 Dexterity potions and 3,000 popcorn in their bags, three empty sale slots and a wallet that was spent whenever it reached a million. They asked that all 60 slots be kept filled from the bags, that gil be kept, and that really good deals come before more of the same, and had it researched by a large group of independent agents (75 of them). While that was going on they asked for a clear graph of their net worth on the Overview.
+Started 2026-12-24. The user saw 600 Dexterity potions and 3,000 popcorn in their bags, three empty sale slots and a wallet that was spent whenever it reached a million. They asked that all 60 slots be kept filled from the bags, that gil be kept, and that really good deals come before more of the same, and had it researched by more than 50 independent agents. While that was going on they asked for a clear graph of their net worth on the Overview.
 
 ## What the research found
 
@@ -33,12 +33,13 @@ Read from the player's own log, books and settings of 22 to 24 December, and the
 
 ## Validation
 
-- [x] NNNN tests pass, NNN more than for v1.0.0.83. The Release build has no warnings.
+- [x] 1,409 tests pass, 154 more than for v1.0.0.83. The Release build has no warnings.
 - [x] The loop of 24 December is a test: the player's bags, listings, settings and the offers of that hour, from the saved settings of version 49 on. The old rules buy the popcorn, the new ones do not, fill all 60 slots and still buy what is really good.
 - [x] Seven rival designs were replayed on 36 days of real sales by a referee that none of them had written. All of them beat the old rules, by 9 to 17%, and by 4 to 9% without two dear dyes the game never sold us that cheaply. What was built is what they agree on, because none could be told from the next. With little gil the gain shrinks to about nothing.
-- [x] Simulator with December's markets: NN
+- [x] Simulator with December's markets, nine situations with eight seeds each: better in all nine, by 3 to 17% (65 of 72 pairs) without the two dyes, by 8 to 24% (69 of 72) with them.
 - [x] The settings upgrade was rehearsed on a copy of the live file.
 - [x] The changed parts of the dashboard were drawn without the game.
+- [ ] A last review by further agents is under way. What it finds follows in the next version.
 - [ ] Not run in the game. What to look for is under "To look at in the first live session" below.
 
 None of this is a forecast. The replay and the simulator earn more than the game does, so they only say which rule is better.
@@ -56,7 +57,7 @@ None of this is a forecast. The replay and the simulator earn more than the game
 
 ## Publication
 
-- [ ] Not released yet.
+- [ ] Publish v1.0.0.84 and check its installer.
 
 # Completed: steady sellers, taking a loss, and boards that ignore a click (v1.0.0.83)
 

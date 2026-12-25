@@ -1,8 +1,8 @@
 namespace SmartUndercutBot.Simulation;
 
 /// <summary>
-/// The trading settings. The defaults are the ones the plugin ships with, so a comparison
-/// of two versions changes nothing but the code; a sweep changes one of them.
+/// The trading settings. The defaults are those of 1.0.0.83, so a comparison of two versions
+/// changes nothing but the code; a sweep changes one of them. "Rules=new" sets those of 1.0.0.84.
 /// </summary>
 internal sealed record Settings
 {

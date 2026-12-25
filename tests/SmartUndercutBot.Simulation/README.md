@@ -217,10 +217,10 @@ So compare rules with it, and do not forecast.
 
 ## Old rules against new ones
 
-The rules the next version changes stand in [Rules.cs](Rules.cs), each under the name it has in the
+The rules that 1.0.0.84 changed stand in [Rules.cs](Rules.cs), each under the name it has in the
 plugin's controllers, and behind these settings:
 
-| Setting | 1.0.0.83 | The version after it |
+| Setting | 1.0.0.83 | 1.0.0.84 |
 |---|--:|--:|
 | `CoverageDays`: days of stock bought at the usual margin | 7 | 1.5 |
 | `MarginPointsPerDay`: points of margin on top of it for every further day | 0 (none is bought) | 10 |
@@ -248,32 +248,33 @@ that does not have them, `Rules=new` stops with a message instead of leaving the
 branch from outside it, build against its Core:
 `-p:Core=<path>/src/SmartUndercutBot.Core/SmartUndercutBot.Core.csproj -o <folder>`.
 Any one of the settings can be tried alone, for example `--after EnoughFillsOpenSlots=true`, and
-`"NotBought=Jet Black,Pure White"` leaves lines out, to see how much of a result hangs on them. When
-the new version ships, its values belong in [Settings.cs](Settings.cs) as the defaults.
+`"NotBought=Jet Black,Pure White"` leaves lines out, to see how much of a result hangs on them. The
+defaults in [Settings.cs](Settings.cs) are still those of 1.0.0.83, which the older tables below were
+made with. `Rules=new` is what ships.
 
 ### What came out on 25 December 2026
 
-Eight seeds each, with the Core of the branch the next version is built on. Two figures in one
-place are the old rules and the new ones:
+Eight seeds each, with the rules of 1.0.0.84. Two figures in one place are the old rules and the new
+ones. "Without two dyes" leaves Jet Black and Pure White out on both sides:
 
-| Situation | Profit a day, old rules | new | Change | Better, of 8 | Gil spent a day | Hours away a day | Open slots at home | Popcorn in the bags | Bought thin and deep | Average gil |
-|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| The player's state of 24 December, today's settings | 2,266,612 | 2,652,058 | +17% | 8 | 7.0M / 6.4M | 2.0 / 1.5 | 1.3 / 0.0 | 3,214 / 1,779 | 15% / 0% | 12.7M / 18.4M |
-| The two days its books cover, from 22 December | 2,267,201 | 2,574,229 | +14% | 7 | 13.0M / 13.6M | 2.1 / 2.4 | 5.5 / 0.1 | 3,333 / 2,045 | 10% / 0% | 1.4M / 3.4M |
-| The same, with a seventh of Europe's stock | 2,045,292 | 2,092,286 | +2% | 5 | 5.8M / 4.9M | 1.4 / 1.0 | 3.1 / 0.4 | 1,094 / 814 | 10% / 0% | 15.0M / 18.2M |
-| The same stock with 10 million gil | 2,321,378 | 2,679,129 | +15% | 8 | 7.3M / 6.2M | 2.2 / 1.5 | 1.2 / 0.0 | 3,649 / 1,731 | 15% / 0% | 21.8M / 28.5M |
-| Every slot taken by materia that hardly sells, 4 million gil | 1,645,934 | 1,896,975 | +15% | 7 | 6.1M / 5.4M | 1.3 / 1.2 | 0.5 / 0.0 | 1,326 / 1,646 | 8% / 1% | 3.3M / 4.2M |
-| 1.2 million gil, 18 open slots and empty bags | 2,465,845 | 2,792,448 | +13% | 7 | 7.9M / 7.4M | 1.9 / 1.6 | 1.9 / 0.1 | 1,972 / 1,452 | 10% / 0% | 8.3M / 12.2M |
-| The same, demand doubled on 27-28 December and 3-5 January | 3,078,310 | 3,325,346 | +8% | 6 | 9.1M / 8.1M | 2.4 / 1.8 | 1.5 / 0.1 | 2,879 / 1,946 | 15% / 0% | 17.9M / 21.8M |
-| The same, food and potions lose 20% after a day and stay there | 1,946,173 | 2,109,503 | +8% | 6 | 6.3M / 5.4M | 1.9 / 1.4 | 2.3 / 0.1 | 3,637 / 2,194 | 12% / 0% | 11.9M / 15.4M |
-| The same, materia loses 28% from 26 December to New Year | 2,293,026 | 2,616,508 | +14% | 8 | 7.1M / 6.2M | 1.9 / 1.4 | 1.2 / 0.0 | 3,214 / 1,801 | 14% / 0% | 12.7M / 18.1M |
+| Situation | Profit a day, old rules | new | Change | Better, of 8 | Change without two dyes | Better, of 8 | Gil spent a day | Hours away a day | Open slots at home | Popcorn in the bags | Bought thin and deep | Average gil |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| The player's state of 24 December, today's settings | 2,266,612 | 2,697,060 | +19% | 8 | +10% | 7 | 7.0M / 6.2M | 2.0 / 1.4 | 1.3 / 0.0 | 3,214 / 1,686 | 15% / 0% | 12.7M / 20.3M |
+| The two days its books cover, from 22 December | 2,267,201 | 2,684,123 | +18% | 8 | +17% | 8 | 13.0M / 13.7M | 2.1 / 2.4 | 5.5 / 0.1 | 3,333 / 2,084 | 10% / 1% | 1.4M / 3.4M |
+| The same, with a seventh of Europe's stock | 2,045,292 | 2,204,699 | +8% | 5 | +6% | 7 | 5.8M / 5.0M | 1.4 / 1.1 | 3.1 / 0.7 | 1,094 / 702 | 10% / 0% | 15.0M / 20.3M |
+| The same stock with 10 million gil | 2,321,378 | 2,710,670 | +17% | 8 | +8% | 7 | 7.3M / 6.3M | 2.2 / 1.5 | 1.2 / 0.1 | 3,649 / 1,817 | 15% / 0% | 21.8M / 29.5M |
+| Every slot taken by materia that hardly sells, 4 million gil | 1,645,934 | 2,043,093 | +24% | 8 | +13% | 8 | 6.1M / 5.5M | 1.3 / 1.2 | 0.5 / 0.0 | 1,326 / 1,723 | 8% / 1% | 3.3M / 5.5M |
+| 1.2 million gil, 18 open slots and empty bags | 2,465,845 | 2,950,822 | +20% | 8 | +16% | 8 | 7.9M / 7.5M | 1.9 / 1.7 | 1.9 / 0.1 | 1,972 / 1,376 | 10% / 0% | 8.3M / 14.3M |
+| The same, demand doubled on 27-28 December and 3-5 January | 3,078,310 | 3,438,218 | +12% | 8 | +3% | 5 | 9.1M / 8.2M | 2.4 / 1.8 | 1.5 / 0.1 | 2,879 / 1,786 | 15% / 0% | 17.9M / 24.2M |
+| The same, food and potions lose 20% after a day and stay there | 1,946,173 | 2,258,772 | +16% | 8 | +9% | 8 | 6.3M / 5.6M | 1.9 / 1.4 | 2.3 / 0.3 | 3,637 / 2,304 | 12% / 0% | 11.9M / 17.2M |
+| The same, materia loses 28% from 26 December to New Year | 2,293,026 | 2,656,872 | +16% | 8 | +10% | 7 | 7.1M / 6.2M | 1.9 / 1.4 | 1.2 / 0.0 | 3,214 / 1,807 | 14% / 0% | 12.7M / 20.0M |
 
-62 of the 72 pairs were better with the new rules. Fewer slots stay open, less time is spent
-travelling, less popcorn waits in the bags and nothing thin is bought for lines it is deep in. With
-little stock in Europe nothing is gained for certain.
+69 of the 72 pairs were better with the new rules, and 65 of 72 without the two dyes. Fewer slots stay
+open everywhere. In eight of the nine situations less time is spent travelling and less popcorn waits
+in the bags. Next to nothing thin is bought any more for lines it is deep in.
 
 What each part does, in gil a day with two standard errors, over 16 pairs from `snapshot` and
-`little-gil-europe`:
+`little-gil-europe`. This was measured when a good deal only needed its margin of 45%:
 
 | Part of the new rules | Alone, against the old rules | Left out of the new rules |
 |---|--:|--:|
@@ -285,15 +286,15 @@ What each part does, in gil a day with two standard errors, over 16 pairs from `
 
 - **Extra listings cost gil alone**: with every slot taken and a dozen listings in the bags, other goods
   are not bought at all. With the good deals beside them they cost nothing.
-- **The good deals hang on two dyes**, Jet Black and Pure White at more than 400,000 gil each. Without
-  the two on both sides (`NotBought`) the new rules are still better by 184,000 ±105,000, but the
-  good deals then bring nothing (-19,000 ±73,000). The game has bought neither. It read 138 boards
-  of them in two days and saw no lot at a margin of 45%.
-- **Other numbers**, against the new rules: 1 day and 15 points +64,000 ±88,000 with a sixth less stock,
-  3 days and 5 points -157,000 ±65,000, 8 points or good deals from 35% no difference, 40% of the gil
-  for slow goods instead of 25% +71,000 ±45,000, no materia at all +17,000 ±57,000.
-- **A trip that needs 10 million gil** (`TripMinimumGil`), as the player set it that evening, never comes
-  about in `little-gil-europe` and `september`, whose shelves then run empty.
+- **The good deals hung on two dyes**, Jet Black and Pure White at more than 400,000 gil each. Without
+  the two on both sides they brought nothing (-19,000 ±73,000). The game has bought neither. It read
+  138 boards of them in two days and saw no lot at a margin of 45%. So a good deal now also has to earn
+  25,000 gil a day in each listing it fills. Without the dyes that is better by 0 to 5% (53 of 72 pairs).
+- **Other numbers**, against the new rules and without the dyes, 72 pairs each: 15 points with 1 day or
+  1.5 days no difference, 1.5 days and 8 points -2%, 2 days and 5 points -3.5%, two hours between trips
+  while there is enough stock -4%.
+- **A trip that needs 10 million gil** (`TripMinimumGil`) never comes about in `little-gil-europe` and
+  `september`, whose shelves then run empty. That is what `GilToFillShelves` is for.
 
 ### What the copies of the controllers leave out
 
@@ -306,7 +307,7 @@ the controllers on 24 December 2026. It leaves out:
   two minutes and some thin lots,
 - a smaller lot in the place of one that is gone, and lots that no longer pay by the time they are reached,
 - the hour it waits after the game is started while there is enough stock,
-- the loss clock, which the next version stops as soon as nothing of a line is on sale,
+- the loss clock, which 1.0.0.84 stops as soon as nothing of a line is on sale,
 - taking a listing down again, and the minutes the retainers need for a visit.
 
 ## 1.0.0.77 against this version
