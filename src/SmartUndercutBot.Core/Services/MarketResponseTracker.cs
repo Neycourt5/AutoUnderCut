@@ -9,6 +9,12 @@ namespace SmartUndercutBot.Core.Services;
 // trust a single request id and the last declared count, and since the 2026-09-17
 // game hotfix that let a count of 0 or the wrong page stream finish a read early:
 // two thirds of reads came back empty and the rest without their cheapest rows.
+//
+// The row count alone does not say that the rows are the new ones. The game sets it
+// to the declared number before the first page is there and does not clear what the
+// last look left, which may be from another world. In December 2026, 18 of about
+// 1,500 reads, all of full boards, ended with 70 to 90 of the 100 rows received. So
+// a board that looks complete is only finished once as many listings have arrived.
 public sealed class MarketResponseTracker(TimeProvider? clock = null)
 {
     /// <summary>Rows per server page; a shorter page ends its stream.</summary>
@@ -43,6 +49,7 @@ public sealed class MarketResponseTracker(TimeProvider? clock = null)
     private readonly Queue<int> retiredOrder = [];
     private readonly HashSet<int> requestIds = [];
     private readonly HashSet<ulong> listings = [];
+    private readonly HashSet<ulong> mannequins = [];
     private uint item;
     private int? declared;
     private int countNotices;
@@ -85,6 +92,7 @@ public sealed class MarketResponseTracker(TimeProvider? clock = null)
             pages = 0;
             lastPageRows = boardRows = -1;
             listings.Clear();
+            mannequins.Clear();
             complete = partial = false;
             completion = string.Empty;
             completedAt = default;
@@ -123,7 +131,8 @@ public sealed class MarketResponseTracker(TimeProvider? clock = null)
     /// that began after <see cref="Begin"/>: a board can arrive as more than one
     /// stream, and keeping only the first id is what dropped the cheapest rows.
     /// </summary>
-    public void ReceiveRows(int requestId, uint itemId, IEnumerable<ulong> ids, int pageRows = -1)
+    /// <param name="onMannequin">The rows of this page that stand on a mannequin and cannot be bought at the board.</param>
+    public void ReceiveRows(int requestId, uint itemId, IEnumerable<ulong> ids, int pageRows = -1, IEnumerable<ulong>? onMannequin = null)
     {
         lock (sync)
         {
@@ -148,6 +157,7 @@ public sealed class MarketResponseTracker(TimeProvider? clock = null)
                 added++;
                 if (id != 0) listings.Add(id);
             }
+            mannequins.UnionWith(onMannequin ?? []);
             lastPageRows = pageRows >= 0 ? pageRows : added;
             changed = time.GetUtcNow();
         }
@@ -182,13 +192,23 @@ public sealed class MarketResponseTracker(TimeProvider? clock = null)
             // could only be left over from an earlier one, so they prove nothing.
             if (countNotices == 0 && pages == 0)
                 return false;
-            if (rows >= MaximumRows)
-                return Finish(now, "the board is full", false);
-            // A board can arrive as more than one stream, each declaring its own
-            // count, and the first to finish is not necessarily the cheapest. A
-            // short settle lets a stream that is already under way land first.
-            if (declared is > 0 and var count && rows >= count)
+            // How many listings the board seems to hold in full; zero while rows are missing.
+            var whole = rows >= MaximumRows ? MaximumRows
+                : declared is > 0 and var count && rows >= count ? count : 0;
+            if (whole > 0 && listings.Count >= whole)
+            {
+                if (rows >= MaximumRows)
+                    return Finish(now, "the board is full", false);
+                // A board can arrive as more than one stream, each declaring its own
+                // count, and the first to finish is not necessarily the cheapest. A
+                // short settle lets a stream that is already under way land first.
                 return now - changed >= ShortPageQuiet && Finish(now, "every declared row arrived", false);
+            }
+            // The rows are there by their number, but some may be left from an earlier
+            // look. A missed page must not hold a trip up, so silence ends this too.
+            if (whole > 0)
+                return now - changed >= ShortfallQuiet &&
+                       Finish(now, $"only {listings.Count} of {whole} rows were received", true);
             // Rows are owed - declared by the server or seen arriving - but the board
             // holds none of them. Reading now would report an empty market that is
             // not empty; let the route time the request out and retry it.
@@ -228,9 +248,9 @@ public sealed class MarketResponseTracker(TimeProvider? clock = null)
     }
 
     /// <summary>
-    /// Whether the completed board holds fewer rows than the server declared. The
-    /// cheapest rows arrive first, so a partial board still prices the market, but
-    /// it says less about how deep it is.
+    /// Whether the completed board is missing rows the server declared. The missing
+    /// ones may be the cheapest, so such a board sets no home price and does not
+    /// count as cleared.
     /// </summary>
     public bool IsPartial(uint itemId)
     {
@@ -267,6 +287,25 @@ public sealed class MarketResponseTracker(TimeProvider? clock = null)
 
     public bool Contains(ulong listingId) { lock (sync) return listings.Contains(listingId); }
 
+    /// <summary>
+    /// Whether the server said that this listing stands on a mannequin. The mark in the
+    /// client's own row is no use. The game never writes that byte, so it holds whatever
+    /// was in memory: 4 to 51 of the hundred rows carried it on every board, other ones
+    /// after each start of the game. Going by it hid ordinary offers, on 2026-12-26 the
+    /// fifty-one cheapest of every item.
+    /// </summary>
+    public bool IsOnMannequin(ulong listingId) { lock (sync) return mannequins.Contains(listingId); }
+
+    /// <summary>
+    /// Whether a row of the client's board may be read and bought: it does not stand on a
+    /// mannequin and a page of this request described it. Without any page there is
+    /// nothing to tell left-over rows by, and every row counts.
+    /// </summary>
+    public bool IsOffered(ulong listingId)
+    {
+        lock (sync) return !mannequins.Contains(listingId) && (listings.Count == 0 || listings.Contains(listingId));
+    }
+
     public string Summary
     {
         get
@@ -288,7 +327,7 @@ public sealed class MarketResponseTracker(TimeProvider? clock = null)
             return $"declared {declared?.ToString() ?? "none"} from {countNotices} notice(s)" +
                    (ignoredCounts > 0 ? $" ({ignoredCounts} for another item)" : string.Empty) +
                    $", error {error}, {pages} page(s) from {requestIds.Count} request id(s), " +
-                   $"{listings.Count} row(s) received, board {Math.Max(0, boardRows)}, " +
+                   $"{listings.Count} row(s) received, {mannequins.Count} on a mannequin, board {Math.Max(0, boardRows)}, " +
                    $"last page {(lastPageRows < 0 ? "none" : lastPageRows.ToString())}, " +
                    $"{(time.GetUtcNow() - started).TotalSeconds:N1}s since the request" +
                    (complete ? $"; complete: {completion}{(partial ? " (partial)" : string.Empty)}" : "; not complete");

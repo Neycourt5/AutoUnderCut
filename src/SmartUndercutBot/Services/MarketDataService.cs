@@ -100,8 +100,12 @@ public sealed class MarketDataService : IMarketDataService, IDisposable
             return;
         request.ResolveItem(receivedItemId);
 
-        var rows = offerings.ItemListings
+        var page = offerings.ItemListings
             .Where(x => request.ResolvedItemId == 0 || x.ItemId == request.ResolvedItemId)
+            .ToArray();
+        // What stands on a mannequin cannot be bought at the board and is no rival.
+        var offered = page
+            .Where(x => !x.OnMannequin)
             .Select(x => new MarketListing(
                 x.PricePerUnit,
                 x.ItemQuantity,
@@ -115,7 +119,7 @@ public sealed class MarketDataService : IMarketDataService, IDisposable
         // not one event for the complete result page. Aggregate packets sharing the
         // request ID and finish after a short quiet period. This also prevents a late
         // packet from the previous same-item search becoming the next row's result.
-        request.AddOfferingsPacket(offerings.RequestId, rows);
+        request.AddOfferingsPacket(offerings.RequestId, page.Length, offered);
     }
 
     private void OnHistoryReceived(IMarketBoardHistory history)
@@ -186,7 +190,10 @@ public sealed class MarketDataService : IMarketDataService, IDisposable
                 ResolvedItemId = resolvedItemId;
         }
 
-        public void AddOfferingsPacket(int requestId, IReadOnlyList<MarketListing> listings)
+        /// <param name="pageRows">
+        /// Rows of the page, with those not offered: its length says whether another page may follow.
+        /// </param>
+        public void AddOfferingsPacket(int requestId, int pageRows, IReadOnlyList<MarketListing> listings)
         {
             int generation;
             TimeSpan quiet;
@@ -198,11 +205,11 @@ public sealed class MarketDataService : IMarketDataService, IDisposable
                     return;
                 RequestId = requestId;
                 OfferingPackets++;
-                RowsSeen += listings.Count;
+                RowsSeen += pageRows;
                 foreach (var listing in listings)
                     accumulatedListings.Add(listing);
                 rivalSeen = rivalSeen || listings.Any(isRival!);
-                quiet = MarketReadPolicy.QuietAfter(listings.Count, RowsSeen, rivalSeen);
+                quiet = MarketReadPolicy.QuietAfter(pageRows, RowsSeen, rivalSeen);
                 generation = ++packetGeneration;
             }
             _ = CompleteAfterQuietPeriodAsync(generation, quiet);

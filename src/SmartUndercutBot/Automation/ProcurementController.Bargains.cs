@@ -150,17 +150,25 @@ public sealed partial class ProcurementController
         }
 
         finishedBargainSweeps.Add((WorldName, template.ItemId, template.IsHighQuality));
-        // A sweep ends for two very different reasons. If nothing at our price is
-        // left on the board the market really is clean and the next trip should not
-        // come back. If listings remain and only the wallet or the bags stopped us,
-        // this is exactly the market to open the next circuit on.
+        // A sweep ends for two very different reasons. If nothing worth a sale slot
+        // is left at our price the market really is clean and the next trip should
+        // not come back. If such lots remain and only the wallet or the bags stopped
+        // us, this is exactly the market to open the next circuit on. A single cheap
+        // unit is not one: it would not earn what a slot has to earn.
         var remaining = market.ReadLiveListings(template.ItemId).Where(x =>
             x.IsHighQuality == template.IsHighQuality &&
             !goneListingIds.Contains((WorldName, x.ListingId)) &&
             !excludedListingIds.Contains(x.ListingId) &&
-            x.PricePerUnit <= maximumPrice).ToArray();
+            x.PricePerUnit <= maximumPrice &&
+            config.Fees.NetProceeds(template.TargetSalePrice, x.Quantity) >=
+                (decimal)GetPurchaseCost(x) + config.ProcurementMinimumProfitPerSaleSlot).ToArray();
+        // What did not arrive may still be on the board, so it does not count as cleared.
+        var partial = market.IsListingBoardPartial(template.ItemId);
         if (remaining.Length == 0)
-            sweptCleanMarkets.Add((WorldName, template.ItemId, template.IsHighQuality));
+        {
+            if (!partial)
+                sweptCleanMarkets.Add((WorldName, template.ItemId, template.IsHighQuality));
+        }
         else
             // Stock is still on the board at our price and we stopped anyway. Record
             // which limit bound, so the next trip knows how hard to try to get back.
@@ -171,15 +179,17 @@ public sealed partial class ProcurementController
         var units = CollectOwnedStock().Where(x => x.ItemId == template.ItemId &&
             x.IsHighQuality == template.IsHighQuality).Sum(x => (long)x.Quantity);
         var reasons = refreshed.DecisionLog.Where(x => !x.Selected).Select(x => x.Reason).Distinct().ToArray();
+        var notAll = remaining.Length == 0 && partial
+            ? " Not all offers on the board arrived, so it is not counted as cleared." : string.Empty;
         log.Add(AutomationLogLevel.Information,
             $"BARGAIN SWEEP COMPLETE for {template.ItemName} on {WorldName}: no further live listing at or below " +
             $"{maximumPrice:N0} gil meets the current profit, budget, demand and bag-space checks. " +
             $"Holding {units:N0} resale units; {SpendableGil():N0} spendable gil remains" +
             (others.Length > 0 ? $", {kept:N0} of it for {others.Length} other planned purchase(s). " : ". ") +
             (reasons.Length > 0 ? string.Join("; ", reasons)
-                : remaining.Length == 0 ? "Nothing is left at that price."
+                : remaining.Length == 0 ? partial ? string.Empty : "Nothing worth a sale slot is left at that price."
                 : live.Length == 0 ? "What is left costs more than the gil it may use or no longer leaves the margin."
-                : "What is left does not fit the plan."));
+                : "What is left does not fit the plan.") + notAll);
         AdvanceOrder();
         return false;
     }

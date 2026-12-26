@@ -147,7 +147,9 @@ public sealed partial class ProcurementController
         // An empty home board cannot be told from a read that went wrong, and a resale
         // price must never be built on that. On an away world it only decides where not to
         // travel, and keeping yesterday's rows instead sent trips back to a cleared board.
-        if (priceMemory?.Invoke() is not { } memory || boardEmpty && atHome || string.IsNullOrWhiteSpace(WorldName))
+        // The same goes for a home board of which not every offer arrived.
+        if (priceMemory?.Invoke() is not { } memory || atHome && (boardEmpty || market.IsListingBoardPartial(itemId)) ||
+            string.IsNullOrWhiteSpace(WorldName))
             return;
         var rule = configuration.Current.ProcurementRules.FirstOrDefault(x => x.ItemId == itemId && x.Enabled);
         var now = seenAt ?? timeProvider.GetUtcNow();

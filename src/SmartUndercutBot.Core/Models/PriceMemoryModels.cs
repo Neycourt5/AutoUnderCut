@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace SmartUndercutBot.Core.Models;
 
 /// <summary>
@@ -172,10 +175,34 @@ public sealed record WorldQualityFigures(uint LowestPrice, uint AverageSalePrice
 /// <summary>The persisted shape of the price memory.</summary>
 public sealed class PriceMemoryData
 {
-    public int Version { get; set; } = 1;
+    /// <summary>
+    /// What is written now. Live board readings of an older file are left out: until 1.0.0.87
+    /// offers could be hidden on a board, so its prices are not to be trusted.
+    /// </summary>
+    public const int CurrentVersion = 2;
+
+    /// <summary>The version of the file that was read; zero when it names none or no number.</summary>
+    [JsonConverter(typeof(FileVersionConverter))]
+    public int Version { get; set; }
     public List<WorldPriceSnapshot> Worlds { get; set; } = [];
     public List<HomeMarketSnapshot> Home { get; set; } = [];
     public List<RetainerSale> Sales { get; set; } = [];
     public List<MarketCandidate> Candidates { get; set; } = [];
     public DateTimeOffset? CandidatesObservedAt { get; set; }
+}
+
+/// <summary>Reads anything but a whole number as zero, so that an odd version does not cost the whole file.</summary>
+internal sealed class FileVersionConverter : JsonConverter<int>
+{
+    public override bool HandleNull => true;
+
+    public override int Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var version))
+            return version;
+        reader.Skip();
+        return 0;
+    }
+
+    public override void Write(Utf8JsonWriter writer, int value, JsonSerializerOptions options) => writer.WriteNumberValue(value);
 }

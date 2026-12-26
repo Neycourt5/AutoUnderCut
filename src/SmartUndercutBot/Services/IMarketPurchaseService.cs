@@ -61,8 +61,8 @@ public interface IMarketPurchaseService
     TimeSpan? ListingRequestAge(uint itemId) => null;
 
     /// <summary>
-    /// Whether the finished board holds fewer rows than the server declared. Such
-    /// a board still has the cheapest rows, but cannot speak for market depth.
+    /// Whether the finished board is missing rows the server declared. The missing
+    /// ones may be the cheapest.
     /// </summary>
     bool IsListingBoardPartial(uint itemId) => false;
 

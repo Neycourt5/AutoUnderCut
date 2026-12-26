@@ -43,6 +43,56 @@ public sealed class BargainRevisitTests
         Assert.Empty(run.Config.Current.RememberedBargains);
     }
 
+    // One cheap unit left behind kept a cleared market on the list of places to go back to.
+    [Fact]
+    public void ACheapLotTooSmallForASaleSlotDoesNotBringATripBack()
+    {
+        using var run = BulkRoute(3, 25);
+        run.Config.Current.ProcurementMinimumProfitPerSaleSlot = 5_000;
+        var board = run.Game.LiveProvider!;
+        run.Game.LiveProvider = (world, item) => world == "Cactuar"
+            ? [.. board(world, item), new(3, item, 4, 4, 1_799, 1, true, 89)]
+            : board(world, item);
+        Complete(run);
+
+        Assert.Equal(3, run.Game.Purchases);
+        Assert.Contains(run.Log.Messages, x => x.Contains("BARGAIN SWEEP COMPLETE"));
+        Assert.Empty(run.Config.Current.RememberedBargains);
+    }
+
+    [Theory]
+    [InlineData(false, false, 0)]
+    [InlineData(true, false, 1)] // An offer that did not arrive may still be there.
+    [InlineData(true, true, 1)] // It is said also when the plan gives its own reason.
+    public void OnlyABoardThatArrivedInFullCountsAsCleared(bool partial, bool smallLot, int remembered)
+    {
+        using var run = BulkRoute(3, 25);
+        if (smallLot)
+        {
+            run.Config.Current.ProcurementMinimumProfitPerSaleSlot = 5_000;
+            var board = run.Game.LiveProvider!;
+            run.Game.LiveProvider = (world, item) => world == "Cactuar"
+                ? [.. board(world, item), new(3, item, 4, 4, 1_799, 1, true, 89)]
+                : board(world, item);
+        }
+        run.Config.Current.RememberedBargains =
+        [
+            new()
+            {
+                WorldName = "Cactuar", ItemId = 1, ItemName = "Popcorn", IsHighQuality = true,
+                UnitPrice = 1_799, UnitsBought = 650, StopReason = BargainStopReason.OutOfGil,
+                ObservedAt = DateTimeOffset.UtcNow.AddMinutes(-30),
+            },
+        ];
+        run.Game.PartialBoard = (world, _) => partial && world == "Cactuar";
+        Complete(run);
+
+        Assert.Equal(3, run.Game.Purchases);
+        Assert.Contains(run.Log.Messages, x => x.Contains("BARGAIN SWEEP COMPLETE"));
+        Assert.Equal(partial, run.Log.Messages.Any(x => x.Contains("not counted as cleared")));
+        Assert.Equal(remembered, run.Config.Current.RememberedBargains.Count);
+    }
+
     [Fact]
     public void TheNextTripOpensOnTheRememberedWorld()
     {

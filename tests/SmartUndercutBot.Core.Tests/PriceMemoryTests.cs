@@ -160,11 +160,41 @@ public sealed class PriceMemoryTests
         Assert.Equal(Now, restored.CandidatesObservedAt);
     }
 
+    // Offers could be hidden on a board until 1.0.0.87, and every file said version 1.
+    [Theory]
+    [InlineData("\"Version\":1,")]
+    [InlineData("\"Version\":0,")]
+    [InlineData("\"Version\":null,")]
+    [InlineData("\"Version\":\"2\",")]
+    [InlineData("")]
+    public void LiveBoardReadingsOfAnOlderFileAreLeftOut(string version)
+    {
+        var old = new PriceMemory();
+        old.RecordWorld("Exodus", 49240, true, PriceSource.LiveBoard, Now, [Row(1_000, 99, world: "Exodus")]);
+        old.RecordWorld("Marilith", 49240, true, PriceSource.Universalis, Now, [Row(1_200, 99, world: "Marilith")]);
+        old.RecordHome(new(49240, true, PriceSource.LiveBoard, Now, 9_999, 1, 1, 1m, 1m, 1, 1));
+        old.RecordHome(new(49240, true, PriceSource.Universalis, Now.AddHours(-1), 2_997, 20, 743, 374m, 9m, 3_000, 50));
+        old.RecordSale(new(Now, 49240, true, 50, 142_000, 2));
+        old.ReplaceCandidates([new(49240, "Caramel Popcorn", true, "Meals", 2_081m, 35m, 2_694, 1_450, "Marilith",
+            "stable", PriceSource.Saddlebag, Now)], Now);
+        var json = JsonSerializer.Serialize(old.ToData()).Replace("\"Version\":2,", version);
+
+        var loaded = new PriceMemory(JsonSerializer.Deserialize<PriceMemoryData>(json));
+
+        Assert.Equal(2, loaded.LeftOutReadings);
+        Assert.Equal("Marilith", Assert.Single(loaded.FreshWorlds(49240, true, Now, TimeSpan.FromHours(2))).World);
+        Assert.Equal(2_997u, loaded.LatestHome(49240, true, Now, TimeSpan.FromHours(2))!.LowestCompetitor);
+        Assert.Equal((1, 1), (loaded.SaleCount, loaded.Candidates.Count));
+        // What is written from it counts in full.
+        Assert.Equal(0, new PriceMemory(loaded.ToData()).LeftOutReadings);
+    }
+
     [Fact]
     public void LoadingDropsDamagedEntriesInsteadOfFailing()
     {
         var data = new PriceMemoryData
         {
+            Version = PriceMemoryData.CurrentVersion,
             Worlds = [null!, new WorldPriceSnapshot("", 1, true, PriceSource.LiveBoard, Now, 0, 0, []),
                 new WorldPriceSnapshot("Exodus", 1, true, PriceSource.LiveBoard, Now, 1, 1, null!)],
             Sales = [null!, new RetainerSale(Now, 0, true, 1, 1, 0)],

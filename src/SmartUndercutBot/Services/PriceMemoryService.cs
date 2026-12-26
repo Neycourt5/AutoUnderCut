@@ -61,8 +61,13 @@ public sealed class PriceMemoryService : IDisposable
         if (data is not null)
             log.Add(AutomationLogLevel.Information,
                 $"PRICE MEMORY: loaded {Memory.WorldSnapshotCount:N0} world reading(s), {Memory.HomeSnapshotCount:N0} home " +
-                $"reading(s), {Memory.SaleCount:N0} recorded sale(s) and {Memory.Candidates.Count:N0} scan candidate(s).");
-        return Memory.Revision;
+                $"reading(s), {Memory.SaleCount:N0} recorded sale(s) and {Memory.Candidates.Count:N0} scan candidate(s)." +
+                (Memory.LeftOutReadings > 0
+                    ? $" {Memory.LeftOutReadings:N0} price reading(s) taken at market boards by an earlier version were left out, " +
+                      "because offers on a board could stay hidden from it. Those boards are read again."
+                    : string.Empty));
+        // An outdated file is written again soon, so that this happens only once.
+        return data is { Version: < PriceMemoryData.CurrentVersion } ? -1 : Memory.Revision;
     }
 
     public void Dispose() => Flush();

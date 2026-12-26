@@ -1,6 +1,6 @@
 # How it buys and sells
 
-The rules as of version 1.0.0.86, settings version 50. The code is the authority; the file
+The rules as of version 1.0.0.87, settings version 50. The code is the authority; the file
 names are given so each rule can be checked there. Earlier versions of this document are in the
 Git history.
 
@@ -34,7 +34,8 @@ Readings are kept in the price memory (`PriceMemory`) for seven days and own sal
 **No remembered or public price is ever bought on.** They only decide where to look.
 
 A live board counts as read when every row the game announced has arrived and nothing has changed
-for a moment (`MarketResponseTracker`). A retainer check only needs the cheapest rival, so it is
+for a moment (`MarketResponseTracker`). If some never come, three silent seconds end the wait. Rows
+left from an earlier look and offers that stand on a mannequin are passed over. A retainer check only needs the cheapest rival, so it is
 content with the first pages, unless nothing but your own listings or the other quality is on them
 (`MarketReadPolicy`). An empty board is believed after 2.5 seconds of silence, is never used as a home
 price, and is read again.

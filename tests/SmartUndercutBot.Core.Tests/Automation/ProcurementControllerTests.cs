@@ -2061,6 +2061,37 @@ public sealed class ProcurementControllerTests
         Assert.Equal(2, run.Game.Searches.Count(s => s.World == "Siren" && s.Item == 2));
     }
 
+    // The cheapest offers may be the ones that did not arrive, so the rest must not set the resale price.
+    [Fact]
+    public void AHomeBoardThatDidNotArriveInFullGivesNoHomePrice()
+    {
+        var memory = new PriceMemory();
+        using var run = new Route(priority: true, memory: memory);
+        run.Config.Current.ProcurementRules.Add(new()
+        {
+            ItemId = 2, ItemName = "Stew", AllowHighQuality = true, RequireHighQuality = true, HuntOnTour = true,
+        });
+        var sales = Enumerable.Range(1, 3)
+            .Select(i => new ProcurementSale(2_000, 233, true, DateTimeOffset.UtcNow.AddDays(-i))).ToArray();
+        run.Game.DemandMarkets = [new(1, "Popcorn", [], sales), new(2, "Stew", [], sales)];
+        run.Game.AutomaticWorldArrival = run.Game.AutomaticPurchaseConfirmation = true;
+        run.Game.LiveProvider = (world, item) => world == "Siren"
+            ? [new(0, item, 10 + item, 20 + item, 2000, 99, true, 0)]
+            : [new(0, item, 30 + item, 40 + item, 1000, 99, true, 4950)];
+        run.Game.PartialBoard = (world, item) => world == "Siren" && item == 2;
+        run.Repricing.IsActive = false;
+        run.Controller.RunNow();
+        for (var i = 0; i < 500 && run.Controller.IsActive; i++) run.Tick(2);
+        Assert.Equal(ProcurementState.Completed, run.Controller.State);
+        Assert.Contains(run.Log.Messages, m => m.Contains("PRICE CHECK") && m.Contains("Siren: Stew") &&
+            m.Contains("gives no home price"));
+        Assert.Contains(run.Controller.HomeReferencePrices, p => p.ItemId == 1);
+        Assert.DoesNotContain(run.Controller.HomeReferencePrices, p => p.ItemId == 2);
+        Assert.Contains(memory.ToData().Home, x => x.ItemId == 1);
+        Assert.DoesNotContain(memory.ToData().Home, x => x.ItemId == 2);
+        Assert.Equal(2, run.Game.Searches.Count(s => s.World == "Siren" && s.Item == 2));
+    }
+
     [Fact]
     public void AnEmptyAwayBoardIsReadAgainOnTheNextCircuit()
     {
@@ -2438,6 +2469,9 @@ public sealed class ProcurementControllerTests
             return true;
         }
         public bool AreListingsReady(uint itemId) => ListingsReady;
+        // Boards of which not every offer arrived.
+        public Func<string, uint, bool>? PartialBoard { get; set; }
+        public bool IsListingBoardPartial(uint itemId) => PartialBoard?.Invoke(World, itemId) == true;
         public void ResetListingRequest() { sessionItem = 0; }
         // How long ago the result row was opened; null until it has been.
         public TimeSpan? RequestAge { get; set; }

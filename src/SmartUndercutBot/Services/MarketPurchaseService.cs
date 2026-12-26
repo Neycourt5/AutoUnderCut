@@ -91,7 +91,8 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
 
     private void OnOfferings(IMarketBoardCurrentOfferings offerings) => response.ReceiveRows(
         offerings.RequestId, offerings.ItemListings.FirstOrDefault()?.ItemId ?? 0,
-        offerings.ItemListings.Select(x => x.ListingId), offerings.ItemListings.Count);
+        offerings.ItemListings.Select(x => x.ListingId), offerings.ItemListings.Count,
+        offerings.ItemListings.Where(x => x.OnMannequin).Select(x => x.ListingId));
 
     /// <summary>
     /// Rows for <paramref name="itemId"/> that the client's board holds right now.
@@ -230,9 +231,10 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
         var generation = response.Generation;
         if (loggedGeneration == generation) return;
         loggedGeneration = generation;
+        var proxy = InfoProxyItemSearch.Instance();
         log.Add(AutomationLogLevel.Information,
             $"MARKET READ {outcome} for {requestedItemName}: {response.Describe()}, " +
-            $"waiting flag {(InfoProxyItemSearch.Instance() is var proxy && proxy != null && proxy->WaitingForListings)}.");
+            $"waiting flag {(proxy != null && proxy->WaitingForListings)}.");
     }
 
     private void ReportSearchStatus()
@@ -481,8 +483,9 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
         // WaitingForListings stays set on this client after a complete response, so
         // gating on it returned an empty board with every row already in memory.
         // The tracker decides when the board has finished; the board itself is read.
-        // Filtering rows by the packets the tracker kept is what hid the cheapest
-        // listings once the game began delivering a board in more than one stream.
+        // Rows no page of this request described are left from an earlier look and
+        // are passed over. Pages of every stream count: keeping only those of the
+        // first once hid the cheapest listings.
         if (!IsBoardReady(proxy, itemId))
             return [];
 
@@ -492,7 +495,7 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
         for (var index = 0; index < count; index++)
         {
             var row = source[index];
-            if (row.ItemId == itemId && row.UnitPrice > 0 && row.Quantity > 0 && !row.IsMannequin)
+            if (row.ItemId == itemId && row.UnitPrice > 0 && row.Quantity > 0 && response.IsOffered(row.ListingId))
                 result.Add(new(index, row.ItemId, row.ListingId, row.RetainerId,
                     row.UnitPrice, row.Quantity, row.IsHqItem, row.TotalTax));
         }
@@ -531,7 +534,7 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
             if (row.ItemId != expected.ItemId || row.UnitPrice == 0 || row.UnitPrice > expected.MaximumAcceptableUnitPrice ||
                 row.Quantity == 0 || row.Quantity > expected.Quantity || row.IsHqItem != expected.IsHighQuality ||
                 excludedRetainerIds.Contains(row.RetainerId) || excludedListingIds.Contains(row.ListingId) ||
-                row.IsMannequin)
+                !response.IsOffered(row.ListingId))
                 continue;
             candidates.Add(new(index, row.ItemId, row.ListingId, row.RetainerId,
                 row.UnitPrice, row.Quantity, row.IsHqItem, row.TotalTax));
@@ -546,7 +549,7 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
     {
         var proxy = InfoProxyItemSearch.Instance();
         // Every field of the row is re-validated against the live board below, so
-        // a row the tracker never saw arrive cannot be bought in a changed state.
+        // that a row which changed since it was read cannot be bought.
         if (!IsBoardReady(proxy, listing.ItemId) ||
             !IsAddonVisible("ItemSearchResult") || listing.Index < 0 ||
             listing.Index >= proxy->ListingCount || listing.Index >= proxy->Listings.Length)
@@ -555,7 +558,7 @@ public sealed unsafe class MarketPurchaseService : IMarketPurchaseService, IDisp
         fixed (MarketBoardListing* rows = source)
         {
             var row = &rows[listing.Index];
-            if (row->IsMannequin || row->ListingId != listing.ListingId || row->RetainerId != listing.RetainerId ||
+            if (!response.IsOffered(row->ListingId) || row->ListingId != listing.ListingId || row->RetainerId != listing.RetainerId ||
                 row->ItemId != listing.ItemId || row->UnitPrice != listing.PricePerUnit ||
                 row->Quantity != listing.Quantity || row->IsHqItem != listing.IsHighQuality ||
                 row->TotalTax != listing.TotalTax)

@@ -201,13 +201,75 @@ public sealed class MarketResponseTrackerTests
     }
 
     [Fact]
-    public void AFullBoardCompletesAtOnce()
+    public void AFullBoardCompletesAtOnceWhenItsHundredRowsArrived()
     {
         var time = new Clock();
         var tracker = new MarketResponseTracker(time);
         tracker.Begin(42);
-        tracker.ReceiveRows(10, 42, Ids(1, 10), 10);
+        tracker.ReceiveCount(42, 100, 0);
+        for (var page = 0; page < 10; page++)
+            tracker.ReceiveRows(10, 42, Ids(page * 10 + 1, 10), 10);
         Assert.True(tracker.IsReady(42, MarketResponseTracker.MaximumRows));
+        Assert.False(tracker.IsPartial(42));
+    }
+
+    // The board counts a hundred rows from the start: what the last look left is still there.
+    [Fact]
+    public void RowsLeftFromAnEarlierLookDoNotFinishAFullBoard()
+    {
+        var time = new Clock();
+        var tracker = new MarketResponseTracker(time);
+        tracker.Begin(42);
+        tracker.ReceiveCount(42, 100, 0);
+        Assert.False(tracker.IsReady(42, 100));
+        for (var page = 0; page < 10; page++)
+        {
+            time.Advance(350);
+            Assert.False(tracker.IsReady(42, 100));
+            tracker.ReceiveRows(10, 42, Ids(page * 10 + 1, 10), 10);
+        }
+        Assert.True(tracker.IsReady(42, 100));
+        Assert.False(tracker.IsPartial(42));
+    }
+
+    // The same page twice is not two pages.
+    [Theory]
+    [InlineData(100, 100)]
+    [InlineData(16, 16)]
+    public void AMissedPageEndsTheWaitAfterSilenceAndReadsAsPartial(int declared, int rows)
+    {
+        var time = new Clock();
+        var tracker = new MarketResponseTracker(time);
+        tracker.Begin(42);
+        tracker.ReceiveCount(42, declared, 0);
+        tracker.ReceiveRows(10, 42, Ids(1, 10), 10);
+        tracker.ReceiveRows(10, 42, Ids(1, 10), 10);
+        Assert.False(tracker.IsReady(42, rows));
+        time.Advance(2_900);
+        Assert.False(tracker.IsReady(42, rows));
+        time.Advance(100);
+        Assert.True(tracker.IsReady(42, rows));
+        Assert.True(tracker.IsPartial(42));
+        Assert.Contains($"only 10 of {declared} rows", tracker.Describe());
+    }
+
+    [Fact]
+    public void OnlyRowsOfAReceivedPageAreOffered()
+    {
+        var time = new Clock();
+        var tracker = new MarketResponseTracker(time);
+        tracker.Begin(42);
+        // Without a single page there is nothing to tell left-over rows by.
+        tracker.ReceiveCount(42, 3, 0);
+        Assert.True(tracker.IsOffered(99));
+        tracker.ReceiveRows(10, 42, Ids(1, 3), 3, [2]);
+        Assert.Equal([1UL, 3UL], new ulong[] { 1, 2, 3, 99 }.Where(tracker.IsOffered));
+        Assert.True(Settled(tracker, time, 42, 3));
+        // We buy the first one and the client removes it: the others stay buyable.
+        Assert.True(tracker.IsReady(42, 2));
+        Assert.True(tracker.IsOffered(3));
+        tracker.Begin(42);
+        Assert.True(tracker.IsOffered(99));
     }
 
     [Fact]
@@ -364,6 +426,49 @@ public sealed class MarketResponseTrackerTests
         time.Advance(10000);
         Assert.False(tracker.IsReady(42, 0));
         Assert.Contains("error 500", tracker.Summary);
+    }
+
+    // The game's own mark hid the 51 cheapest offers of every board on 2026-12-26.
+    [Fact]
+    public void OnlyTheServerSaysWhatStandsOnAMannequin()
+    {
+        var tracker = new MarketResponseTracker(new Clock());
+        tracker.Begin(42);
+        tracker.ReceiveRows(10, 42, Ids(1, 10), 10, [3]);
+        tracker.ReceiveRows(10, 42, Ids(11, 5), 5, [12, 14]);
+        Assert.Equal([3UL, 12UL, 14UL], Ids(1, 15).Where(tracker.IsOnMannequin));
+        // A row that no page described is not said to stand on one.
+        Assert.False(tracker.IsOnMannequin(99));
+        // The session log line of a read gives the server's number.
+        Assert.Contains("15 row(s) received, 3 on a mannequin", tracker.Describe());
+    }
+
+    [Fact]
+    public void AMannequinIsForgottenWithTheNextRequest()
+    {
+        var tracker = new MarketResponseTracker(new Clock());
+        tracker.Begin(42);
+        tracker.ReceiveRows(10, 42, Ids(1, 3), 3, [2]);
+        tracker.Begin(43);
+        Assert.False(tracker.IsOnMannequin(2));
+        // Late pages of the old request, and pages of another item, mark nothing.
+        tracker.ReceiveRows(10, 42, Ids(1, 3), 3, [2]);
+        tracker.ReceiveRows(11, 44, Ids(5, 2), 2, [5]);
+        Assert.DoesNotContain(Ids(1, 6), tracker.IsOnMannequin);
+        tracker.ReceiveRows(12, 43, Ids(7, 2), 2, [8]);
+        Assert.True(tracker.IsOnMannequin(8));
+    }
+
+    [Fact]
+    public void AMannequinStillCountsAsARowOfTheBoard()
+    {
+        var time = new Clock();
+        var tracker = new MarketResponseTracker(time);
+        tracker.Begin(42);
+        tracker.ReceiveCount(42, 3, 0);
+        tracker.ReceiveRows(10, 42, Ids(1, 3), 3, [1, 2, 3]);
+        Assert.True(Settled(tracker, time, 42, 3));
+        Assert.False(tracker.IsPartial(42));
     }
 
     private sealed class Clock : TimeProvider

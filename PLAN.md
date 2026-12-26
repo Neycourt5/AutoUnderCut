@@ -1,3 +1,42 @@
+# Completed: trips see every offer on a market board (v1.0.0.87)
+
+2026-12-26. Both trips of that morning bought nothing. One of them took 574,998 gil for the lowest price of Jet Black Dye at home, where the cheapest offer stood at 449,976. Trips have left out some of the offers on every board since v1.0.0.49. The user asked to have the repair published and installed.
+
+## What was wrong
+
+- **A mark the game never writes.** A row of the market board carries a byte that was read as "stands on a mannequin" (`MarketBoardListing.IsMannequin`). Such an offer cannot be bought at the board, so those rows were left out. But the game never writes that byte. It holds whatever was in that memory before, so other rows of every board were missing after each start of the game, and always the same ones until the next start.
+- **How many:** of 100 rows, 4 on 23 December, 17 on the 24th and 25th, 10 in the first session of the 26th, and since 09:03 that day the 51 cheapest. Goods with no more offers than that looked as if nobody sold them.
+- **What it did.** Trips passed over cheap offers, and home prices could look higher than they were. The checks at the retainers read their prices in another way, so undercutting was right all the time.
+- **What it cost** in the days before cannot be told from the logs. On 23 to 25 December the two cheapest offers of normal quality were never among the missing ones, so it was probably little.
+
+## What was done
+
+- [x] A. **The page the server sends decides.** It says of every listing whether it stands on a mannequin, and that is what reading, choosing and buying go by now (`MarketResponseTracker.IsOffered`).
+- [x] B. **Prices read with offers missing are left out once.** They would have steered trips for up to a day after the update. The price memory is version 2 now. From an older file the readings taken at market boards are not taken over, the log says so once, and the boards are read again. Sales, public prices and the goods found by the daily look stay. v1.0.0.86 can still read the file.
+- [x] C. **Rows left from an earlier look are no offers.** The game sets the number of rows before the first page is there and does not clear the old ones, which can be from another world. So a full board could be taken for finished before its last page: 18 of 1,553 reads ended with 70 to 90 of 100 rows received. Now it is finished when that many listings have arrived. If a page never comes, three silent seconds end the wait, and the read counts as incomplete. Rows no page described are neither read nor bought.
+- [x] D. **A lot too small for a sale slot does not bring a trip back.** One cheap single unit kept a cleared market on the list of places to return to. Only lots that earn the least profit of a lot count now.
+- [x] E. The retainer price check takes no offer on a mannequin for a rival. Nobody can buy that at the board either.
+- [x] F. `MARKET READ` says how many rows the server marks as standing on a mannequin.
+- [x] G. **A board of which not every offer arrived sets no home price.** The cheapest may be the missing ones. Such a board is not remembered and is read again before buying, and a market swept on it does not count as cleared (the first half of P6 below).
+
+Settings stay at version 50.
+
+## The crash of that night has a cause now
+
+It was put down to the change of the data center under v1.0.0.86. That was only the moment. ReShade's add-on "Generic Depth" does not survive a change of the size of the game window, such as Windows makes when all monitors are switched off. The game then crashes the next time its connection goes quiet, seconds or hours later, and a change of the data center is such a moment. A small test program with the same ReShade crashed the same way in three of three runs, and in none of two with that add-on switched off. This plugin has no part in it. By its source, the standard version of ReShade 6.9.1 still has the fault. The version with full add-on support does not, and it came through the same test. With an affected version, leave the monitors on while the game runs.
+
+## Validation
+
+- [x] 1,650 tests pass, 20 more than for v1.0.0.86. The Release build has no warnings.
+- [x] Reviewed for the cause, for what it had done to the trips, for the reading of boards (all 1,553 logged reads played again) and for the price memory (with a copy of the player's own). Nothing serious. G comes from there.
+- [x] Simulator with December's markets, with the rows that were missing on 25 December against all of them: 2.3% (±1.1) more profit a day without the two dearest dyes, and 8.6% fewer worlds visited. That compares two ways of reading and is no forecast.
+- [ ] Not run in the game yet.
+
+## Left out, and why
+
+- **Rare dyes in the bags are put up for sale, also those the player bought for themselves.** Kept back are only 100 of each food and potion, and what was in the bags when the plugin took up a line by itself.
+- **A board whose pages never come at all** is still read from the rows the game has. That was so before and never happened in the logs. It counts as incomplete, so it sets no home price.
+
 # Completed: one lot may take longer than ten days to sell, and the sales of a night away (v1.0.0.86)
 
 2026-12-26. On 25 December the plugin refused the same 96 Craftsman's Cunning Materia XII for 42,840 gil on five trips, because all of them would take longer to sell than the ten days a first lot may take. Ten days of sales would have brought back more than six times that. Asked whether one lot may take longer if it pays for itself three times over by then, the user said yes. The first hour of v1.0.0.85 in the game then showed that the books still wrote off what had sold while the game was closed, so the repair of that is in this release as well.
@@ -7,7 +46,7 @@
 - **The slots.** After an evening away 48 of 60 were taken. Two and a half minutes later it was 60 of 60.
 - **Eleven sales were written off.** They were made while the game was closed, for 1,547,036 gil, and the player took the gil off the retainers by hand. The wallet was to prove them (v1.0.0.84, G) and did not. 465 units count as used up, and the profit of that day stays 427,442 gil too low. The net worth is right, because it counts gil and stock.
 - **The first trip** left with 2.85 million gil, no open slot and 68 listings waiting, for five worlds that promised 689,446 gil. It compared prices on three of them and left a full one out within seconds. It had bought nothing yet when the game crashed on the way to the next data center.
-- **The crash** is the one of the evening of 23 December, down to the address: DirectX read from nowhere, called through ReShade, during a change of the data center. Nothing of this plugin was on the stack. The books were four seconds old.
+- **The crash** is the one of the evening of 23 December, down to the address: DirectX read from nowhere, called through ReShade, during a change of the data center. Nothing of this plugin was on the stack. The books were four seconds old. What causes it is under v1.0.0.87 above.
 
 ## What was done
 
@@ -472,6 +511,11 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 ## To look at in the first live session
 
 The first live sessions since v1.0.0.73 were on 2026-12-22 with v1.0.0.81 and on 2026-12-23 with v1.0.0.82. What they proved is listed under v1.0.0.82 and v1.0.0.83 above. Still open, all of it in the session log unless noted:
+
+New in v1.0.0.87:
+
+- `MARKET READ`: on a full board 100 rows received, and as many read as are not on a mannequin. The home price of an item has to be the one the market window shows.
+- That trips buy again at the cheapest offers, and that `PRICE MEMORY` says once that older board readings were left out.
 
 New in v1.0.0.86:
 

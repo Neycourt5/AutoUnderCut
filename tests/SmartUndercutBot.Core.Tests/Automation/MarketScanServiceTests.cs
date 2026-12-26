@@ -493,6 +493,34 @@ public sealed class PriceMemoryServiceTests : IDisposable
     }
 
     [Fact]
+    public void AnOlderFileIsSaidOnceAndWrittenAgainAtOnce()
+    {
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "price-memory-42.json");
+        var memory = new PriceMemory();
+        memory.RecordWorld("Exodus", 1, false, PriceSource.LiveBoard, DateTimeOffset.UtcNow,
+            [new(1, 1, 1, "Exodus", 0, 100, 1, false)]);
+        var data = memory.ToData();
+        data.Version = 1;
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(data));
+        var log = new AutomationLog();
+
+        using (var service = new PriceMemoryService(directory, () => 42, log, new Clock()))
+        {
+            service.Update();
+            Assert.Equal(0, service.Memory.WorldSnapshotCount);
+        }
+        Assert.Contains(log.Messages, x => x.Contains("1 price reading(s) taken at market boards"));
+        Assert.Equal(PriceMemoryData.CurrentVersion, System.Text.Json.JsonSerializer
+            .Deserialize<PriceMemoryData>(File.ReadAllText(path))!.Version);
+
+        var again = new AutomationLog();
+        using var reloaded = new PriceMemoryService(directory, () => 42, again, new Clock());
+        reloaded.Update();
+        Assert.DoesNotContain(again.Messages, x => x.Contains("left out"));
+    }
+
+    [Fact]
     public void NothingIsWrittenWithoutACharacter()
     {
         var service = new PriceMemoryService(directory, () => 0, new AutomationLog(), new Clock());

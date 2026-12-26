@@ -765,8 +765,11 @@ public sealed partial class ProcurementController
         // from a read that went wrong, and a traded line is almost never really
         // empty. Recording it as a fresh, empty home quote hid the item's resale
         // price for the whole circuit; leaving it unknown lets the pre-purchase
-        // refresh read it again. Partly filled boards are real prices and are kept.
-        if (stockHuntWorldIndex == 0 && !boardEmpty)
+        // refresh read it again. A board with only a few offers is a real price and is kept.
+        // Nor is a board of which not every offer arrived: the cheapest may be among the
+        // missing ones, and the rest would set the resale price too high.
+        var partial = market.IsListingBoardPartial(rule.ItemId);
+        if (stockHuntWorldIndex == 0 && !boardEmpty && !partial)
         {
             homePrices[rule.ItemId] = rows;
             homePriceTimes[rule.ItemId] = timeProvider.GetUtcNow();
@@ -827,6 +830,8 @@ public sealed partial class ProcurementController
                   $"estimated turnover {order.EstimatedDaysToSell:N2} days."
                 : stockHuntWorldIndex == 0 && boardEmpty
                     ? "The board came back empty; the home price stays unknown and is read again before buying."
+                : stockHuntWorldIndex == 0 && partial && !HomePriceIsFresh(rule.ItemId)
+                    ? "Not all offers on the board arrived, so this look gives no home price."
                 : !HomePriceIsFresh(rule.ItemId) ? "Saved for comparison after refreshing the home resale price."
                 : homePrices.GetValueOrDefault(rule.ItemId)?.Length is not > 0 ? "No confirmed home resale listings; skip buying."
                 : boardEmpty ? "The board came back empty; this world is checked again next circuit."

@@ -38,12 +38,25 @@ public sealed class PriceMemory
     {
         if (data is null)
             return;
+        var outdated = data.Version < PriceMemoryData.CurrentVersion;
         foreach (var snapshot in data.Worlds ?? [])
-            if (IsValid(snapshot))
+        {
+            if (!IsValid(snapshot))
+                continue;
+            if (outdated && snapshot.Source == PriceSource.LiveBoard)
+                LeftOutReadings++;
+            else
                 Keep(snapshot with { Cheapest = Normalize(snapshot.Cheapest) });
+        }
         foreach (var snapshot in data.Home ?? [])
-            if (snapshot is { ItemId: > 0 })
+        {
+            if (snapshot is not { ItemId: > 0 })
+                continue;
+            if (outdated && snapshot.Source == PriceSource.LiveBoard)
+                LeftOutReadings++;
+            else
                 KeepHome(snapshot);
+        }
         foreach (var sale in data.Sales ?? [])
             if (sale is { ItemId: > 0, Quantity: > 0 })
                 sales.Add(sale);
@@ -51,6 +64,9 @@ public sealed class PriceMemory
         candidates = (data.Candidates ?? []).Where(x => x is { ItemId: > 0 }).Take(MaximumCandidates).ToList();
         candidatesObservedAt = data.CandidatesObservedAt;
     }
+
+    /// <summary>Market board readings, of other worlds and of home, that an outdated file held and that were not taken over.</summary>
+    public int LeftOutReadings { get; }
 
     /// <summary>Increments on every change, so a store can tell whether there is anything to save.</summary>
     public long Revision { get; private set; }
@@ -311,6 +327,7 @@ public sealed class PriceMemory
         lock (sync)
             return new()
             {
+                Version = PriceMemoryData.CurrentVersion,
                 Worlds = worlds.Values.OrderBy(x => x.World, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(x => x.ItemId).ThenBy(x => x.IsHighQuality).ThenBy(x => x.Source).ToList(),
                 Home = home.Values.OrderBy(x => x.ItemId).ThenBy(x => x.IsHighQuality).ThenBy(x => x.Source).ToList(),
