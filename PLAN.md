@@ -52,6 +52,11 @@ Settings stay at version 50.
 - **Two older gaps:** a stack put up by hand that sells before any check has seen it, with its gil left on the retainer, hides the night after it. And a sale whose gil only comes in after the three days its message is kept is booked twice if its stack was still on the list at the last look, seconds after the sale. If the stack was gone by then, the gil now counts as income of unknown origin.
 - **A repair of the books for 24 and 26 December.** Those days stay 370,990 and 427,442 gil of profit too low. The file is the player's.
 
+## Publication
+
+- [x] Released on 2026-12-26 and verified from the public download URLs. Commit 0555dbd pushed to origin/main, annotated tag v1.0.0.86 on it. Release workflow 51954141274 and Build 51954141323 both succeeded on that commit, at 13:27 UTC.
+- The public latest `repo.json` and the ZIP manifest report 1.0.0.86 / API 15. The SHA-256 of the ZIP matches GitHub's digest: 4C8A730EF45DEA11A8F1345037B9C3570F3ABB77749D11C44C1B6D32C29BC5B3.
+
 # Completed: little at a thin margin while plenty waits, and what the first day in the game showed (v1.0.0.85)
 
 2026-12-25, the day v1.0.0.84 was released. The user left the house with it running and asked that the review go on and a patched version follow the same day. So this one is about what the release really did in its first hours, checked against its log, its books and its saved files.
