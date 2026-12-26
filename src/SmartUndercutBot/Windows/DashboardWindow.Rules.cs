@@ -268,13 +268,13 @@ public sealed partial class DashboardWindow
                     (int)Math.Min(9_999, ResaleStockPolicy.BagReserve(rule, rule.ItemName, general)), 0, 9_999, out var kept))
             {
                 rule.BagReserveQuantity = (uint)kept;
-                bagListing.Refresh();
+                bagListing.AmountKeptChanged(rule.ItemId);
             }
             if (ImGui.IsItemClicked(ImGuiMouseButton.Right) && rule.BagReserveQuantity is not null)
             {
                 rule.BagReserveQuantity = null;
                 configurationDirty = true;
-                bagListing.Refresh();
+                bagListing.AmountKeptChanged(rule.ItemId);
             }
             ImGui.EndTable();
         }

@@ -99,6 +99,28 @@ public sealed class ShoppingCadenceTests
     }
 
     [Fact]
+    public void AfterALookForDealsTheHourCountsFromThatLook()
+    {
+        // The last trip left before the game was started. Counted from there, deals were looked for every ten minutes.
+        var directory = Directory.CreateTempSubdirectory("undercut-").FullName;
+        try
+        {
+            using var run = StockedRoute(priority: false, ledgerDirectory: directory);
+            run.Game.DemandMarkets = [];
+            run.Books!.Books.EndTrip(run.Books.Books.BeginTrip(TripKind.Targeted, run.Now.AddMinutes(-90), ["Cactuar"]), "Completed", 0, run.Now.AddMinutes(-80));
+            for (var i = 0; i < 20 && (run.Game.Scans == 0 || run.Controller.IsActive); i++) run.Tick(1);
+            // Nothing was found, and nobody left.
+            Assert.Empty(run.Game.Commands);
+            Assert.InRange(run.Controller.StockedHuntAt ?? run.Now, run.Now.AddMinutes(59), run.Now.AddMinutes(60));
+            run.Books.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void AnOpenSlotLiftsTheStockedCooldownImmediately()
     {
         using var run = StockedRoute();

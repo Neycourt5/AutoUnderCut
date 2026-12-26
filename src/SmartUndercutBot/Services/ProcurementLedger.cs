@@ -113,11 +113,12 @@ public sealed class ProcurementLedger
                 MayPassLimit: mayPassLimit);
     }
 
-    public void ClearBagStockQueue()
+    /// <param name="itemId">Only this item; all of them without one.</param>
+    public void ClearBagStockQueue(uint? itemId = null)
     {
         lock (sync)
         {
-            foreach (var key in entries.Where(x => x.Value.IsBagStock).Select(x => x.Key).ToArray())
+            foreach (var key in entries.Where(x => x.Value.IsBagStock && (itemId is null || x.Key.ItemId == itemId)).Select(x => x.Key).ToArray())
                 entries.Remove(key);
         }
     }

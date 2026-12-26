@@ -158,10 +158,11 @@ The books begin when this version first runs. Nothing from before is guessed. If
 retainer yourself before the plugin has seen a sale, the next checks look for it in your wallet and
 book the sales it paid for.
 
-**Net worth** is your gil plus your stock at what it cost. Buying leaves it as it is, and a sale moves
-it by what it earned. So the graph on the Overview goes up when you have really got richer, and not
-when the bags get fuller. Days from before the graph existed are worked out from the books. The thin
-gray line under **Results > Wealth** is the same stock at today's prices.
+**Net worth** is your gil plus your stock at what it cost. Buying stock leaves it as it is, and a sale
+moves it by what it earned. Gil you spend on anything else lowers it. So the graph on the Overview goes
+up when you have really got richer, and not when the bags get fuller. Days from before the graph existed
+are worked out from the books. The thin gray line under **Results > Wealth** is the same stock at
+today's prices.
 
 ## Settings worth knowing
 

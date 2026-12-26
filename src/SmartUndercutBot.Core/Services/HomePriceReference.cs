@@ -105,6 +105,18 @@ public static class HomePriceReference
         return priced[^1].PricePerUnit;
     }
 
+    /// <summary>
+    /// What a unit in the bags should bring: the price our stack will meet, and never more than the
+    /// item has been selling for. Where few offers are up, the next one is what somebody hopes for.
+    /// Null without an offer.
+    /// </summary>
+    public static uint? Expected(
+        IEnumerable<(uint PricePerUnit, uint Quantity)> listings, decimal salesPerDay, decimal absorptionDays, uint medianSale)
+    {
+        var price = DepthAdjustedLowest(listings, salesPerDay, absorptionDays);
+        return price == 0 ? null : medianSale > 0 ? Math.Min(price, medianSale) : price;
+    }
+
     public static HomePriceSummary Summarize(
         uint itemId, string itemName, bool highQuality, IReadOnlyList<ProcurementMarketListing> listings)
     {

@@ -2397,7 +2397,10 @@ public sealed class ProcurementControllerTests
         }
         public int GetInventoryCount(uint itemId, bool highQuality) =>
             itemId == 1 && highQuality ? Inventory : OtherGoods.GetValueOrDefault((itemId, highQuality));
-        public override IReadOnlyList<BagListingCandidate> ReadBagListingCandidates() =>
+        // Not between two worlds, or before a character is logged in.
+        public bool BagsReadable { get; set; } = true;
+        public override bool IsPlayerInventoryReady => BagsReadable;
+        public override IReadOnlyList<BagListingCandidate> ReadBagListingCandidates() => !BagsReadable ? [] :
             [..OtherBagItems,
              ..OtherGoods.Select((x, i) => new BagListingCandidate(FFXIVClientStructs.FFXIV.Client.Game.InventoryType.Inventory1,
                  (ushort)(11 + i), x.Key.Item, $"Item {x.Key.Item}", (uint)x.Value, x.Key.Hq, 999)),

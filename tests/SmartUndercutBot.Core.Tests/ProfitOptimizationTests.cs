@@ -326,6 +326,20 @@ public sealed class ProfitOptimizationTests
     }
 
     [Fact]
+    public void StockInTheBagsIsNotWorthMoreThanItSellsFor()
+    {
+        // 25 December: 885 potions were up and 1,565 sell in a day. Half a day of them is passed over, which left only
+        // the dear ones, and what lay in the bags showed 1.3 million gil more than it will bring.
+        (uint, uint)[] board = [(2_077, 700), (3_446, 185)];
+        Assert.Equal(3_446u, HomePriceReference.DepthAdjustedLowest(board, 1_565m, 0.5m));
+        Assert.Equal(2_077u, HomePriceReference.Expected(board, 1_565m, 0.5m, 2_077));
+        // A board that asks less is believed, and without a sale on record there is only the board.
+        Assert.Equal(1_900u, HomePriceReference.Expected([(1_900, 900)], 1_565m, 0.5m, 2_077));
+        Assert.Equal(3_446u, HomePriceReference.Expected(board, 1_565m, 0.5m, 0));
+        Assert.Null(HomePriceReference.Expected([], 1_565m, 0.5m, 2_077));
+    }
+
+    [Fact]
     public void ThePlannerPricesAgainstTheDepthAdjustedAnchor()
     {
         var popcorn = new ProcurementMarketItem(1, "Caramel Popcorn",

@@ -14,6 +14,7 @@ public sealed partial class ProcurementController
     private readonly Dictionary<(uint ItemId, bool IsHighQuality), (DateTimeOffset At, int Units)> largestWanted = [];
     private uint listingValueTarget = ResaleStockPolicy.MinimumListingValue;
     private DateTimeOffset listingValueAt = DateTimeOffset.MinValue;
+    private IReadOnlyList<StockExposure>? listingValueOf;
 
     /// <summary>
     /// What one new listing should be worth: everything on sale and in the bags, spread
@@ -27,14 +28,25 @@ public sealed partial class ProcurementController
             if (configuration.Current.ListingValueGoal is > 0 and var goal)
                 return goal;
             var now = timeProvider.GetUtcNow();
-            if (now - listingValueAt < TimeSpan.FromMinutes(1))
+            // On the way to another world the bags cannot be read, and without them half of the stock would be
+            // missing. What was worked out before holds until they can.
+            var readable = retainerListings.IsPlayerInventoryReady;
+            if (listingValueOf is not null && (!readable ||
+                    now - listingValueAt < TimeSpan.FromMinutes(1) && ReferenceEquals(listingValueOf, repricing.ListedStock)))
                 return listingValueTarget;
             // Set first: counting the bags asks for listing sizes itself.
-            listingValueAt = now;
+            listingValueAt = readable ? now : DateTimeOffset.MinValue;
+            listingValueOf = repricing.ListedStock;
+            var before = listingValueTarget;
             var value = repricing.ListedStock.Concat(CollectBagStock())
                 .GroupBy(x => (x.ItemId, x.IsHighQuality))
                 .Sum(x => (decimal)KnownUnitPrice(x.Key.ItemId, x.Key.IsHighQuality) * x.Sum(y => (long)y.Quantity));
-            return listingValueTarget = ListingSizePolicy.TargetValue(value, PortfolioCapacitySlots());
+            listingValueTarget = ListingSizePolicy.TargetValue(value, PortfolioCapacitySlots());
+            // Our share of a market goes by the size of our listings. After a start it was worked out before the
+            // retainers had been read, for listings half as large, and came out up to twice too high.
+            if (Math.Abs((long)listingValueTarget - before) > before / 10)
+                measuredSharesAt = DateTimeOffset.MinValue;
+            return listingValueTarget;
         }
     }
 
@@ -88,7 +100,7 @@ public sealed partial class ProcurementController
     private DateTimeOffset nextHeldStockCheck = DateTimeOffset.MinValue;
     private DateTimeOffset? slowGoodsSettledAt;
     private readonly Dictionary<uint, long> slowGoodsSeen = [];
-    private HashSet<(uint ItemId, bool HighQuality)> boughtMissing = [];
+    private Dictionary<(uint ItemId, bool HighQuality), long> boughtMissing = [];
 
     /// <summary>
     /// A line the plugin added is not a permission to sell what the player already had of
@@ -117,6 +129,8 @@ public sealed partial class ProcurementController
             changed = true;
             if (Held(rule) is not (> 0 and var units))
                 continue;
+            // Food and potions are also listed without a line of their own. That is over for these.
+            ledger.ClearBagStockQueue(rule.ItemId);
             if (rule.Steady)
                 rule.OwnUnits = (uint)Math.Min(units, uint.MaxValue);
             else
@@ -166,11 +180,11 @@ public sealed partial class ProcurementController
                 there = Math.Min(there, BoughtUnitsNotListed(bought.ItemId));
             if (there >= bought.PendingQuantity)
                 continue;
-            // Seen twice, because a stack may be on its way while the bags are being sorted.
-            if (missingBefore.Contains((bought.ItemId, bought.IsHighQuality)))
-                ledger.KeepAtMost(bought.ItemId, bought.IsHighQuality, (uint)Math.Max(0L, there));
-            else
-                boughtMissing.Add((bought.ItemId, bought.IsHighQuality));
+            // Seen twice, and the larger number counts: a stack may be on its way while the bags are being sorted.
+            var line = (bought.ItemId, bought.IsHighQuality);
+            if (missingBefore.TryGetValue(line, out var before))
+                ledger.KeepAtMost(bought.ItemId, bought.IsHighQuality, (uint)Math.Max(0L, Math.Max(there, before)));
+            boughtMissing[line] = there;
         }
         if (changed)
             configuration.Save();

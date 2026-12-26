@@ -326,7 +326,7 @@ public sealed partial class DashboardWindow
                 static x => x.AutomaticCuratedBagListingEnabled, static (x, v) => x.AutomaticCuratedBagListingEnabled = v);
             Whole("Food and potions you keep", "This many of each stay in your bags for your own use and are never sold. For a single item, set it under " +
                 "Stock > In your bags.", 0, 9_999, string.Empty, static x => x.BagListingReservePerItem, static (x, v) => x.BagListingReservePerItem = v,
-                changed: bagListing.Refresh);
+                changed: () => bagListing.AmountKeptChanged());
             Amount("Worth of one listing", "For dyes, materia and other goods marked \"sized by worth\". 0 spreads all your stock evenly over the sale slots, which is " +
                 $"about {Ui.Gil((long)procurement.ListingValueTarget)} gil for each right now. No listing is made larger than buyers usually take.", 0, 10_000_000,
                 static x => x.ListingValueGoal, static (x, v) => x.ListingValueGoal = v == 0 ? 0 : Math.Max(10_000, v));

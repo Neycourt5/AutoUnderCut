@@ -101,6 +101,8 @@ public sealed partial class ProcurementController
     public IReadOnlyDictionary<(uint ItemId, bool IsHighQuality), decimal> MeasuredCaptureShares()
     {
         var now = timeProvider.GetUtcNow();
+        // Asked first, because a new size of our listings makes the shares out of date.
+        _ = ListingValueTarget;
         if (measuredShares is not null && now - measuredSharesAt < TimeSpan.FromMinutes(5))
             return measuredShares;
         // Set first: the listing sizes below count the bags, which asks for shares again.

@@ -8,8 +8,8 @@ namespace SmartUndercutBot.Windows;
 public sealed partial class DashboardWindow
 {
     private const string WorthMeaning =
-        "Your gil plus what your stock cost you. Buying does not change it, because gil only turns into stock. A sale moves it by what it " +
-        "earned. Stock of unknown cost counts at today's price.";
+        "Your gil plus what your stock cost you. Buying stock does not change it, because gil only turns into stock. A sale moves it by " +
+        "what it earned, and gil you spend on yourself lowers it. Stock of unknown cost counts at today's price.";
 
     private static readonly (string Name, TimeSpan Window)[] WorthRanges =
     [

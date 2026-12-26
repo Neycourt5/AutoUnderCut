@@ -138,14 +138,15 @@ public sealed class TradeLedgerFeedTests : IDisposable
         run.Bot.StartNow();
         run.CompletePass();
         Assert.Equal(0u, run.Game.RetainerWallets[1]);
-        Assert.Equal(1_000ul, run.Books!.Books.Totals(run.Now, 1).Collected);
+        // Two days, because midnight may pass on the way.
+        Assert.Equal(1_000ul, run.Books!.Books.Totals(run.Now, 2).Collected);
 
         run.Game.Listings.RemoveAt(0);
         run.Game.RetainerWallets[1] = (uint)SaleReconciler.Proceeds(5_300, 99, 5m);
         run.Tick(600);
         run.CompletePass();
 
-        var totals = run.Books.Books.Totals(run.Now, 1);
+        var totals = run.Books.Books.Totals(run.Now, 2);
         Assert.Equal((1, 498_465ul), (totals.Sales, totals.Revenue));
         Assert.Equal(499_465ul, totals.Collected);
         Assert.Equal(0ul, totals.UnexplainedIncome);

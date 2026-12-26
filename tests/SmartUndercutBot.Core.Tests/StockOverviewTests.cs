@@ -108,6 +108,23 @@ public sealed class StockOverviewTests
     }
 
     [Fact]
+    public void AStackThatSoldSinceItsRetainerWasReadStillCountsUntilItsGilIsThere()
+    {
+        // All 298 were bought, a hundred of them stay in the bags, and one of the two listings has just sold. The books
+        // know, the retainer was read before, and its gil is not in any count yet.
+        MoneyPlacement Money(ulong gil, HeldPosition books, int listings) => StockOverview.Place(gil, 0, StockOverview.Build(
+            new Dictionary<(uint, bool), HeldStock> { [(Potion, true)] = new("Potion", 100 + 99 * listings, 100) }, [books],
+            Enumerable.Range(0, listings).Select(x => Listing((short)x, Potion, 99, 2_000)).ToArray(),
+            [new(Potion, "Potion", true, 100, 2_000, BagValuationSource.HomeMarket, 5m)], [], (_, _) => 0m, Now));
+        HeldPosition Books(ulong units) => new(Potion, "Potion", true, units, units, units * 1_000, Now);
+
+        Assert.Equal(1_298_000UL, Money(1_000_000, Books(298), listings: 2).Worth);
+        // It cost 99,000 and brings 188,100: the graph rises by the difference, before and after the gil is collected.
+        Assert.Equal(1_298_000UL + 89_100, Money(1_000_000, Books(199), listings: 2).Worth);
+        Assert.Equal(1_298_000UL + 89_100, Money(1_188_100, Books(199), listings: 1).Worth);
+    }
+
+    [Fact]
     public void WhatSellingBelowCostWouldBringLeavesTheRestOut()
     {
         var stock = StockOverview.Build(Held((Potion, 100), (Food, 100), (77, 10)),

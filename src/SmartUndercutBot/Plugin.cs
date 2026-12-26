@@ -359,13 +359,12 @@ public sealed class Plugin : IDalamudPlugin
             if (automation.ObservedHomePrices.TryGetValue(group.Key.ItemId, out var observed))
             {
                 // A few cheap units in a market that sells hundreds a day do not set the price.
-                var perDay = priceMemory.Memory.LatestHome(group.Key.ItemId, group.Key.IsHighQuality,
-                    DateTimeOffset.UtcNow, TimeSpan.FromDays(2))?.UnitsPerDay ?? 0m;
-                var price = HomePriceReference.DepthAdjustedLowest(observed.Listings
+                var home = priceMemory.Memory.LatestHome(group.Key.ItemId, group.Key.IsHighQuality,
+                    DateTimeOffset.UtcNow, TimeSpan.FromDays(2));
+                marketPrice = HomePriceReference.Expected(observed.Listings
                     .Where(x => x.IsHighQuality == group.Key.IsHighQuality && !retainers.OwnedRetainerIds.Contains(x.RetainerId) &&
                         MarketPriceSafety.IsSafeAutomaticUnitPrice(group.First().ItemName, x.PricePerUnit, x.Quantity))
-                    .Select(x => (x.PricePerUnit, x.Quantity)), perDay, absorption);
-                marketPrice = price > 0 ? price : null;
+                    .Select(x => (x.PricePerUnit, x.Quantity)), home?.UnitsPerDay ?? 0m, absorption, home?.MedianSalePrice ?? 0);
             }
             marketPrice ??= automation.LastEstimatedHomePrice(group.Key.ItemId, group.Key.IsHighQuality);
             var cost = configuration.Current.GetEffectiveRule(group.Key.ItemId).CostBasis;

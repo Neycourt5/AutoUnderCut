@@ -158,6 +158,17 @@ public sealed class BagListingController : IBagListing, IDisposable
                   "Those marked Sell, Sell off or Waiting are listed as slots open. Kept and Left alone stay in your bags.");
     }
 
+    /// <summary>
+    /// The player keeps another number of an item in the bags now. What an earlier search left
+    /// ready for the next open slot went by the old number, so the next search works it out again.
+    /// </summary>
+    /// <param name="itemId">The item, or none when it is the number for all food and potions.</param>
+    public void AmountKeptChanged(uint? itemId = null)
+    {
+        ledger.ClearBagStockQueue(itemId);
+        Refresh();
+    }
+
     public void PrepareAutomaticRun()
     {
         if (IsBusy || IsStartBlocked?.Invoke() == true)

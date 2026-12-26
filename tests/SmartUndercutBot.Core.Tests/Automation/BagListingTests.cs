@@ -77,6 +77,8 @@ public sealed class BagListingTests
         bell.Fill();
         Assert.True(bell.Up(Popcorn).Length > 9, "nothing went up");
         Assert.False(bell.Retainers.ListedSinceCounted);
+        // Until then it is in neither the bags nor what was counted, and the net worth graph waits.
+        Assert.Equal(everyRetainer, bell.WentUpUncounted);
     }
 
     [Theory]
@@ -111,6 +113,26 @@ public sealed class BagListingTests
         Assert.Equal(0, bell.Shopping.ListableBagSlots);
     }
 
+    [Fact]
+    public void WhatThePlayerDecidesToKeepIsNotListedFromAnEarlierSearch()
+    {
+        // The search filled the only open slot, and left more of the same ready for the next one.
+        using var bell = Shelves(open: 1, popcorn: 5);
+        bell.PutInBags(Popcorn, 999);
+        bell.Fill();
+        Assert.Equal((6, 949u), (bell.Up(Popcorn).Length, bell.InBags(Popcorn)));
+        Assert.True(bell.Ledger.TryGetPending(Popcorn, true, out _));
+
+        // Now the player wants to keep all that is left, and one of the dyes sells.
+        bell.Config.Current.ProcurementRules.First(x => x.ItemId == Popcorn).BagReserveQuantity = 5_000;
+        bell.Bags.AmountKeptChanged(Dye);
+        Assert.True(bell.Ledger.TryGetPending(Popcorn, true, out _));
+        bell.Bags.AmountKeptChanged(Popcorn);
+        bell.Game.Listings.RemoveAt(bell.Game.Listings.FindIndex(x => x.ItemId == Dye));
+        bell.Fill();
+        Assert.Equal((6, 949u), (bell.Up(Popcorn).Length, bell.InBags(Popcorn)));
+    }
+
     /// <summary>Sixty sale slots with some open, popcorn in part of them and dyes in the rest.</summary>
     private static Bell Shelves(int open, int popcorn = 9, decimal perDay = 2_287m)
     {
@@ -136,6 +158,9 @@ public sealed class BagListingTests
         // 199 above the hundred kept back is two listings and one unit over.
         Assert.Equal(2, bell.Up(Dexterity).Length);
         Assert.Equal(101u, bell.InBags(Dexterity));
+        // The net worth is told of that hundred, or buying more of the potion would make the player richer.
+        var held = bell.Shopping.HeldTradeStock()![(Dexterity, true)];
+        Assert.Equal((299L, 100L), (held.Units, held.Kept));
     }
 
     [Theory]
@@ -224,6 +249,9 @@ public sealed class BagListingTests
             }
         }
 
+        /// <summary>Whether a listing that went up was seen waiting for the next count.</summary>
+        public bool WentUpUncounted { get; private set; }
+
         public RetainerListing[] Up(uint item) => Game.Listings.Where(x => x.ItemId == item).ToArray();
         public uint InBags(uint item) => (uint)Game.Bags.Where(x => x.ItemId == item).Sum(x => (long)x.Quantity);
 
@@ -243,6 +271,7 @@ public sealed class BagListingTests
             {
                 clock.Advance(1);
                 Game.Tick();
+                WentUpUncounted |= Retainers.ListedSinceCounted;
             }
             Assert.True(done(), $"{Retainers.State} / {Bags.Status}\n{string.Join('\n', Log.Messages.TakeLast(20))}");
         }

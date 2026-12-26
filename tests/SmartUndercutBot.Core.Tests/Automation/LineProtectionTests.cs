@@ -44,6 +44,19 @@ public sealed class LineProtectionTests
     }
 
     [Fact]
+    public void WhatALineKeepsFromNowOnIsNotListedFromAnEarlierSearch()
+    {
+        // Food goes up without a line of its own too, and a search had left some of it ready for the next slot.
+        using var run = new Route();
+        run.Game.OtherBagItems.Add(new(InventoryType.Inventory1, 1, 42, "Discovered Stew", 40, true, 99));
+        run.Ledger.QueueExistingStock(42, "Discovered Stew", 20, 1_000, 20, true, 0);
+        run.Ledger.QueueExistingStock(43, "Another Stew", 20, 1_000, 20, true, 0);
+        run.Config.Current.ProcurementRules.Add(Added());
+        run.Tick(1);
+        Assert.Equal(43u, Assert.Single(run.Ledger.Snapshot()).ItemId);
+    }
+
+    [Fact]
     public void NothingIsAssumedAboutBagsThatCannotBeReadYet()
     {
         using var run = new Route();

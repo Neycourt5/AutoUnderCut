@@ -1162,7 +1162,7 @@ public sealed partial class ProcurementController : IDisposable
     }
 
     /// <summary>The second half of a trip: every order was picked by comparing all the worlds seen.</summary>
-    private bool IsBuyingComparedDeals => priorityShopping && !stockHuntScanning;
+    private bool IsBuyingComparedDeals => priorityShopping && !stockHuntScanning && TripStartedAt is not null;
 
     // The same two limits the market board stops at, once nothing at all fits them. Only
     // asked while the bags and the wallet can be read: between worlds both look empty.

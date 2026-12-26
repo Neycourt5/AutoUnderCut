@@ -231,6 +231,7 @@ public sealed partial class DashboardWindow
             if (changed)
             {
                 configurationDirty = true;
+                bagListing.AmountKeptChanged(rule.ItemId);
                 bagStockAt = default;
             }
         }

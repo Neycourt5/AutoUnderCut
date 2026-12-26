@@ -183,6 +183,60 @@ public sealed class StockBalanceTests
     }
 
     [Fact]
+    public void OurShareOfAMarketIsWorkedOutAgainOnceTheRetainersWereRead()
+    {
+        // The game was just started: the bags are known, and what is on the retainers is not. Listings come out smaller
+        // for that, more buyers seem to take them, and the first trip bought twice as much of a dye as it should.
+        const uint dye = 52255, sells = 17_000;
+        using var run = December24(3.7m);
+        run.Config.Current.ProcurementRules.Add(new()
+        {
+            ItemId = dye, ItemName = "Wide Spectrum #1 Dye", TargetStackSize = 99, ListByValue = true, MaximumSaleSlots = 8, MinimumWeeklyUnitsSold = 20,
+        });
+        run.Memory!.RecordHome(new HomeMarketSnapshot(dye, false, PriceSource.Universalis, run.Now, sells, 40, 3_960, 400m, 70m, sells, 5, sells,
+            488, 2_800, [new(5, 480), new(50, 8)]));
+        var onRetainers = run.Repricing.ListedStock;
+        run.Repricing.ListedStock = [];
+        // Five units are half of a listing now, and too few for a larger one.
+        for (var i = 0; i < 3; i++)
+            Assert.Equal(0.5m, run.Controller.CaptureShareFor(dye, false));
+        run.Repricing.ListedStock = onRetainers;
+        var share = run.Controller.CaptureShareFor(dye, false);
+        Assert.InRange(share, 0.01m, 0.2m);
+
+        // On the way to another world the bags cannot be read. That makes nothing smaller, there or on arrival.
+        var size = run.Controller.ListingValueTarget;
+        run.Game.BagsReadable = false;
+        run.Tick(400);
+        Assert.Equal((share, size), (run.Controller.CaptureShareFor(dye, false), run.Controller.ListingValueTarget));
+        run.Game.BagsReadable = true;
+        Assert.Equal((share, size), (run.Controller.CaptureShareFor(dye, false), run.Controller.ListingValueTarget));
+    }
+
+    [Fact]
+    public void ListingSizesAreRightAsSoonAsTheBagsCanBeRead()
+    {
+        using var run = December24(3.7m);
+        run.Game.BagsReadable = false;
+        var without = run.Controller.ListingValueTarget;
+        run.Game.BagsReadable = true;
+        Assert.InRange(run.Controller.ListingValueTarget, without + without / 2, uint.MaxValue);
+    }
+
+    [Fact]
+    public void AfterATripNothingPreferredHoldsTheGilBackAgain()
+    {
+        // Only a trip that is under way may spend it all, on what it has chosen.
+        using var run = December24(3.7m, gil: 7_500_000, offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, 2)]);
+        run.Config.Current.ProcurementRules[0].PreferredStock = run.Config.Current.ProcurementRules[1].PreferredStock = false;
+        Assert.InRange(run.Controller.ShoppingBudget, 0u, 1_500_000u);
+        Complete(run);
+        run.Tick(3);
+        Assert.True(run.Game.Gil > 6_000_000, $"{run.Game.Gil:N0} gil left");
+        Assert.InRange(run.Controller.ShoppingBudget, 0u, 1_500_000u);
+    }
+
+    [Fact]
     public void UnitsBoughtEarlierOnTheTripAreNotTakenForThePlayersOwn()
     {
         using var run = December24(3.7m, potionDays: 0m, offers: [new("Gilgamesh", Potion, At(PotionPrice, 60), 99, 3)]);
@@ -220,6 +274,59 @@ public sealed class StockBalanceTests
         Assert.Equal(listings, run.Controller.ResaleBagSlots);
         Assert.False(run.Controller.PlentyWaits);
         Assert.Equal(left, run.Ledger.TryGetPending(Potion, true, out var waiting) ? (int)waiting!.PendingQuantity : 0);
+    }
+
+    [Fact]
+    public void AStackOnItsWayDoesNotTakeTheRestOffTheBooks()
+    {
+        // The player used eighty-four. At the second look what is left was just being moved.
+        using var run = December24(0m, potionDays: 0m);
+        run.Ledger.RecordPurchase(new(Potion, "Grade 4 Gemdraught of Intelligence", 1, 1, "Gilgamesh", 1, 1_500, 343, true, 2_406, 1_600, 88_000, 1), 99);
+        foreach (var there in new[] { 259, 0, 259 })
+        {
+            run.Game.OtherGoods[(Potion, true)] = there;
+            run.Tick(3);
+        }
+        Assert.Equal(259u, run.Ledger.TryGetPending(Potion, true, out var waiting) ? waiting!.PendingQuantity : 0);
+        // Gone for longer than that, it is gone.
+        run.Game.OtherGoods[(Potion, true)] = 0;
+        run.Tick(3);
+        run.Tick(3);
+        Assert.False(run.Ledger.TryGetPending(Potion, true, out _));
+    }
+
+    [Fact]
+    public void OfABoughtStackWaitsWhatIsLeftBesideThePlayersOwn()
+    {
+        // Two hundred were bought beside a hundred of the player's own, and fifty of them are up. Then the player used sixty.
+        using var run = December24(0m, potionDays: 0m);
+        run.Ledger.RecordPurchase(new(Potion, "Grade 4 Gemdraught of Intelligence", 1, 1, "Gilgamesh", 1, 1_500, 200, true, 2_406, 1_600, 88_000, 1), 50, null, 100);
+        run.Ledger.MarkListed(Potion, true, 50);
+        run.Game.OtherGoods[(Potion, true)] = 190;
+        // The same potion in normal quality was never bought.
+        run.Game.OtherGoods[(Potion, false)] = 500;
+        run.Tick(3);
+        run.Tick(3);
+        Assert.Equal(90u, run.Ledger.TryGetPending(Potion, true, out var waiting) ? waiting!.PendingQuantity : 0);
+    }
+
+    [Fact]
+    public void WhatIsGoneFromOneBoardLeavesItsGilToTheOtherLine()
+    {
+        // Five potions and eight lots of popcorn were chosen on one board, two of the potions after the popcorn.
+        // When the trip gets there, all but one of the potions are sold.
+        using var run = December24(0m, potionDays: 0m, gil: 1_600_000, open: 12, offers:
+        [
+            new("Gilgamesh", Potion, At(PotionPrice, 100), 99, 8), new("Gilgamesh", Popcorn, At(PopcornPrice, 60), 99, 20),
+        ]);
+        var boards = run.Game.LiveProvider!;
+        run.Game.LiveProvider = (world, item) => boards(world, item).Where(x => world != "Gilgamesh" || item != Potion ||
+            run.Controller.CurrentTrip?.Buying != true || x.ListingId == Potion * 1_000UL).ToArray();
+        Complete(run);
+        Assert.Equal((Potion, Popcorn), (run.Controller.Plan.Orders[^1].ItemId, run.Controller.Plan.Orders[^3].ItemId));
+        Assert.Single(run.Game.Bought, x => x.Item == Potion);
+        // Their gil buys more popcorn, down to less than another lot costs. Five thousand always stay.
+        Assert.InRange(run.Game.Gil, 5_000u, 5_000u + At(PopcornPrice, 60) * 99 * 21 / 20);
     }
 
     [Theory]

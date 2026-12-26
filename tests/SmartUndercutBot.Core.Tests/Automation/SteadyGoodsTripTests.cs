@@ -182,7 +182,8 @@ public sealed class SteadyGoodsTripTests
     }
 
     [Theory]
-    [InlineData(1, true)]
+    // Two, because midnight may pass during the trip.
+    [InlineData(2, true)]
     [InlineData(0, false)]
     public void AfterTheLastDayATripBuysNoMateriaOfTheTopGrades(int daysLeft, bool buys)
     {
