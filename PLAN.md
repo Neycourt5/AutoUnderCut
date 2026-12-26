@@ -60,7 +60,8 @@ Settings stay at version 50. None of the player's settings for margins, limits a
 
 ## Publication
 
-- [ ] Release v1.0.0.85 and verify the public download.
+- [x] Released on 2026-12-25 and verified from the public download URLs. Commit f72af8f pushed to origin/main, annotated tag v1.0.0.85 on it. Release workflow 51868761703 and Build 51868762015 both succeeded on that commit, at 00:10 UTC on 26 December.
+- The public latest `repo.json` and the ZIP manifest report 1.0.0.85 / API 15. The SHA-256 of the ZIP matches GitHub's digest: AAAAE3405D03D903FC1C4DFB1AE0CFFCDED9AE8B1E93968C8DB51302AB7731E2.
 
 # Completed: full slots first, gil kept for good deals, and a net worth graph (v1.0.0.84)
 
