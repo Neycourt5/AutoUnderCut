@@ -37,6 +37,11 @@ It was put down to the change of the data center under v1.0.0.86. That was only 
 - **Rare dyes in the bags are put up for sale, also those the player bought for themselves.** Kept back are only 100 of each food and potion, and what was in the bags when the plugin took up a line by itself.
 - **A board whose pages never come at all** is still read from the rows the game has. That was so before and never happened in the logs. It counts as incomplete, so it sets no home price.
 
+## Publication
+
+- [x] Released on 2026-12-26 and verified from the public download URLs. Commit d55e3b0 pushed to origin/main, annotated tag v1.0.0.87 on it. Release workflow 51985128770 and Build 51985124264 both succeeded on that commit, at 17:50 UTC.
+- The public latest `repo.json` and the ZIP manifest report 1.0.0.87 / API 15. The SHA-256 of the ZIP matches GitHub's digest: 4921A8050CC9180BA337EB9E55E213E9FCD2BB259F1BCAA016C82BB4B620ED50.
+
 # Completed: one lot may take longer than ten days to sell, and the sales of a night away (v1.0.0.86)
 
 2026-12-26. On 25 December the plugin refused the same 96 Craftsman's Cunning Materia XII for 42,840 gil on five trips, because all of them would take longer to sell than the ten days a first lot may take. Ten days of sales would have brought back more than six times that. Asked whether one lot may take longer if it pays for itself three times over by then, the user said yes. The first hour of v1.0.0.85 in the game then showed that the books still wrote off what had sold while the game was closed, so the repair of that is in this release as well.
