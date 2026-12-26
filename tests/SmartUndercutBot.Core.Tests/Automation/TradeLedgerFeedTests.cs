@@ -38,8 +38,10 @@ public sealed class TradeLedgerFeedTests : IDisposable
         Assert.Contains(run.Log.Messages, x => x.StartsWith("SOLD Popoto Potage HQ x99") && x.Contains("proven by"));
     }
 
-    [Fact]
-    public void StockSoldWhileAwayWithTheGilTakenByHandIsBookedFromTheWallet()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // as after every check that finds one: filling the slot is a visit too
+    public void StockSoldWhileAwayWithTheGilTakenByHandIsBookedFromTheWallet(bool theFreeSlotIsFilled)
     {
         using var run = Stocked();
         run.Game.PlayerWallet = 50_000;
@@ -62,6 +64,13 @@ public sealed class TradeLedgerFeedTests : IDisposable
         run.Tick(8 * 3_600);
         run.CompletePass();
         Assert.Empty(run.Books.Books.SalesSince(run.Now.AddDays(-1)));
+        if (theFreeSlotIsFilled)
+        {
+            run.Game.RefillSlots.Enqueue(new(1, "Test Retainer", 3, 200, "Test Stew", 50, 2_400, true));
+            run.Bot.StartBagListingNow();
+            run.CompletePass();
+            Assert.Equal(2, run.Game.Listings.Count);
+        }
         run.Tick(600);
         run.CompletePass();
 

@@ -40,6 +40,7 @@ public sealed partial class ProcurementController
             return policy with
             {
                 MeasuredCaptureShares = MeasuredCaptureShares(),
+                AllStockKnown = configuration.Current.ProcessAllRetainers && repricing.LastKnownFreeSaleSlots is not null,
                 PreferredCoverageDays = ConsumableSeasonPolicy.CoverageDays(policy.PreferredCoverageDays, ends, now),
                 // A great offer may be stocked for longer, but not past the day nobody wants it any more.
                 MaximumConsumableCoverageDays = ConsumableSeasonPolicy.CoverageDays(

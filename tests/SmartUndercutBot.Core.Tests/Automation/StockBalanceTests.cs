@@ -11,7 +11,7 @@ namespace SmartUndercutBot.Core.Tests.Automation;
 /// 24 December 2026: four thousand popcorn in the bags with its nine listings up, one sale slot open, and every
 /// million of gil spent on more popcorn at a fifth of margin, while much better offers were turned down.
 /// </summary>
-public sealed class StockBalanceTests
+public sealed partial class StockBalanceTests
 {
     private const uint Popcorn = 49240;
     private const uint Potion = 49237;

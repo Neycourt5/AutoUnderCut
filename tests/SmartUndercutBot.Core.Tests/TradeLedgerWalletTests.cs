@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using SmartUndercutBot.Core.Models;
 using SmartUndercutBot.Core.Services;
 using Xunit;
@@ -48,18 +49,35 @@ public sealed class TradeLedgerWalletTests
         public uint Wallet = TradeLedgerWalletTests.Wallet;
         public uint RetainerGil;
         public List<LedgerSale> Paid = [];
-        public DateTimeOffset Now => Start.AddMinutes(10 * checks);
+        public DateTimeOffset Now => Start.AddMinutes(10 * checks) + Later;
+        /// <summary>How long after its last check it is.</summary>
+        public TimeSpan Later;
         /// <summary>How long after the look at the retainer all stock is counted.</summary>
         public TimeSpan CountedAfter;
+
+        /// <summary>Ten hours without the game.</summary>
+        public void Night() => checks += 60;
 
         public void Check()
         {
             checks++;
+            Later = TimeSpan.Zero;
             Look();
             Count();
         }
 
-        public void Look() => Books.ObserveRetainer(Retainer, Kugane, RetainerGil, Listed.Select(x => x with { }), Now, newVisit: true);
+        /// <summary>A visit without a count, such as the one that puts new stock into the free slots.</summary>
+        public void Visit(params TrackedListing[] listed)
+        {
+            Later += TimeSpan.FromSeconds(20);
+            foreach (var x in listed)
+                Bags[x.ItemId] -= x.Quantity;
+            Listed.AddRange(listed);
+            Look();
+        }
+
+        public void Look(bool newVisit = true) =>
+            Books.ObserveRetainer(Retainer, Kugane, RetainerGil, Listed.Select(x => x with { }), Now, newVisit);
 
         public long Count()
         {
@@ -75,6 +93,26 @@ public sealed class TradeLedgerWalletTests
             Listed.RemoveAll(x => left.Any(y => y.Slot == x.Slot));
             Wallet += rise;
             return this;
+        }
+
+        /// <summary>The file as v1.0.0.85 would have written it, which did not note any of this.</summary>
+        public void LoadAsOlder(Action<TradeLedgerData>? change = null)
+        {
+            var data = Books.ToData();
+            change?.Invoke(data);
+            var file = JsonNode.Parse(JsonSerializer.Serialize(data))!;
+            Forget(file);
+            Books = new(JsonSerializer.Deserialize<TradeLedgerData>(file.ToJsonString()), TimeZoneInfo.Utc);
+            Assert.True(TradeLedger.IsUsable(Books.ToData()));
+
+            static void Forget(JsonNode? node)
+            {
+                if (node is JsonArray list)
+                    foreach (var x in list) Forget(x);
+                if (node is not JsonObject item) return;
+                foreach (var name in new[] { "OpenedAt", "OpenForWallet", "CountsGone", "MissedAt" }) item.Remove(name);
+                foreach (var x in item) Forget(x.Value);
+            }
         }
 
         public void Reload() =>
@@ -115,6 +153,488 @@ public sealed class TradeLedgerWalletTests
         Assert.Empty(game.Books.Positions());
         game.Check();
         Assert.Equal(9, game.Paid.Count);
+    }
+
+    [Theory]
+    [InlineData(1)] // the free slots are filled after the check that found them, as always
+    [InlineData(4)] // and more checks are broken off than a stack stays open for at its retainer
+    public void VisitsBetweenTheTwoCountsDoNotCostTheProof(int visits)
+    {
+        var game = new Game(Sold);
+        game.Books.RecordPurchase(Start.AddDays(-1), Strength, "Item 2", true, 4 * 99, 4 * 99_000, "Siren");
+        game.Bags[Strength] = 4 * 99;
+        game.Check();
+        game.Check();
+        game.Away(Gross - 451, Sold); // the night of 26 December: a teleport less than the listings asked for
+        game.Check();
+        for (var i = 0; i < visits; i++)
+        {
+            game.Visit(Stack((short)i, Strength, 99, 2_075));
+            game.Reload();
+        }
+        game.Check();
+
+        Assert.Equal(9, game.Paid.Count);
+        Assert.Equal((9, (ulong)Units, (ulong)Gross, 0UL),
+            (game.Today.Sales, game.Today.UnitsSold, game.Today.Revenue, game.Today.UnitsGone));
+        Assert.Equal((Strength, 4 * 99UL), game.Books.Positions().Select(x => (x.ItemId, x.Units)).Single());
+        // Nothing is kept of what is settled.
+        Assert.All(game.Books.ToData().Retainers.Values, x => Assert.Empty(x.Unpaid.Concat(x.OpenForWallet)));
+    }
+
+    [Fact]
+    public void StacksLastSeenAfterTheLastCountAreProvenToo()
+    {
+        var game = Counted(Sold);
+        // The last thing before the game was closed was filling a free slot.
+        game.Visit();
+        game.Away(Gross, Sold);
+        game.Check();
+        game.Visit();
+        game.Check();
+
+        Assert.Equal((9, (ulong)Gross, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void GilOfAnAnnouncedSaleTakenByHandDoesNotHideTheSalesOfTheNextNight()
+    {
+        var announced = Stack(0, Popcorn, 50, 2_012);
+        var first = Stack(1, Strength, 99, 2_075);
+        var second = Stack(2, Dexterity, 99, 2_282);
+        var alike = Stack(3, Popcorn, 50, 2_012);
+        var game = Counted(announced, first, second, alike);
+        // The evening of 25 December: one sale is announced, the game crashes, and more sells overnight.
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        game.Away(100_600 + 205_425, announced, first);
+        game.Check();
+        game.Visit();
+        game.Check();
+        Assert.Equal((2, 306_025UL), (game.Today.Sales, game.Today.Revenue));
+
+        Assert.Empty(game.Books.ToData().OpenMessages);
+
+        game.Check();
+        game.Away(225_918 + 100_600 - 451, second, alike);
+        game.Check();
+        game.Visit();
+        game.Check();
+
+        Assert.Equal((4, 632_543UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    /// <summary>
+    /// The books of 26 December 2026, 00:40: popcorn was announced as sold the evening before, the game crashed 30 seconds
+    /// later, and the player took its gil. Both looks since then still waited for it.
+    /// </summary>
+    [Fact]
+    public void AnOlderFileThatStillWaitsForGilTakenLongAgoDoesNotSpoilTheNextNight()
+    {
+        var game = Counted(Sold);
+        game.LoadAsOlder(x =>
+        {
+            x.OpenMessages.Add(new(Start.AddHours(-6), Popcorn, true, 50, 100_600, 0, Kugane));
+            foreach (var look in x.Looks) look.Explained += 100_600;
+        });
+        // Another one was announced after the last look.
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_200, Kugane, "Item 1")));
+        game.Night();
+        game.Away(Gross, Sold);
+        game.Check();
+        game.Visit();
+        game.Check();
+
+        Assert.Equal((9, (ulong)Gross, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+        Assert.Empty(game.Books.ToData().OpenMessages);
+    }
+
+    [Theory]
+    // Two or four days away. The books forget an announced sale after three, and with it what they waited for.
+    [InlineData(5, true)]
+    [InlineData(10, false)]
+    [InlineData(10, true)]
+    public void AnAnnouncedSaleThatIsForgottenDoesNotHideWhatSoldMeanwhile(int nights, bool forgotten)
+    {
+        var announced = Stack(0, Popcorn, 50, 2_012);
+        var overnight = Stack(1, Strength, 99, 2_075);
+        var game = Counted(announced, overnight, Stack(2, Materia, 30, 4_491));
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(8), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        game.Away(100_600u, announced);
+        game.Check();
+        for (var i = 0; i < nights; i++) game.Night();
+        game.Reload();
+        // As the plugin does when it opens the books.
+        if (forgotten) game.Books.Prune(game.Now);
+        game.Away(205_425, overnight);
+        game.Check();
+        game.Visit();
+        game.Check();
+
+        var totals = game.Books.Totals(game.Now, 10);
+        Assert.Equal((2, 306_025UL, 0UL), (totals.Sales, totals.Revenue, totals.UnitsGone));
+    }
+
+    [Fact]
+    public void AnOlderFileForgetsAnAnnouncedSaleTogetherWithItsGil()
+    {
+        var game = Counted(Sold);
+        game.LoadAsOlder(x =>
+        {
+            x.OpenMessages.Add(new(Start.AddDays(-2.9), Popcorn, true, 50, 100_600, 0, Kugane));
+            foreach (var look in x.Looks) look.Explained += 100_600;
+        });
+        game.Night();
+        game.Books.Prune(game.Now);
+        Assert.Empty(game.Books.ToData().OpenMessages);
+        game.Away(Gross, Sold);
+        game.Check();
+        game.Visit();
+        game.Check();
+
+        Assert.Equal((9, (ulong)Gross, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnUpdateAfterSomeOfTheSameWasUsedDoesNotCostTheProof(bool updated)
+    {
+        // Ten popcorn were used in the evening. The first count of the morning writes them off and misses nine stacks, two of popcorn.
+        var game = new Game(Sold);
+        game.Books.RecordPurchase(Start.AddDays(-1), Popcorn, "Item 1", true, 10, 10_000, "Siren");
+        game.Bags[Popcorn] = 10;
+        game.Check();
+        game.Check();
+        game.Bags[Popcorn] = 0;
+        game.Check();
+        game.Night();
+        game.Away(Gross, Sold);
+        var lastThere = game.Books.ToData().Looks[^2].At;
+        game.Check();
+        Assert.Equal(10UL, game.Today.UnitsGone);
+        if (updated) game.LoadAsOlder(x => x.LastWriteOff!.LastThere = lastThere);
+        game.Check();
+
+        Assert.Equal((9, (ulong)Gross, 10UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void AnUpdateBetweenTheTwoCountsDoesNotCostTheProof()
+    {
+        var game = Counted(Sold);
+        game.Night();
+        game.Away(Gross, Sold);
+        game.Check();
+        game.Visit();
+        game.LoadAsOlder();
+        game.Check();
+
+        Assert.Equal((9, (ulong)Gross, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Theory]
+    // Its gil was taken before the last check of the evening, which began two minutes after the sale.
+    [InlineData(true, false)]
+    // It was only late, and the next check found it on the retainer.
+    [InlineData(false, true)]
+    // It was late, and taken by hand in the morning.
+    [InlineData(false, false)]
+    public void ASaleJustBeforeTheLastCountDoesNotHideTheNight(bool takenAtOnce, bool seenLater)
+    {
+        var announced = Stack(0, Popcorn, 50, 2_012);
+        var overnight = Stack(1, Strength, 99, 2_075);
+        var game = Counted(announced, overnight, Stack(2, Materia, 30, 4_491));
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(8), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        game.Away(takenAtOnce ? 100_600u : 0, announced);
+        game.Check();
+        if (seenLater)
+        {
+            game.RetainerGil = 100_600;
+            game.Check();
+        }
+        game.Night();
+        (game.Wallet, game.RetainerGil) = (Wallet + 100_600, 0);
+        game.Away(205_425, overnight);
+        game.Check();
+        game.Visit();
+        game.Check();
+
+        // Late gil that was never seen cannot be told from gil that was there. Then the night stays unproven.
+        var lost = !takenAtOnce && !seenLater;
+        Assert.Equal(lost ? (1, 100_600UL, 99UL) : (2, 306_025UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void ASaleAfterItsRetainerWasReadIsStillToComeAtThatCount()
+    {
+        var announced = Stack(0, Popcorn, 50, 2_012);
+        var overnight = Stack(1, Strength, 99, 2_075);
+        var game = Counted(announced, overnight);
+        // The last check of the evening reads the retainer, the popcorn sells, and then everything is counted.
+        (game.Later, game.CountedAfter) = (TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(2));
+        game.Look();
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        game.Count();
+        game.Night();
+        game.Away(100_600 + 205_425, announced, overnight);
+        game.Check();
+        game.Visit();
+        game.Check();
+
+        Assert.Equal((2, 306_025UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void ARestartDoesNotTakeAnnouncedSalesForMissed()
+    {
+        var announced = Stack(0, Popcorn, 50, 2_012);
+        var overnight = Stack(1, Strength, 99, 2_075);
+        var game = Counted(announced, overnight);
+        // As above, with a player who left the count waiting for most of an hour, and a restart after it.
+        (game.Later, game.CountedAfter) = (TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(40));
+        game.Look();
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        game.Count();
+        game.Reload();
+        game.CountedAfter = TimeSpan.Zero;
+        game.Night();
+        game.Away(100_600 + 205_425, announced, overnight);
+        game.Check();
+        game.Visit();
+        game.Check();
+
+        Assert.Equal((2, 306_025UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void TwoCountsRightAfterASaleBothWaitedForGilThatWasThere()
+    {
+        var announced = Stack(0, Popcorn, 50, 2_012);
+        var unseen = Stack(1, Strength, 99, 2_075);
+        var overnight = Stack(2, Dexterity, 99, 2_282);
+        var game = Counted(announced, unseen, overnight);
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        // Its gil is taken by hand at once, and so is that of another one, which sells between two counts.
+        game.Away(100_600, announced);
+        game.Later = TimeSpan.FromMinutes(2);
+        game.Look();
+        game.Count();
+        game.Away(205_425, unseen);
+        game.Later = TimeSpan.FromMinutes(4);
+        game.Look();
+        game.Count();
+        game.Night();
+        game.Away(225_918, overnight);
+        game.Check();
+        Assert.Equal((2, 306_025UL), (game.Today.Sales, game.Today.Revenue));
+        game.Check();
+
+        Assert.Equal((3, 531_943UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void AnAnnouncedSaleWasTheStackThatWasThereUntilThen()
+    {
+        var before = Stack(0, Popcorn, 50, 2_012);
+        var announced = Stack(1, Popcorn, 50, 2_012);
+        var game = Counted(before, announced);
+        // One sells unseen, then an equal one is announced. The gil of both is taken by hand.
+        game.Away(100_600, before);
+        game.Check();
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        game.Away(100_600, announced);
+        game.Check();
+
+        Assert.Equal((2, 201_200UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void AnAnnouncedSaleWhoseGilWasTakenDoesNotStandInForTheNextOnTheRetainer()
+    {
+        var announced = Stack(0, Popcorn, 50, 2_012);
+        var next = Stack(1, Popcorn, 50, 2_012);
+        var game = Counted(announced, next);
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        game.Away(100_600, announced);
+        game.Check();
+        // The next one sells while the game is closed, and its gil is still on the retainer.
+        game.Away(0, next);
+        game.RetainerGil = 100_600;
+        game.Check();
+
+        Assert.Equal((2, 201_200UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void AnAnnouncedSaleOfAStackNeverSeenHereDoesNotStandInForAnother()
+    {
+        var alike = Stack(0, Popcorn, 50, 2_012);
+        var other = Stack(1, Strength, 99, 2_075);
+        var game = new Game(alike, other);
+        game.Books.RecordPurchase(Start.AddDays(-1), Popcorn, "Item 1", true, 50, 50_000, "Siren");
+        game.Bags[Popcorn] = 50;
+        game.Check();
+        game.Check();
+        // The player lists the fifty by hand, they sell at once, and their gil is taken off the retainer.
+        game.Bags.Clear();
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        game.Wallet += 100_600;
+        game.Later = TimeSpan.FromMinutes(7);
+        game.Visit();
+        // What was up at that visit sells while the game is closed.
+        game.Away(100_600 + 205_425 - 451, alike, other);
+        game.Check();
+        game.Visit();
+        game.Check();
+
+        Assert.Equal((3, 406_625UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void ARetainerOpenSinceBeforeTheSaleDoesNotShowThatItsGilWasTaken()
+    {
+        var sold = Stack(0, Popcorn, 50, 2_012);
+        var game = Counted(sold);
+        game.Look();
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        // It still shows the list and the gil it was opened with.
+        game.Later = TimeSpan.FromMinutes(8);
+        game.Look(newVisit: false);
+        game.Count();
+        game.Away(0, sold);
+        game.RetainerGil = 100_600;
+        game.Check();
+        game.Check();
+
+        Assert.Equal((1, 100_600UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void GilOnAnotherRetainerIsNotThatOfTheAnnouncedSale()
+    {
+        var announced = Stack(0, Popcorn, 50, 2_012);
+        var next = Stack(1, Strength, 99, 2_075);
+        var game = new Game(announced, next);
+        void Other(uint gil) => game.Books.ObserveRetainer(Retainer + 1, Kugane, gil, [], game.Now, newVisit: true);
+        Other(0);
+        game.Check();
+        Other(0);
+        game.Check();
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        // The player takes the gil of the sale and leaves more than that with the other retainer.
+        game.Away(100_600, announced);
+        Other(500_000);
+        game.Check();
+
+        Assert.Empty(game.Books.ToData().OpenMessages);
+        Assert.All(game.Books.ToData().Retainers.Values, x => Assert.Empty(x.Unpaid));
+    }
+
+    [Fact]
+    public void GilThatFollowsItsMessageLaterDoesNotPayForAStackThatWasUsed()
+    {
+        var sold = Stack(0, Popcorn, 50, 2_012);
+        var used = Stack(1, Strength, 50, 2_010);
+        var game = Counted(sold, used);
+        // The message comes shortly before the check, and the retainer does not show the gil yet.
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(8), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        game.Away(0, sold);
+        game.Check();
+        game.Away(0, used);
+        game.RetainerGil = 100_600;
+        for (var i = 0; i < 4; i++)
+            game.Check();
+
+        Assert.Empty(game.Paid);
+        Assert.Equal((1, 50UL, 0UL), (game.Today.Sales, game.Today.UnitsGone, game.Today.UnexplainedIncome));
+    }
+
+    [Fact]
+    public void GilTheRetainerHoldsWithoutKnowingWhyMayStillBeTheAnnouncedSale()
+    {
+        // Longer after the message than gil takes to follow, but the retainer holds it, with some more
+        // that the books cannot explain. It is settled later, and must not pay for what was used by then.
+        var sold = Stack(0, Popcorn, 50, 2_012);
+        var used = Stack(1, Strength, 50, 2_012);
+        var game = Counted(sold, used);
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Popcorn, true, 50, 100_600, Kugane, "Item 1")));
+        game.RetainerGil = 100_600; // the list still shows the stack
+        game.Check();
+        game.Away(0, sold, used);
+        game.Check();
+        game.Check();
+        game.Check();
+
+        Assert.Empty(game.Paid);
+        Assert.Equal((1, 50UL, 0UL), (game.Today.Sales, game.Today.UnitsGone, game.Today.UnexplainedIncome));
+    }
+
+    [Fact]
+    public void ASecondNightRightAfterTheFirstIsProvenToo()
+    {
+        var first = Stack(0, Popcorn, 50, 2_004);
+        var second = Stack(1, Strength, 99, 2_075);
+        var game = Counted(first, second);
+        game.Away(100_200, first);
+        game.Check();
+        // The game goes down again before the first is confirmed.
+        game.Away(205_425 - 451, second);
+        game.Check();
+        game.Check();
+
+        Assert.Equal((2, 305_625UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void WhatTheWalletDoesNotPayForIsWrittenOffAndForgotten()
+    {
+        var game = Counted(Sold);
+        game.Away(0, Sold);
+        game.Check();
+        game.Visit();
+        game.Visit();
+        game.Check();
+        Assert.Equal((0, (ulong)Units), (game.Today.Sales, game.Today.UnitsGone));
+        Assert.All(game.Books.ToData().Retainers.Values, x => Assert.Empty(x.OpenForWallet));
+
+        // Gil of the same amount from elsewhere is no late payment.
+        game.Wallet += Gross;
+        game.Check();
+        game.Check();
+        Assert.Empty(game.Paid);
+    }
+
+    [Fact]
+    public void ASaleAnnouncedAfterItsVisitsWereUsedUpIsNotBookedAgainFromTheWallet()
+    {
+        var stack = Stack(0, Popcorn, 50, 2_004);
+        var game = Counted(stack);
+        game.Away(100_200, stack);
+        game.Check();
+        game.Visit();
+        game.Visit();
+        Assert.NotNull(game.Books.RecordSaleMessage(new(game.Now, Popcorn, true, 50, 100_200, Kugane, "Item 1")));
+        game.Check();
+        game.Check();
+
+        Assert.Empty(game.Paid);
+        Assert.Equal((1, 100_200UL, 0UL), (game.Today.Sales, game.Today.Revenue, game.Today.UnitsGone));
+    }
+
+    [Fact]
+    public void AStackUsedUpBeforeDoesNotHideTheNextOneThatSells()
+    {
+        var used = Stack(0, Popcorn, 50, 2_004);
+        var sold = Stack(1, Popcorn, 50, 2_004);
+        var game = Counted(used, sold);
+        game.Away(0, used);
+        game.Check();
+        game.Away(100_200 - 300, sold);
+        game.Check();
+        game.Visit();
+        game.Check();
+
+        Assert.Equal((1, 50UL, 50UL), (game.Today.Sales, game.Today.UnitsSold, game.Today.UnitsGone));
     }
 
     [Fact]
@@ -348,11 +868,10 @@ public sealed class TradeLedgerWalletTests
         var used = Stack(0, Popcorn, 50, 2_004);
         var other = Stack(1, Strength, 50, 2_004);
         var game = Counted(used, other);
-        // The other stack's gil arrives as this one is taken down, and its message a check later.
-        game.Away(100_200, used);
+        // The other one's gil arrives as this one is taken down, and its message only after the check.
+        game.Away(100_200, used, other);
         game.Check();
         game.Books.RecordSaleMessage(new(game.Now.AddMinutes(1), Strength, true, 50, 100_200, Kugane, "Item 2"));
-        game.Listed.Clear();
         game.Check();
         game.Check();
 
@@ -434,6 +953,41 @@ public sealed class TradeLedgerWalletTests
         Assert.Equal((50u, 50_000UL), (sale.CostedUnits, sale.Cost));
         Assert.Equal((0UL, 0UL), (game.Today.UnitsGone, game.Today.CostGone));
         Assert.Empty(game.Books.Positions());
+    }
+
+    [Fact]
+    public void AWriteOffIsTakenBackForAStackLastSeenAfterACountToo()
+    {
+        var stack = Stack(0, Popcorn, 50, 2_004);
+        var game = Counted(stack);
+        game.Visit();
+        game.Away(0, stack);
+        game.Check();
+        game.Check();
+        Assert.Equal(50UL, game.Today.UnitsGone);
+
+        // The retainer's gil shows up two checks late.
+        game.RetainerGil = 100_200;
+        game.Check();
+
+        Assert.Equal((1, 100_200UL - 50_000UL), (game.Today.Sales, (ulong)game.Today.Profit));
+        Assert.Equal((0UL, 0UL), (game.Today.UnitsGone, game.Today.CostGone));
+    }
+
+    [Fact]
+    public void AllThatWasWrittenOffTogetherIsTakenBackWhenItsSalesAreProven()
+    {
+        TrackedListing[] both = [Stack(0, Popcorn, 50, 2_004), Stack(1, Strength, 99, 2_075)];
+        var game = Counted(both);
+        game.Away(0, both);
+        game.Check();
+        game.Check();
+        Assert.Equal(149UL, game.Today.UnitsGone);
+
+        game.RetainerGil = 100_200 + 205_425;
+        game.Check();
+
+        Assert.Equal((2, 305_625L - 149_000, 0UL), (game.Today.Sales, game.Today.Profit, game.Today.UnitsGone));
     }
 
     [Fact]

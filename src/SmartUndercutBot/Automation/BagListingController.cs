@@ -39,7 +39,8 @@ public sealed record CuratedBagStock(
     bool SellOff,
     bool ListsLeftovers,
     int ListingsUp,
-    decimal FillerDays)
+    decimal FillerDays,
+    bool WaitsForMore)
 {
     /// <summary>How many listings it makes in the end, not only those that may go up now.</summary>
     public int ListingsWaiting => (int)Math.Min(int.MaxValue,
@@ -406,7 +407,8 @@ public sealed class BagListingController : IBagListing, IDisposable
                 stock.SlotsLeft, target.Value,
                 market is null ? 0m : SalesVelocityPolicy.DailyUnits(market, stock.IsHighQuality) *
                     procurement.CaptureShareFor(stock.ItemId, stock.IsHighQuality),
-                stock.UnitsListed, stock.FullStacksOnly, stock.ListsLeftovers, stock.ListingsUp, stock.FillerDays));
+                stock.UnitsListed, stock.FullStacksOnly, stock.ListsLeftovers, stock.ListingsUp, stock.FillerDays,
+                stock.WaitsForMore));
         }
 
         var queuedStacks = 0;
@@ -541,7 +543,7 @@ public sealed class BagListingController : IBagListing, IDisposable
                     group.Select(x => x.Quantity).ToArray(), eligible ? surplus : 0, slotLimit,
                     listedStock.Where(x => x.IsHighQuality == group.Key.IsHighQuality).Aggregate(0UL, (sum, x) => sum + x.Quantity),
                     fullStacks, buyRule?.LiquidateOnly == true, ResaleStockPolicy.ListsLeftovers(buyRule),
-                    ownedSlots, ResaleStockPolicy.FillerDays(buyRule));
+                    ownedSlots, ResaleStockPolicy.FillerDays(buyRule), fullStacks || buyRule?.Consumable == true);
             })
             .OrderBy(x => x.ItemName, StringComparer.OrdinalIgnoreCase)
             .ToArray();

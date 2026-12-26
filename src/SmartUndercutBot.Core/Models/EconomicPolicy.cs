@@ -71,13 +71,28 @@ public sealed record ProcurementEconomicPolicy(
     decimal GoodDealRoiPercent = 0m,
     // What such a lot also has to earn a day in every listing it fills, with the stock in front
     // of it counted. A high margin on something that sits for a week is not a good deal.
-    decimal GoodDealGilPerDay = 0m)
+    decimal GoodDealGilPerDay = 0m,
+    // What is on sale is only known in full while every retainer is checked. What may be bought
+    // only once, and only when none of it is left, cannot be told apart otherwise.
+    bool AllStockKnown = true)
 {
     public static ProcurementEconomicPolicy Default { get; } = new();
 
     /// <param name="gilPerDay">What the lot earns a day in each listing it fills.</param>
     public bool IsGoodDeal(decimal marginPercent, decimal gilPerDay) =>
         GoodDealRoiPercent > 0 && marginPercent >= GoodDealRoiPercent && gilPerDay >= GoodDealGilPerDay;
+
+    /// <summary>The listings a lot that takes weeks to sell has to pay for at least, however few it fills.</summary>
+    public const int LongLotLeastListings = 4;
+
+    /// <summary>
+    /// A lot that takes weeks to sell rarely earns that much a day. What the first days bring in over its
+    /// cost has to be as much for every listing it fills, and for four at least: its slots would earn
+    /// something with what waits in the bags too. Small lots of slow goods lost 0.7% in the simulator.
+    /// </summary>
+    public bool IsGoodDeal(LongLot lot) => lot.IsWorthTheWait &&
+        IsGoodDeal(FeeModel.NetRoiPercent((ulong)lot.Proceeds, (ulong)lot.Cost), decimal.MaxValue) &&
+        lot.BackInTime - lot.Cost >= GoodDealGilPerDay * Math.Max(LongLotLeastListings, lot.Listings);
 
     public decimal CaptureShareFor(uint itemId, bool highQuality) =>
         Math.Clamp(MeasuredCaptureShares is not null && MeasuredCaptureShares.TryGetValue((itemId, highQuality), out var measured)

@@ -185,9 +185,29 @@ public sealed class ListingSizeAndBagPolicyTests
         Assert.Equal(0, BagListingPolicy.Choose(bags, 50).Single(x => x.Line.ItemId == 1).Listings);
     }
 
-    [Fact]
-    public void FoodLeftOverNeverTakesASlot() =>
-        Assert.Equal(0, Assert.Single(BagListingPolicy.Choose([Line(1, 30, 50, fullOnly: true) with { FillerDays = 14m }], 5)).Listings);
+    /// <summary>
+    /// Once a restart has made nobody remember that ninety-six materia were bought as one lot, forty-six were left in the
+    /// bags behind the first fifty, worth 218,000 gil, for as long as anything else waited.
+    /// </summary>
+    [Theory]
+    [InlineData(96, 5_000, 2, 96)]
+    // Twenty-five for 50,000 gil together are worth a slot, and for less they wait.
+    [InlineData(75, 2_000, 2, 75)]
+    [InlineData(75, 1_999, 1, 50)]
+    public void WhatIsWorthASlotByItselfDoesNotWaitForAnEmptyOne(uint units, uint price, int listings, uint listed)
+    {
+        var popcorn = new BagLine(1, true, [999], 999, 50, 0, 2_004, 500m, 450, true, false, 9, 14m);
+        var materia = new BagLine(2, false, [units], units, 50, 9, price, 5.4m, 0, false, false);
+        var chosen = BagListingPolicy.Choose([popcorn, materia], 1)[1];
+        Assert.Equal((listings, listed), (chosen.Listings, chosen.Units));
+    }
+
+    [Theory]
+    [InlineData(1_000)]
+    // Also when it would be worth one: 60,000 gil.
+    [InlineData(2_000)]
+    public void FoodLeftOverNeverTakesASlot(uint price) => Assert.Equal(0, Assert.Single(BagListingPolicy.Choose(
+        [Line(1, 30, 50, fullOnly: true) with { FillerDays = 14m, UnitPrice = price }], 5)).Listings);
 
     [Fact]
     public void ASlotIsNotFilledWithWhatWouldStayUpForWeeks()

@@ -67,7 +67,9 @@ public sealed partial class DashboardWindow
                 static x => x.ProcurementBufferGilPercent, static (x, v) => x.ProcurementBufferGilPercent = v);
             Percent("Margin of a really good deal", "A lot of any other line with at least this margin may take all your gil, and is bought even while " +
                 "plenty waits in your bags. It also has to earn the least profit of a lot every day, and at least 25,000 gil, in each sale slot it " +
-                "fills. The limits for opportunistic lines and slow goods still hold. 0: no such exception.", 0, 1_000,
+                $"fills. A lot that takes longer than {InventoryCoveragePolicy.FirstLotMaximumDays:0} days to sell has to bring back " +
+                $"{LongLot.Return:0} times its cost by then instead, and earn that profit once for each sale slot it fills, {ProcurementEconomicPolicy.LongLotLeastListings} times " +
+                "at least. The limits for opportunistic lines and slow goods still hold. 0: no such exception.", 0, 1_000,
                 static x => x.ProcurementGoodDealRoiPercent, static (x, v) => x.ProcurementGoodDealRoiPercent = v);
             ImGui.EndTable();
         }
@@ -136,9 +138,11 @@ public sealed partial class DashboardWindow
                 static x => x.ProcurementSecondaryCoverageDays, static (x, v) => x.ProcurementSecondaryCoverageDays = v);
             Number("Opportunistic lines", "Small or slow deals.", 0.1m, 2m, 0.1f, "%g d",
                 static x => x.ProcurementOpportunisticCoverageDays, static (x, v) => x.ProcurementOpportunisticCoverageDays = v);
-            Number("More margin for each further day", "A small number buys more ahead, a large one keeps more of your gil free. 0: nothing is bought past the days above.",
+            Number("More margin for each further day", "A small number buys more ahead, a large one keeps more of your gil free. 0: nothing is bought past the days above, except for the single lot described below.",
                 0, 1_000, 1, "%g%%", static x => x.ProcurementMarginPointsPerDay, static (x, v) => x.ProcurementMarginPointsPerDay = v);
-            Number("Never more than", "However good an offer is.", 0.25m, 30m, 1, "%g d",
+            Number("Never more than", "However good an offer is. Of a line that is not preferred, and that you have none of, one single lot may take longer to " +
+                $"sell: when {InventoryCoveragePolicy.FirstLotMaximumDays:0} days of sales bring back {LongLot.Return:0} times what it costs, " +
+                "and earn the least profit of a lot. For food and potions no more days count than are set here.", 0.25m, 30m, 1, "%g d",
                 static x => x.ProcurementMaximumCoverageDays, static (x, v) => x.ProcurementMaximumCoverageDays = v);
             Percent("Your share of the home market", "How much of everything sold at home your listings are taken to win, until a line has a record of its own. " +
                 LearnedShares(), 5, 100, static x => x.ProcurementCaptureSharePercent, static (x, v) => x.ProcurementCaptureSharePercent = v);

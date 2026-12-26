@@ -49,6 +49,7 @@ public sealed partial class TradeLedger
     {
         data = saved ?? new();
         data.Looks ??= [];
+        FillInOlderFile();
         this.localTime = localTime ?? TimeZoneInfo.Local;
     }
 
@@ -115,6 +116,7 @@ public sealed partial class TradeLedger
                 return 0;
             }
             data.LastWriteOff = null;
+            SettleTakenSales();
             var writtenOff = 0L;
             var tracked = data.Lots.GroupBy(x => (x.ItemId, x.IsHighQuality))
                 .ToDictionary(x => x.Key, x => x.Sum(y => (long)y.Units));
@@ -151,8 +153,7 @@ public sealed partial class TradeLedger
                     var day = Day(now);
                     day.UnitsGone += (ulong)taken.Sum(x => (long)x.Units);
                     day.CostGone += taken.Aggregate(0UL, (sum, x) => sum + x.Cost);
-                    if (data.Looks.Count > 1)
-                        (data.LastWriteOff ??= new() { LastThere = data.Looks[^2].At, Day = DayKey(DateOf(now)) }).Lots.AddRange(taken);
+                    (data.LastWriteOff ??= new() { Day = DayKey(DateOf(now)) }).Lots.AddRange(taken);
                     writtenOff += -confirmed;
                 }
                 if (gap - confirmed == 0)
@@ -256,6 +257,7 @@ public sealed partial class TradeLedger
             var match = stacks.OrderByDescending(x => x.Usual.HasValue).ThenByDescending(x => x.Fee.HasValue)
                 .ThenBy(x => x.Listing.FirstSeenAt).FirstOrDefault();
             var fee = match.Usual ?? match.Fee;
+            var likely = stacks.Where(x => x.Usual.HasValue == match.Usual.HasValue && x.Fee.HasValue == match.Fee.HasValue);
             if (fee is { } percent && stacks.All(x => x.Usual is null) && stacks.All(x => x.Fee is null || x.Fee == percent))
             {
                 if (sale.TownId != 0)
@@ -267,7 +269,8 @@ public sealed partial class TradeLedger
             data.OpenMessages.Add(new(sale.At, sale.ItemId, sale.IsHighQuality, sale.Quantity, sale.GilAfterFees,
                 owners.Length == 1 ? owners[0] : 0, sale.TownId));
             return AddSale(sale.At, sale.ItemId, sale.ItemName, sale.IsHighQuality, sale.Quantity, sale.GilAfterFees,
-                SaleEvidence.Message, fee.HasValue ? match.Listing : null, fee, sale.At);
+                SaleEvidence.Message, fee.HasValue ? match.Listing : null, fee, sale.At,
+                missedBefore: likely.All(x => x.Listing.CountsGone > 0));
         }
     }
 
@@ -291,13 +294,15 @@ public sealed partial class TradeLedger
             {
                 data.Retainers[retainerId] = new()
                 {
-                    At = now, TownId = townId, ExplainedGil = gil, Gil = gil,
+                    At = now, OpenedAt = now, TownId = townId, ExplainedGil = gil, Gil = gil,
                     Listings = current.Select(x => x with { AgeKnown = false }).ToList(),
                 };
                 Changed(now);
                 return RetainerFindings.Nothing;
             }
 
+            if (newVisit)
+                state.OpenedAt = now;
             var gone = CarryOver(state.Listings, current, out var added);
             // A stack that was missing for one look and is back at the same price, with no gil to
             // show for it, was probably only misread. It keeps its age instead of starting over.
@@ -380,6 +385,9 @@ public sealed partial class TradeLedger
             if (newVisit)
                 foreach (var listing in state.Unpaid)
                     listing.VisitsUnpaid++;
+            // Filling the slots a sale has freed is a visit as well, so they are used up before all
+            // stock has been counted twice. Until then it stays open for the wallet, and for that alone.
+            state.OpenForWallet.AddRange(state.Unpaid.Where(x => x.VisitsUnpaid >= UnsettledVisitLimit && x.CountsGone < CountsForWallet));
             var withdrawn = state.Unpaid.RemoveAll(x => x.VisitsUnpaid >= UnsettledVisitLimit);
             var unexplained = 0UL;
             if (residual == 0)
@@ -473,7 +481,7 @@ public sealed partial class TradeLedger
             // biased guess at how long it took.
             var seen = listing.LastSeenAt ?? state.At;
             found.Add(AddSale(now, listing.ItemId, listing.ItemName, listing.IsHighQuality, listing.Quantity, Paid(listing),
-                SaleEvidence.RetainerGil, listing, fee, seen + (now - seen) / 2, messageSeen: false));
+                SaleEvidence.RetainerGil, listing, fee, seen + (now - seen) / 2, messageSeen: false, missedBefore: listing.CountsGone > 0));
         }
         var reading = new SellerFeeReading(fee, now, now + FeeLife);
         if (state.TownId != 0)
@@ -564,10 +572,13 @@ public sealed partial class TradeLedger
 
     private LedgerSale AddSale(DateTimeOffset at, uint itemId, string itemName, bool highQuality, uint quantity,
         ulong gilAfterFees, SaleEvidence evidence, TrackedListing? listing, decimal? fee, DateTimeOffset soldAround,
-        bool messageSeen = true)
+        bool messageSeen = true, bool missedBefore = true)
     {
         UndoWriteOff(listing);
         Explain((long)gilAfterFees);
+        // A stack that was gone at the last look may be what that look saw come in. It pays only once.
+        if (missedBefore && data.Looks.Count > 0)
+            data.Looks[^1].Rise -= (long)gilAfterFees;
         var parts = Take(itemId, highQuality, quantity);
         var costed = parts.Where(x => x.Source != CostSource.Unknown).ToArray();
         var planned = parts.Where(x => x.ExpectedUnitPrice > 0).ToArray();
@@ -920,6 +931,7 @@ public sealed partial class TradeLedger
                 {
                     Listings = x.Value.Listings.Select(y => y with { }).ToList(),
                     Unpaid = x.Value.Unpaid.Select(y => y with { }).ToList(),
+                    OpenForWallet = x.Value.OpenForWallet.Select(y => y with { }).ToList(),
                 }),
                 OpenMessages = [.. data.OpenMessages],
                 RetainerFees = new(data.RetainerFees), TownFees = new(data.TownFees),
@@ -936,7 +948,8 @@ public sealed partial class TradeLedger
         RetainerFees: not null, TownFees: not null, HoldingGaps: not null,
     } && loaded.Lots.All(x => x is not null) && loaded.Sales.All(x => x is not null) &&
         loaded.Trips.All(x => x is { Worlds: not null }) && loaded.Days.Values.All(x => x is not null) &&
-        loaded.Retainers.Values.All(x => x is { Listings: not null, Unpaid: not null });
+        loaded.Retainers.Values.All(x => x is { Listings: not null, Unpaid: not null, OpenForWallet: not null } &&
+            x.Listings.Concat(x.Unpaid).Concat(x.OpenForWallet).All(y => y is not null));
 
     public void Prune(DateTimeOffset now)
     {
@@ -948,9 +961,10 @@ public sealed partial class TradeLedger
                 data.Sales.RemoveRange(0, data.Sales.Count - MaximumSales);
             // A message stays until its retainer has been looked at, however long that takes.
             // Dropped earlier, the gil found there would book the same sale again.
-            data.OpenMessages.RemoveAll(x => x.At < now - OpenMessageLife && (x.RetainerId == 0
-                ? StillOurs().All(y => y.At > x.At)
-                : data.Retainers.GetValueOrDefault(x.RetainerId) is not { } owner || owner.At > x.At));
+            foreach (var sale in data.OpenMessages.Where(x => x.At < now - OpenMessageLife && (x.RetainerId == 0
+                         ? StillOurs().All(y => y.At > x.At)
+                         : data.Retainers.GetValueOrDefault(x.RetainerId) is not { } owner || owner.At > x.At)).ToArray())
+                WaitNoLongerFor(sale);
             foreach (var day in data.Days.Keys.Order(StringComparer.Ordinal).Take(Math.Max(0, data.Days.Count - MaximumDays)).ToArray())
                 data.Days.Remove(day);
             if (before != data.Sales.Count + data.OpenMessages.Count + data.Days.Count)

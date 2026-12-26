@@ -99,6 +99,23 @@ public sealed class BagListingTests
         Assert.Contains(bell.Log.Messages, x => x.Contains("BAG STOCK HELD Caramel Popcorn") && x.Contains(reason));
     }
 
+    [Theory]
+    // Thirteen at 5,594 gil would be worth the slot, but food waits until a listing is full. A tenth stack of popcorn earns more there.
+    [InlineData(true, 0)]
+    [InlineData(false, 13)]
+    public void LeftoverFoodThatNoListNamesWaitsForMoreToo(bool food, int up)
+    {
+        const uint Nachos = 49239;
+        using var bell = Shelves(open: 1);
+        var rule = bell.Sell(Nachos, "Nachos", 5_594, perDay: 60, listing: 20);
+        (rule.PreferredStock, rule.Consumable, rule.ListFromBags) = (false, food, true);
+        bell.PutInBags(Popcorn, 999);
+        bell.PutInBags(Nachos, 13);
+        bell.Fill();
+        Assert.Equal(up, bell.Up(Nachos).Sum(x => (int)x.Quantity));
+        Assert.Equal(food ? 10 : 9, bell.Up(Popcorn).Length);
+    }
+
     [Fact]
     public void WhatWasQueuedAndMayNoLongerGoUpIsForgotten()
     {

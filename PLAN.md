@@ -1,3 +1,57 @@
+# Completed: one lot may take longer than ten days to sell, and the sales of a night away (v1.0.0.86)
+
+2026-12-26. On 25 December the plugin refused the same 96 Craftsman's Cunning Materia XII for 42,840 gil on five trips, because all of them would take longer to sell than the ten days a first lot may take. Ten days of sales would have brought back more than six times that. Asked whether one lot may take longer if it pays for itself three times over by then, the user said yes. The first hour of v1.0.0.85 in the game then showed that the books still wrote off what had sold while the game was closed, so the repair of that is in this release as well.
+
+## What the first hour of v1.0.0.85 in the game showed
+
+- **The slots.** After an evening away 48 of 60 were taken. Two and a half minutes later it was 60 of 60.
+- **Eleven sales were written off.** They were made while the game was closed, for 1,547,036 gil, and the player took the gil off the retainers by hand. The wallet was to prove them (v1.0.0.84, G) and did not. 465 units count as used up, and the profit of that day stays 427,442 gil too low. The net worth is right, because it counts gil and stock.
+- **The first trip** left with 2.85 million gil, no open slot and 68 listings waiting, for five worlds that promised 689,446 gil. It compared prices on three of them and left a full one out within seconds. It had bought nothing yet when the game crashed on the way to the next data center.
+- **The crash** is the one of the evening of 23 December, down to the address: DirectX read from nowhere, called through ReShade, during a change of the data center. Nothing of this plugin was on the stack. The books were four seconds old.
+
+## What was done
+
+- [x] A. **A first lot may take longer than ten days to sell if ten days of our own sales bring back at least three times what it costs** (`LongLot`), buyer tax and seller fee included. It is then still paid for if the price falls to a third, as the price of this materia did within two weeks in December. The usual least profit of a lot has to come in within those days too, and what sells later counts for nothing.
+- [x] B. **Such a lot counts as a really good deal if the ten days earn 25,000 gil for every listing it fills, and 100,000 at least**, so it is bought when enough waits in the bags and only really good deals of other goods come along. Without that the lot this is about would still have been refused: its 96 units fill two or three listings at 8,000 to 15,000 gil a day each, and a really good deal has to earn 25,000 in each. It earns 235,676 in the ten days. Without the 100,000 small lots of 2,500 to 8,600 gil a day came along, took slots from better goods and cost 0.7% of the profit in 40 simulated fortnights. Those are bought only where other goods have room. While there is room, A is all that is asked: for a time every listing had to earn 25,000 gil then too, which was more than the user had set.
+- [x] C. Only one of an item, and only while nothing of it is in stock, whatever the settings allow of other lots. None is bought while "Check every retainer" is off, or before the first check: nobody knows then what is still on sale, and every trip would have brought one more. Never more than the whole market buys in eleven days. Preferred lines are not affected. Near the end of a season only the days that are left count.
+- [x] D. At the board the lot that is really there is measured the same way. If the planned one is gone and a dearer one stands there, that is passed over and the next one looked at. The same goes, while only really good deals are bought, for a small one in front that is none by itself: bought, it would have kept the equal one behind it away.
+- [x] E. The log says how long such a lot takes and, when it is bought or does not pay for itself in time, what ten days bring back. Otherwise it names the other reason. The settings page and the README describe the exception. `SKIPPED BUY` no longer points at a listing that was just bought or passed over as if it had not matched the plan.
+- [x] F. **Sales made while the game was closed are found the way the plugin really checks.** A stack that is gone is judged when all stock has been counted twice without it. But it was forgotten after three visits to its retainer, and the pass that fills the freed slots between the two counts is a visit too. So after a night away it was dropped just before the count that would have proven it. Now it waits for the two counts, however many visits lie between them (`RetainerState.OpenForWallet`). A stack last seen after the last count, as when the game is closed right after the slots were filled, can be proven too.
+- [x] G. **An announced sale whose gil was taken by hand is settled at the next check**, once its retainer was opened well after the sale and holds nothing for it. It used to be waited for until three days had passed. All that time it was missed in every rise of the wallet, so nothing else could be proven either, and it stood in for the next sale of the same item and size. One that is forgotten after three days takes its stack and what was expected of it along, or nothing sold in more than three days away could be proven. Nobody waits any more for a sale of a retainer that no check has come by for long, because it was dismissed. Should it come back after all, its gil does not book that sale again.
+- [x] H. Gil that was already there at the last count is not expected once more after it. A second night right after the first could not be proven for that. The same goes for an announced sale whose gil was in the wallet when a count still waited for it (`OpenSaleMessage.MissedAt`), and books saved by an older version are put right when they are loaded. This player's still waited for 100,600 gil of popcorn from the evening before.
+- [x] I. **An announced sale is set against its own stack**, the one that can have brought as much and was there until then. It was set against any stack of the item and size that had gone, so what had sold while the game was closed was left without its gil, or that gil paid for a stack the player had used. And one sold between the two counts no longer lowers what the first of them saw come in, when it was still on sale at that count. That lost the whole night before.
+- [x] J. **What is left of a lot goes up when it is worth a slot by itself**, 50,000 gil or more. After a restart nobody remembers which goods were bought as one lot, and the second half of such materia, worth 218,000 gil, lay in the bags for as long as anything else waited. Food and potions still wait for more, those the plugin has found by itself too.
+
+Settings stay at version 50.
+
+## Validation
+
+- [x] 1,630 tests pass, 154 more than for v1.0.0.85. The Release build has no warnings.
+- [x] **The night of 26 December played again** on a copy of the player's own books: 11 sales for 1,547,036 gil and 427,442 of profit are booked, and 3 units written off instead of 465. The next start was played too, with seven made-up sales for 1,986,686 gil. Whether the player takes all the gil by hand, only that of one retainer or none, all seven are booked. v1.0.0.85 books none, three and seven of them.
+- [x] **82,800 random weeks with 7.8 million sales** in 29 settings and 400 mixtures of them: late messages, gil taken or put on by hand, crashes, checks broken off, stacks used and put up by hand. The books now find 94% of the true profit instead of 88%, and 86 instead of 79% in the mixtures. Sales that never were stay as rare as before, about 3 in 10,000 booked ones. Only where messages come 10 to 100 minutes late are 6 in 100 booked twice, as before. In the six plainer settings that are part of the tests there is none.
+- [x] **36 harsher settings** with 673,000 sales: two prices for one item, a retainer that cannot be opened for a while, one that was dismissed, prices changed by hand. The books find 90% of the sales instead of 72%. Of those they book, 1,016 are not right, 21 with v1.0.0.85. All but 12 of them are real sales booked at the price from before the player changed it by hand.
+- [x] **1,500 courses from the old version to the new one**: books written by v1.0.0.85, cut off anywhere, and carried on by this version after a night away. 1,490 are right to the gil, 752 when v1.0.0.85 goes on by itself. None has a sale too many.
+- [x] **Nights with the real controller**: 514 of 517 random courses of three nights come out right to the gil, with sales and gil taken by hand between the counts. The other three miss sales, and none has one too many. Of a sample of 128, v1.0.0.85 got 21 right.
+- [x] **The evening of 25 December played again** with the player's stock and the prices known then: the 96 materia for 42,840 gil come along on the first trip, and the other lots stay the same. Of 9,529 offers it is the only one the exception lets through.
+- [x] Simulator with December's markets, nine situations with eight seeds each, against v1.0.0.85: no difference that can be measured (+0.2% ±0.6, 64 of 72 runs the same), because such lots are rare.
+- [x] **432 long evenings of 14 hours** with crashes, refusals and a player who meddles, 192 of them with goods the exception is made for. No fault of this version was found. In three of them, with six to nine retainers, slots stayed open for two hours or more, just as with v1.0.0.85 (see below). Four more alarms came from the check itself, which took the units that are kept back for stock or did not know the measured share of the sales.
+- [x] Twenty reviewers in five rounds, two of them only to prove the others wrong: seven on the exception, five on the books, and eight who had seen neither on the finished whole and its last repairs. They replayed trips, whole months and nights, ran thousands of random trips and weeks, and read every text against the code. What held up is in A to J, and what did not is below.
+- [x] Each condition and number of the change was taken out or turned round once, 105 in all. A test noticed every time but for three that make no difference.
+- [ ] Not run in the game yet.
+
+## Left out, and why
+
+- **Lots that sell within ten days, triple their money and earn less than 25,000 gil a day in a listing** are still refused while plenty waits. Of the offers known on 25 December that were 10 lots of four dyes, at 3,900 to 9,900 gil a day, and 26 small lots of the materia this is about, the best of them at 23,762. The slots they would take earn more with what is waiting.
+- **The promise of a trip counts the whole lot**, also what sells after the ten days.
+- **A small cheap lot can keep such a lot away while other goods have room.** It is bought first, and then something of the item is in stock. Small lots that sell at once earned about as much for each day in a slot, so it makes no difference worth a rule.
+- **A second listing of such a lot does not wait for better goods.** Every item gets its usual listings before another one goes past nine. Our sales only reach that listing after ten days, and the slot would earn more with a tenth stack of a potion. Letting it wait earned 0.8% more in the simulator in this player's state and made no measurable difference in eight others. It changes what is listed of everything, so it is for a version of its own.
+- **One sale of a night can still be missed** if the same item in the same size sells once more during the second check, from a retainer that check has already read. The books then count the stack that is still on the list as held. It takes several things at once, and it loses a sale rather than inventing one.
+- **Gil that arrives after the count that missed it** is taken for new gil. If the player takes it by hand and uses up a stack of the same worth on the same night, that stack counts as sold. Waiting longer before judging would have avoided one such sale among 400,000 proven by the wallet, and lost 2,100 to 2,700 real ones.
+- **A second such lot of a food or potion after a restart.** 100 units of each are kept back as the player's own. When the first lot was bought and the game restarts before it is put up, its 99 units count as those, and the next trip may buy another. It takes a line that is not preferred, and the second lot has to pay for itself three times over as well.
+- **A pass that fills the slots and is broken off** only comes again after the next full check. With three retainers that takes two and a half minutes, and four checks were broken off in the ten sessions whose logs are kept. With six to nine it takes up to half an hour, and longer if it is broken off again.
+- **Two older gaps:** a stack put up by hand that sells before any check has seen it, with its gil left on the retainer, hides the night after it. And a sale whose gil only comes in after the three days its message is kept is booked twice if its stack was still on the list at the last look, seconds after the sale. If the stack was gone by then, the gil now counts as income of unknown origin.
+- **A repair of the books for 24 and 26 December.** Those days stay 370,990 and 427,442 gil of profit too low. The file is the player's.
+
 # Completed: little at a thin margin while plenty waits, and what the first day in the game showed (v1.0.0.85)
 
 2026-12-25, the day v1.0.0.84 was released. The user left the house with it running and asked that the review go on and a patched version follow the same day. So this one is about what the release really did in its first hours, checked against its log, its books and its saved files.
@@ -47,12 +101,12 @@ Settings stay at version 50. None of the player's settings for margins, limits a
 - [x] After those repairs 96 more such evenings, with 1,472 trips and 246 crashes, went without a fault. Each repair was taken out once, and a test noticed every time.
 - [x] The rebuilt net worth was tried on a copy of the player's own books. The points up to 21:36 on 24 December rise by 474,702, no other point changes, and the step at 21:49 shrinks from 868,000 to 393,000, which is what sold while the game was off.
 - [x] The changed parts of the dashboard were drawn without the game.
-- [ ] Not run in the game yet. What to look for is under "To look at in the first live session" below.
+- [x] Run in the game for its first quarter of an hour on 26 December. What it showed is under v1.0.0.86 above, and what is still open under "To look at in the first live session" below.
 
 ## Left out, and why
 
 - **A better margin for every lot while plenty waits**, instead of fewer days: 10 points cost 2 to 4% of the profit in the simulator and 25 points 8 to 11%, because a line that had sold out stayed away.
-- **One lot that takes longer than ten days to sell** when what sells by then pays for it several times over. 96 Craftsman's Cunning Materia XII for 42,840 gil were refused twice that day, worth about 277,000 gil of profit within ten days. The ten days are the player's own limit, so the choice is theirs.
+- **One lot that takes longer than ten days to sell** when what sells by then pays for it several times over. 96 Craftsman's Cunning Materia XII for 42,840 gil were refused five times that day, and ten days of sales would have brought back about 278,000 gil. The ten days are the player's own limit, so the choice is theirs. (They allowed it that evening: v1.0.0.86.)
 - **Good deals without a single preferred or slow line that may be bought.** With full shelves and a dozen listings waiting the plan has no room at all then, and nothing is bought until fewer wait. That is as before, and it is not this player's setup.
 - **Holding the extra listings back while a trip is out**, so that better goods find an open slot at once: 35,000 to 40,000 gil, once, and nothing in the simulator. Slots would stand open for it.
 - **Booking the two lost sales by guesswork.** The books only take what the gil proves.
@@ -414,17 +468,21 @@ Public market data (Universalis, 2026-12-21, and its 90-day Siren history):
 
 The first live sessions since v1.0.0.73 were on 2026-12-22 with v1.0.0.81 and on 2026-12-23 with v1.0.0.82. What they proved is listed under v1.0.0.82 and v1.0.0.83 above. Still open, all of it in the session log unless noted:
 
-New in v1.0.0.85:
+New in v1.0.0.86:
 
-- `LEAVING with` ends with "With so much waiting, only 0.5 days of a preferred line are bought at its usual margin" when six listings or more wait. Then `PURCHASED` should show few potions and little popcorn at 20 to 30%.
+- `SOLD WHILE AWAY`: only for gil taken off a retainer by hand, at the second full check after the start. Then nothing that sold may be written off (`left without a recorded sale`). Sales whose gil still lies on the retainers are booked at the first check, without this line.
+- "it takes about 17 days to sell, but 10 days of sales bring back 6.5 times what it costs" in the plan of a trip, and `PURCHASED` after it. Expect that rarely: of 9,529 offers known on 25 December one qualified. The rest of such a lot goes up without waiting.
+
+New in v1.0.0.85. Seen on 26 December: 48 of 60 slots filled in two and a half minutes, and `LEAVING with` says that only 0.5 days of a preferred line are bought. Still open:
+
+- That `PURCHASED` really shows few potions and little popcorn at 20 to 30% while plenty waits.
 - That the piles get smaller over some days, and that a trip buys ordinary stock again once fewer than six listings wait, without a slot staying open in between.
-- `PASSED OVER`: only for lots that are too small, and that the full lot behind them is bought.
-- The net worth graph after the update: the points of 22 to 24 December move up by about 475,000, and the step on the evening of the 24th shrinks from 868,000 to 393,000. Everything since stays as it was.
+- `PASSED OVER`: that the lot behind the small one is bought. Since v1.0.0.86 also for a lot that would take too long to sell, with the days, and the gil when that is the reason.
+- The net worth graph after the update, at the first check that no trip follows at once: the points of 22 to 24 December move up by about 475,000, and the step on the evening of the 24th shrinks from 868,000 to 393,000. Everything since stays as it was.
 - "Should bring" under Stock and the gray line under Results > Wealth: lower than before by what the potions in the bags were valued too high, once.
 
 Seen on 25 December with v1.0.0.84: the settings upgrade, 60 of 60, a graph that stays level through a trip and moves with a sale. Still open of it:
 
-- `SOLD WHILE AWAY`: only for gil taken off a retainer by hand, from the third full check after the update at the earliest. Sales whose gil still lies on the retainers are booked as before, without this line.
 - How fast the listings of popcorn beyond nine sell. In the first hours about one of them went an hour.
 - `SKIPPED BUY` with "days of stock are held already": that what is refused at a board really is more of the same.
 - A whole night: how many trips leave, with how much gil, and what they bring.

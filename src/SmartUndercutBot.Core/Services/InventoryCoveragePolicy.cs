@@ -100,6 +100,50 @@ public static class InventoryCoveragePolicy
     }
 }
 
+/// <summary>
+/// A first lot that our own sales take longer than <see cref="InventoryCoveragePolicy.FirstLotMaximumDays"/>
+/// to clear. It is only bought when the sales of those days pay for it several times over. What is
+/// left of it by then counts for nothing here, so it may take as long as it takes.
+/// </summary>
+/// <param name="DaysCounted">
+/// The days whose sales count: those of a first lot, or fewer for food and potions when their season ends before or the player holds less.
+/// </param>
+/// <param name="LeastProfit">What a lot has to earn. This one has to earn it in time.</param>
+/// <param name="Listings">Retainer listings it fills at once.</param>
+public readonly record struct LongLot(
+    uint Quantity, decimal OwnSalesPerDay, decimal Cost, decimal Proceeds, decimal DaysCounted, decimal LeastProfit, int Listings = 1)
+{
+    /// <summary>
+    /// What it has to bring back in time, as a multiple of its cost. It is then still paid for if
+    /// the price falls to a third.
+    /// </summary>
+    public const decimal Return = 3m;
+
+    public decimal Days => Quantity / OwnSalesPerDay;
+    public decimal BackInTime => Proceeds * Math.Min(1m, DaysCounted / Days);
+    public decimal Needed => Math.Max(Cost * Return, Cost + LeastProfit);
+    public bool IsWorthTheWait => BackInTime >= Needed;
+
+    /// <summary>Only one of a line, and never on top of stock: its first unit is taken to sell today.</summary>
+    /// <param name="held">Units of its line in stock or already chosen.</param>
+    /// <param name="allStockKnown">False while nobody can tell what is in stock.</param>
+    public bool MayBeBought(ulong held, bool allStockKnown) => IsWorthTheWait && held == 0 && allStockKnown;
+
+    // It is always more than ten, also where rounding would say ten.
+    private string Wait => $"about {Math.Max(InventoryCoveragePolicy.FirstLotMaximumDays + 1, Days):N0} days";
+    private string Counted => DaysCounted == 1 ? "the sales of one day" : $"{DaysCounted:0.#} days of sales";
+
+    /// <summary>For the log, after the name of the lot.</summary>
+    public string WhyNot(ulong held, bool allStockKnown) => $"would take {Wait} to sell at our pace" + (
+        !IsWorthTheWait ? $", and {Counted} only bring back {BackInTime:N0} gil. A lot that takes so long has to bring back {Needed:N0} by then"
+        : held > 0 ? $". Only one lot that takes so long is bought, and only when there is none of it: {held:N0} {(held == 1 ? "is" : "are")} in stock or already chosen"
+        : !allStockKnown ? ". A lot that takes so long is only bought while every retainer is checked, and after the first check. Otherwise nobody knows whether some of it is in stock"
+        : ". Even all sellers together would need too long for so many");
+
+    public string WhyBought =>
+        $"it takes {Wait} to sell, but {Counted} bring back {BackInTime / Math.Max(1m, Cost):0.#} times what it costs";
+}
+
 /// <param name="Target">Units held at which buying stops.</param>
 /// <param name="Ceiling">Units one last lot may carry the holding to.</param>
 /// <param name="FirstLot">The largest lot a position may be opened with.</param>

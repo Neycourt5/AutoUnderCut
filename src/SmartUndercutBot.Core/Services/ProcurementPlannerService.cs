@@ -533,12 +533,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                                 $"{item.Slots} of at most {lot.MaximumSlots} listings of it are taken"));
                         continue;
                     }
-                    if (lot.CoverageDays > 0 && !lot.Rule.PreferredStock && lot.OwnSalesPerDay > 0 &&
-                        lot.Order.Quantity > lot.OwnSalesPerDay * InventoryCoveragePolicy.FirstLotMaximumDays)
+                    if (lot.Long is { } tooLong && !tooLong.MayBeBought(market.Held, policy.AllStockKnown))
                     {
-                        if (explain)
-                            notes.Add(Describe(lot.AsScored(), false,
-                                $"would take about {lot.Order.Quantity / lot.OwnSalesPerDay:N0} days to sell at our pace"));
+                        if (explain) notes.Add(Describe(lot.AsScored(), false, tooLong.WhyNot(market.Held, policy.AllStockKnown)));
                         continue;
                     }
                     if (lot.CoverageDays > 0)
@@ -547,6 +544,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                         {
                             if (explain)
                                 notes.Add(Describe(lot.AsScored(), false,
+                                    lot.Long is { } tooMany ? tooMany.WhyNot(market.Held, policy.AllStockKnown) :
                                     lot.Order.SalesPerDay <= 0
                                         ? "too few sales to know how much of it is enough"
                                         : $"{InventoryCoveragePolicy.CoverageDays(market.Held, lot.OwnSalesPerDay):N1} days of it are held, and " +
@@ -602,7 +600,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             var filled = best.SlotsTaken;
             orders.Add(chosen with { Listings = filled });
             if (explain)
-                notes.Add(Describe(chosen, true, SelectionReason(chosen, best.CoverageDays)));
+                notes.Add(Describe(chosen, true, SelectionReason(chosen, best.CoverageDays, best.Long)));
             // Counted in the retainer listings the lot will fill, the unit owned
             // stock and the per-item limit are both measured in.
             tierSlots[best.Tier] = tierSlots.GetValueOrDefault(best.Tier) + best.TierSlots;
@@ -785,7 +783,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
                     held[key] = market = new(key, item, context.OwnedUnits.GetValueOrDefault(key),
                         context.WeeklyShareLimits.GetValueOrDefault(key));
                 }
-                lots[i] = new(order, context.Rules[order.ItemId], market, context.Policy);
+                lots[i] = new(order, context.Rules[order.ItemId], market, context.Policy, context.Gates.MinimumProfitPerSaleSlot);
             }
             markets = [.. held.Values];
         }
@@ -850,7 +848,8 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     /// One lot on offer. What no purchase changes is worked out once; the rest is what the
     /// lot was worth when it was last scored.
     /// </summary>
-    private sealed class Lot(ProcurementOrder order, ProcurementRule rule, HeldMarket market, ProcurementEconomicPolicy policy)
+    private sealed class Lot(
+        ProcurementOrder order, ProcurementRule rule, HeldMarket market, ProcurementEconomicPolicy policy, uint leastProfit)
     {
         public readonly ProcurementOrder Order = order;
         public readonly ProcurementRule Rule = rule;
@@ -862,6 +861,9 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         public readonly CoverageRoom Room = InventoryCoveragePolicy.RoomFor(order.SalesPerDay, order.CaptureShare,
             PortfolioPolicy.CoverageDaysFor(policy, rule, order), policy.OvershootDaysFor(order.Tier));
         public readonly int MaximumSlots = EffectiveMaximumSlots(policy, rule, order);
+        /// <summary>Set when it takes longer to sell than a first lot usually may.</summary>
+        public readonly LongLot? Long = PortfolioPolicy.LongLotOf(
+            policy, rule, order, order.Quantity, order.CapitalAtRisk, order.ExpectedNetProceeds, leastProfit);
         private readonly decimal weight = policy.ScoreWeightFor(order.Tier);
         private readonly int listingSize = ResaleStockPolicy.ListingQuantity(rule, rule.ItemName, order.TargetSalePrice);
         private readonly bool isOtherStock = !rule.PreferredStock && order.Tier != PortfolioTier.Steady;
@@ -880,13 +882,18 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
         /// </summary>
         public int Listings;
 
-        /// <summary>A high margin that also earns enough a day, until enough of it is held to make the next lot wait.</summary>
+        /// <summary>
+        /// A high margin that also earns enough a day, until enough of it is held to make the next lot
+        /// wait. Or one that has paid for itself several times over long before all of it is sold, and
+        /// has earned what makes its slots worth it by then.
+        /// </summary>
         public bool IsGoodDeal;
 
         /// <summary>Held to the part of the gil and the listings that other spare stock may take. A really good deal is not.</summary>
         public bool IsSpareStock => isOtherStock && !IsGoodDeal;
 
-        public decimal DaysToClear => PortfolioPolicy.MarginalDaysToClear(heldBefore, Order.Quantity, OwnSalesPerDay);
+        // Next to nothing of its line is in stock when a long lot is bought, and it counts for all its days.
+        public decimal DaysToClear => Long?.Days ?? PortfolioPolicy.MarginalDaysToClear(heldBefore, Order.Quantity, OwnSalesPerDay);
 
         /// <summary>
         /// What one more stack is worth right now: gil per day of committed capital given
@@ -925,7 +932,8 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             heldBefore = Market.Held;
             Listings = ListingSizePolicy.Count(Market.Bought + Order.Quantity, listingSize) -
                        ListingSizePolicy.Count(Market.Bought, listingSize);
-            IsGoodDeal = hasGoodMargin && policy.IsGoodDeal(Order.NetRoiPercent, Order.GilPerDayOver(DaysToClear) / ConcentrationSlots);
+            IsGoodDeal = hasGoodMargin && (Long is { } slow && policy.IsGoodDeal(slow) ||
+                policy.IsGoodDeal(Order.NetRoiPercent, Order.GilPerDayOver(DaysToClear) / ConcentrationSlots));
         }
 
         /// <summary>What it is worth where it was last placed.</summary>
@@ -1002,7 +1010,7 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
     /// <summary>Open retainer sale slots, and the bag slots left to carry lots home in.</summary>
     private readonly record struct SlotLimits(int SaleSlots, int InventorySlots);
 
-    private static string SelectionReason(ProcurementOrder order, decimal coverageDays)
+    private static string SelectionReason(ProcurementOrder order, decimal coverageDays, LongLot? longLot)
     {
         var basis = order.Tier switch
         {
@@ -1011,7 +1019,8 @@ public sealed class ProcurementPlannerService : IProcurementPlannerService
             PortfolioTier.Steady => "slow stock whose price has held for weeks",
             _ => "a small deal, and there is room for one",
         };
-        return coverageDays > 0
+        return longLot is { } slow ? $"{basis}; {slow.WhyBought}"
+            : coverageDays > 0
             ? $"{basis}; {order.InventoryCoverageDays:N1} days of it are held and {coverageDays:N1} are the most at its margin"
             : basis;
     }

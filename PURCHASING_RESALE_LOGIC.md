@@ -1,6 +1,6 @@
 # How it buys and sells
 
-The rules as of version 1.0.0.85, settings version 50. The code is the authority; the file
+The rules as of version 1.0.0.86, settings version 50. The code is the authority; the file
 names are given so each rule can be checked there. Earlier versions of this document are in the
 Git history.
 
@@ -109,6 +109,12 @@ days of what **your own listings** sell: units sold at home a day, times your sh
 - The last lot may go over by one day†. Steady sellers keep to a limit of their own (section 12).
 - **The first lot** of a line may be judged on the whole market's sales, or a thin market could
   never be entered. For lines that are not preferred it must still sell within ten days.
+- **One single lot may take longer than those ten days** if nothing of a line that is not preferred is in
+  stock. Ten days of your own sales then have to bring back three times what it costs, and earn the
+  25,000 gil† a lot has to earn. What sells later counts for nothing, and for food and potions
+  nothing after the end of their season does. The whole market has to buy as much within eleven days†,
+  ten for a steady seller. While "Check every retainer" is off, and before the first check, no such lot
+  is bought: nobody can tell what is still on sale.
 - **Listings:** at most 9† of one item, or up to 20 where a sale slot would stay empty (section 9). A
   lot that makes more than its item may have up at once only uses that many sale slots of the plan,
   and the rest waits in the bags. Preferred lines may be bought beyond the limit, into the bags, as
@@ -141,9 +147,11 @@ slot, and a fifth as many as there are slots on top (12 for 60). The comparison 
 a trip to that at once, at the prices it saw.
 
 **A really good deal** is exempt from that. It has a margin of 45%† or more, and earns at least 25,000
-gil† a day in every sale slot it fills, with the stock held in front of it counted. One of a preferred
-or secondary line also comes along when a trip brings home as many listings as it may already. All
-other limits still hold for it, such as the one of the opportunistic tier.
+gil† a day in every sale slot it fills, with the stock held in front of it counted. Or it is the single
+lot of section 5 that takes longer than ten days to sell, if those days earn 25,000 gil† for every sale
+slot it fills, and for four of them at least.
+A deal of a preferred or secondary line also comes along when a trip brings home as many listings as it
+may already. All other limits still hold for it, such as the one of the opportunistic tier.
 
 **What waits in the bags** is what is in them now. Bought stock that you use, or put on a retainer
 yourself, stops counting within seconds, as soon as no trip or retainer check is running.
@@ -274,7 +282,9 @@ Right before each purchase all of this is checked on the live listing:
   tax the game shows for this very listing;
 - the gil, the gil kept back and the free bag slots allow it.
 
-If only the profit of this one listing is too small, the next one on the board is tried.
+If the item is fine and only this one listing is not, the next one on the board is tried: when its
+profit is too small, when it would take too long to sell (section 5), or when it stands where a
+really good deal of that kind was planned, is none by itself, and there is no room left for other goods.
 
 **After it is sent**, the item has to arrive in the bags within 30 seconds.
 
@@ -316,13 +326,16 @@ gil, or the worth you set†. It is never larger than what buyers at home take: 
 every other day must have been half that size or more. Three lines have a least size: 4 for Command
 Materia XI, 3 for Command Materia XII and 5 for Mason's Abrasive.
 
-- Food and potions are only listed in full listings, and 100† of each stay in the bags.
+- The gemdraughts, Caramel Popcorn and Popoto Potage are only listed in full listings, and 100† of
+  each stay in the bags.
 - Lines that were added on their own never sell stock you already had.
 
 **What goes into an open slot.** Every item first gets the full listings its limit allows, best earner
-first. Only slots that would then stay empty take something else, whichever earns most a day:
+first. What is left over is one more if it is worth 50,000 gil, except of food and potions. Only slots
+that would then stay empty take something else, whichever earns most a day:
 
-- What is left of an item, though it is less than a full listing. Food and potions wait for more.
+- What is left of an item otherwise. The gemdraughts, Caramel Popcorn and Popoto Potage always wait
+  for a full listing.
 - One more listing of an item that already has its 9†, up to 20. Your own sales should clear it and
   everything of it that is up within two weeks, because it is not taken down again for something
   better. For steady sellers, which usually have one, it is within one week.
@@ -370,10 +383,11 @@ averaged in, and it is cleared when the last tracked unit is sold.
 - A sale needs proof: a listing that is gone and whose exact proceeds are in the retainer's gil
   (`SaleReconciler`), or the game's own message. Where both exist the gil decides which stack was
   meant, so two retainers selling the same line a gil apart are not mixed up.
-- A listing that is gone gets three visits for its gil to show up. After that it counts as taken
-  down. One you take down yourself can very rarely pass for a sale, if another just like it sold.
-- Gil you take out of a retainer yourself does not hide later sales. If you take it out before a
-  check has seen it, those sales are missing unless the game announced them.
+- A listing that is gone gets three visits for its gil to show up on the retainer. After that only
+  your wallet can still prove it, until all stock has been counted twice without it. Then it counts as
+  taken down. One you take down yourself can very rarely pass for a sale, if another just like it sold.
+- Gil you take out of a retainer yourself does not hide later sales. Sales whose gil you took before a
+  check saw it are looked for in your wallet (below).
 - Gil that no listing explains is shown as that after three visits, and does not hide the sales
   after it. It happens when a city changes its fee and sales from before and after the change are
   found at the same visit, or when a listing goes up and sells between two visits.
@@ -432,7 +446,8 @@ a time, unless a slot would stay empty (section 9). A second one may wait in the
 several at once, or if more than two a day are sold singly. What is left over of a lot follows its
 listing, however little it is. For goods
 that are bought singly, 20% of the sales are expected to be ours until our own record says otherwise:
-that is what single listings of other sellers won. A first lot must sell within ten days.
+that is what single listings of other sellers won. A first lot must sell within ten days, with the one
+exception of section 5.
 Together these goods take 25%† of a trip's gil, 25%† of all gil and stock taken together, and 25%† of
 the sale slots, 15 of 60. Each of these goods counts once there, even if a second listing of it fills an
 empty slot. Stock waiting in the bags does not count as slots.
@@ -491,7 +506,7 @@ One file for each session in `pluginConfigs/SmartUndercutBot/logs`. Useful words
 |---|---|
 | `TARGETED TRIP`, `SURVEY`, `FULL CIRCUIT`, `STAYING HOME`, `ROUTE CHANGED` | Trip decisions and why |
 | `SKIPPED BUY` | A planned purchase that was not made, with the reason |
-| `PASSED OVER` | A listing that would earn too little by itself. The next one on the board is tried |
+| `PASSED OVER` | A listing that is not worth buying although its item is, with the reason. The next one on the board is tried |
 | `PURCHASED`, `LISTING LOST`, `PURCHASE NOT COMPLETED`, `PURCHASE OUTCOME UNKNOWN` | What became of a purchase |
 | `GIL WITHOUT A PURCHASE` | A trip on which more gil went than its purchases and travel explain |
 | `UNATTENDED RECOVERY` | A fresh start after a problem, and which one |

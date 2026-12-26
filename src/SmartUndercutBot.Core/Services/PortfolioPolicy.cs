@@ -95,6 +95,32 @@ public static class PortfolioPolicy
     }
 
     /// <summary>
+    /// The lot as one that takes longer to sell than a first lot usually may, or null. Preferred
+    /// lines are stocked as deep as their margin allows, and are not measured by this.
+    /// </summary>
+    /// <param name="quantity">Units of the lot that is really on offer, which may be another than the one planned.</param>
+    /// <param name="cost">What it costs, the buyer tax included.</param>
+    /// <param name="proceeds">What all of it brings in at home, after the seller fee.</param>
+    public static LongLot? LongLotOf(ProcurementEconomicPolicy policy, ProcurementRule rule, ProcurementOrder order,
+        uint quantity, ulong cost, decimal proceeds, uint leastProfit)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        ArgumentNullException.ThrowIfNull(order);
+        if (rule.PreferredStock || order.OwnSalesPerDay <= 0 ||
+            quantity <= order.OwnSalesPerDay * InventoryCoveragePolicy.FirstLotMaximumDays)
+            return null;
+        // A class of stock without days of its own is limited by its part of the week's sales instead.
+        if (CoverageDaysFor(policy, rule, order, FeeModel.NetRoiPercent((ulong)Math.Max(0m, proceeds), cost)) <= 0)
+            return null;
+        // Goods that sell in small listings take several slots at once, each for all that time.
+        var listings = Math.Clamp(ListingSizePolicy.Count(quantity, ResaleStockPolicy.ListingQuantity(rule, rule.ItemName, order.TargetSalePrice)),
+            1, Math.Max(1, policy.EmergencyMaximumSlotsPerItem));
+        return new(quantity, order.OwnSalesPerDay, cost, proceeds, rule.Consumable
+            ? Math.Min(InventoryCoveragePolicy.FirstLotMaximumDays, policy.MaximumConsumableCoverageDays)
+            : InventoryCoveragePolicy.FirstLotMaximumDays, leastProfit, listings);
+    }
+
+    /// <summary>
     /// The bar for one lot: <paramref name="usual"/>, or the lower one the player allowed
     /// for stock that is expected to be sold again within a day.
     /// </summary>

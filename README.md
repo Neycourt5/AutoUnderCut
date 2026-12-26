@@ -51,11 +51,19 @@ Start repeats this until you stop it:
   day and a half of stock is bought at the usual margin, and only half a day while plenty waits in
   your bags. Every further day takes 10 points more, and nothing is bought past ten days. So the
   fuller your bags are, the better an offer has to be.
+- There is one exception to the ten days. Of an item that is not one of your preferred lines, and
+  that you have none of, a single lot may take longer to sell if ten days of sales bring back at
+  least three times what it cost, and earn the 25,000 gil of a lot. It is then paid for even if the
+  price falls to a third. Once so much waits in your bags that only really good deals of other goods
+  are bought, those days have to earn at least 100,000 gil, or 25,000 for every listing it fills if
+  that is more, because its slots would earn something with that too. Steady sellers have sale slots
+  of their own, so for them the 25,000 gil of a lot are always enough.
 - Your share of each market is measured from your sales. Until then 30% is assumed.
 - At most 9 listings of one item are up, or as many as 20 where a sale slot would stay empty.
 - Once your bags can fill every open slot, other goods than your preferred lines get little of your
   gil. A really good deal still gets what it needs: a margin of 45% or more on something that sells
-  soon. The limits for goods that sell little and for steady sellers still hold.
+  soon, or the single lot described above. The limits for goods that sell little and for steady
+  sellers still hold.
 - Lots are ranked by the gil they should earn per day, so a quick modest sale beats a slow
   large one.
 

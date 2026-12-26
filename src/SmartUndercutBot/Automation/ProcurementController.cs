@@ -1912,15 +1912,16 @@ public sealed partial class ProcurementController : IDisposable
             }
             // This is the most common skip, so say what the board actually held
             // rather than only that nothing qualified.
-            var seen = market.ReadLiveListings(currentOrder.ItemId)
-                .Where(x => x.IsHighQuality == currentOrder.IsHighQuality)
-                .OrderBy(x => x.PricePerUnit)
-                .ToArray();
+            var shown = market.ReadLiveListings(currentOrder.ItemId)
+                .Where(x => x.IsHighQuality == currentOrder.IsHighQuality).ToArray();
+            // Those bought, refused or passed over before are named in lines of their own.
+            var seen = shown.Where(x => !excludedListingIds.Contains(x.ListingId)).OrderBy(x => x.PricePerUnit).ToArray();
+            var other = seen.Length < shown.Length ? "other " : string.Empty;
             var cheapest = seen.FirstOrDefault();
             SkipCurrentOrder(
-                $"SKIPPED BUY {currentOrder.ItemName}: no live listing matched the plan. " +
+                $"SKIPPED BUY {currentOrder.ItemName}: no {other}live listing matched the plan. " +
                 $"Wanted up to {currentOrder.MaximumAcceptableUnitPrice:N0} gil each for at most " +
-                $"{currentOrder.Quantity} unit(s); the board showed {seen.Length} matching-quality listing(s)" +
+                $"{currentOrder.Quantity} unit(s); the board showed {seen.Length} {other}matching-quality listing(s)" +
                 (cheapest is null
                     ? "."
                     : $", cheapest {cheapest.PricePerUnit:N0} gil x{cheapest.Quantity}."));
@@ -1941,6 +1942,16 @@ public sealed partial class ProcurementController : IDisposable
             x.IsHighQuality == live.IsHighQuality).Sum(x => (long)x.Quantity);
         var expectedNetProceeds = (decimal)configuration.Current.Fees.NetProceeds(currentOrder.TargetSalePrice, live.Quantity);
         var margin = FeeModel.NetRoiPercent((ulong)expectedNetProceeds, totalCost);
+        // A lot in place of the planned one may take weeks to sell. Without paying for itself long before,
+        // or while some of the item is left, it is not bought, and the next one on the board is looked at.
+        var leastProfit = configuration.Current.ProcurementMinimumProfitPerSaleSlot;
+        var policy = PolicyFor(currentOrder);
+        var longLot = PortfolioPolicy.LongLotOf(policy, rule, currentOrder, live.Quantity, totalCost, expectedNetProceeds, leastProfit);
+        if (longLot is { } tooLong && !tooLong.MayBeBought(ownedUnits, policy.AllStockKnown))
+        {
+            PassOver(currentOrder, live, $"it {tooLong.WhyNot(ownedUnits, policy.AllStockKnown)}");
+            return;
+        }
         if (WhyNoMore(currentOrder, live.Quantity, margin, ownedUnits) is { } full)
         {
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: {full}");
@@ -1955,13 +1966,10 @@ public sealed partial class ProcurementController : IDisposable
         // The planned lot may be gone and a smaller one in its place. It still takes a trip to
         // the retainer and a sale of its own, so it is held to the same least profit. The next
         // one on the board may be as good as what was planned.
-        if (expectedNetProceeds - totalCost < configuration.Current.ProcurementMinimumProfitPerSaleSlot)
+        if (expectedNetProceeds - totalCost < leastProfit)
         {
-            log.Add(AutomationLogLevel.Information, $"PASSED OVER {currentOrder.ItemName} x{live.Quantity} on {WorldName}: it would earn " +
-                $"{Math.Max(0, expectedNetProceeds - totalCost):N0} gil, and a lot has to earn {configuration.Current.ProcurementMinimumProfitPerSaleSlot:N0}.");
-            // Kept for the next lot too, whose search starts with a new list.
-            goneListingIds.Add((WorldName, live.ListingId));
-            excludedListingIds.Add(live.ListingId);
+            PassOver(currentOrder, live,
+                $"it would earn {Math.Max(0, expectedNetProceeds - totalCost):N0} gil, and a lot has to earn {leastProfit:N0}");
             return;
         }
         if (HasNoRoomFor(currentOrder) ||
@@ -1990,11 +1998,20 @@ public sealed partial class ProcurementController : IDisposable
         var gilPerDay = PortfolioPolicy.MarginalGilPerDay((uint)Math.Clamp(expectedNetProceeds - totalCost, 0m, uint.MaxValue),
             ownedUnits, live.Quantity, currentOrder.OwnSalesPerDay) / ListingSizePolicy.Count(live.Quantity,
             ResaleStockPolicy.ListingQuantity(rule, currentOrder.ItemName, currentOrder.TargetSalePrice));
-        if (!IsBuyingComparedDeals && !IsPreferredStock(currentOrder.ItemId) && !Economics.IsGoodDeal(margin, gilPerDay) &&
+        // A lot that takes weeks may come along as a really good deal. Another one that stands in its place has
+        // to be one by itself, or to find room like any other. The equal one may stand right behind it.
+        var isGoodLongLot = longLot is { } slow && policy.IsGoodDeal(slow);
+        var standsIn = !rule.Steady && PortfolioPolicy.LongLotOf(policy, rule, currentOrder, currentOrder.Quantity,
+            currentOrder.CapitalAtRisk, currentOrder.ExpectedNetProceeds, leastProfit) is { } plannedLot && policy.IsGoodDeal(plannedLot);
+        if ((!IsBuyingComparedDeals || standsIn) && !IsPreferredStock(currentOrder.ItemId) &&
+            !Economics.IsGoodDeal(margin, isGoodLongLot ? decimal.MaxValue : gilPerDay) &&
             (OrdinaryPurchaseSlots() <= 0 ? ProcurementPlannerService.NoListingForOtherGoods(0)
                 : totalCost > NonPreferredSpendableGil() ? ProcurementPlannerService.NoGilForOtherGoods : null) is { } limit)
         {
-            SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: {limit}.");
+            if (standsIn)
+                PassOver(currentOrder, live, limit);
+            else
+                SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: {limit}.");
             return;
         }
         if (AwaitsAnswerToLastRequest())
@@ -2033,6 +2050,15 @@ public sealed partial class ProcurementController : IDisposable
             SkipCurrentOrder($"SKIPPED BUY {currentOrder.ItemName}: the live purchase request was rejected.");
             return;
         }
+    }
+
+    /// <summary>Leave this lot where it is and look at the next one on the board.</summary>
+    private void PassOver(ProcurementOrder order, LivePurchaseListing live, string why)
+    {
+        log.Add(AutomationLogLevel.Information, $"PASSED OVER {order.ItemName} x{live.Quantity} on {WorldName}: {why}.");
+        // Kept for the next lot too, whose search starts with a new list.
+        goneListingIds.Add((WorldName, live.ListingId));
+        excludedListingIds.Add(live.ListingId);
     }
 
     private void PollPurchase()

@@ -11,10 +11,11 @@ namespace SmartUndercutBot.Core.Services;
 /// <param name="FillerDays">
 /// The days within which a listing past the usual ones has to sell (<see cref="ResaleStockPolicy.FillerDays"/>). Zero for no such listing.
 /// </param>
+/// <param name="WaitsForMore">Food and potions, those without whole listings too: a leftover only goes where a slot would stay empty.</param>
 public sealed record BagLine(
     uint ItemId, bool IsHighQuality, IReadOnlyList<uint> BagStacks, uint Surplus, int Size, int SlotsLeft,
     uint UnitPrice, decimal OwnUnitsPerDay, ulong UnitsListed, bool FullOnly, bool ListsLeftovers,
-    int ListingsUp = 0, decimal FillerDays = 0m);
+    int ListingsUp = 0, decimal FillerDays = 0m, bool WaitsForMore = false);
 
 /// <param name="Listings">Listings to make, the last of them smaller when units are left over.</param>
 /// <param name="Units">Units in them together.</param>
@@ -32,10 +33,10 @@ public static class BagListingPolicy
     public const int MostListingsToFillSlots = 20;
 
     /// <summary>
-    /// The listings that go up now. Every item first gets the whole listings its usual limit
-    /// allows. Slots that would then still stand empty take whatever brings in most a day:
-    /// a leftover that is less than a listing, or one more listing of an item that already
-    /// has its usual number.
+    /// The listings that go up now. Every item first gets the whole listings its usual limit allows, and
+    /// one more of what is left when that is worth a slot by itself (not of food and potions). Slots that
+    /// would then still stand empty take whatever brings in most a day: a smaller leftover, or one more
+    /// listing of an item that already has its usual number.
     /// </summary>
     public static IReadOnlyList<BagListings> Choose(IReadOnlyList<BagLine> lines, int freeSlots)
     {
@@ -107,7 +108,10 @@ public static class BagListingPolicy
         {
             while (!AtLimit && Available >= size)
                 Take(NextWhole);
-            if (Line.ListsLeftovers && Rest is > 0 and var rest)
+            // What is worth a slot by itself does not wait for one that nothing else wants: the second half of a
+            // lot, once a restart has made nobody remember that it was bought as one. Food and potions wait for more.
+            if (Rest is > 0 and var rest && (Line.ListsLeftovers ||
+                    !Line.FullOnly && !Line.WaitsForMore && (ulong)rest * Line.UnitPrice >= ListingSizePolicy.MinimumTargetValue))
                 Take(rest);
         }
 

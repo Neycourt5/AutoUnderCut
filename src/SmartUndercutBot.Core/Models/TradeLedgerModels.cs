@@ -165,6 +165,8 @@ public sealed record TrackedListing
     public DateTimeOffset? LastSeenAt { get; set; }
     /// <summary>Visits since it disappeared without anything showing that it was paid for.</summary>
     public int VisitsUnpaid { get; set; }
+    /// <summary>Complete counts of all stock since it disappeared.</summary>
+    public int CountsGone { get; set; }
 
     public bool SameStack(TrackedListing other) => ItemId == other.ItemId &&
         IsHighQuality == other.IsHighQuality && Quantity == other.Quantity;
@@ -174,6 +176,8 @@ public sealed record TrackedListing
 public sealed record RetainerState
 {
     public DateTimeOffset At { get; set; }
+    /// <summary>When the last visit to it began. What it shows is not older than that.</summary>
+    public DateTimeOffset OpenedAt { get; set; }
     public uint TownId { get; set; }
     /// <summary>
     /// The gil the retainer should hold according to the sales already recorded. Can be
@@ -183,6 +187,11 @@ public sealed record RetainerState
     public List<TrackedListing> Listings { get; set; } = [];
     /// <summary>Listings that disappeared while nothing yet shows they were paid for.</summary>
     public List<TrackedListing> Unpaid { get; set; } = [];
+    /// <summary>
+    /// Those the retainer was not paid for in its few visits. The player may have taken the gil
+    /// off it, which only the wallet shows, and only once all stock has been counted twice.
+    /// </summary>
+    public List<TrackedListing> OpenForWallet { get; set; } = [];
     /// <summary>Visits in a row that left some of the gil unexplained.</summary>
     public int UnsettledVisits { get; set; }
     /// <summary>Complete checks of all retainers in a row that did not come by this one.</summary>
@@ -213,8 +222,9 @@ public sealed record MoneyLook
 /// <summary>Stock the last count wrote off, kept until the next one in case its sale is proven.</summary>
 public sealed record WriteOff
 {
-    /// <summary>The count before the one that first missed it. A stack seen after that is still there or left later.</summary>
-    public DateTimeOffset LastThere { get; set; }
+    /// <summary>Only in files from before v1.0.0.86: the count before the one that first missed what is in here.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? LastThere { get; set; }
     public string Day { get; set; } = string.Empty;
     public List<CostLot> Lots { get; set; } = [];
 }
@@ -223,7 +233,11 @@ public sealed record WriteOff
 /// <param name="RetainerId">Whose sale it was, when only one retainer had such a stack; otherwise zero.</param>
 /// <param name="TownId">The city it was sold in, or zero when that was not said.</param>
 public sealed record OpenSaleMessage(DateTimeOffset At, uint ItemId, bool IsHighQuality, uint Quantity, ulong GilAfterFees,
-    ulong RetainerId = 0, uint TownId = 0);
+    ulong RetainerId = 0, uint TownId = 0)
+{
+    /// <summary>The first complete count that found nothing of its gil, although its retainer had been opened after it.</summary>
+    public DateTimeOffset? MissedAt { get; init; }
+}
 
 /// <summary>A seller fee the game has shown, and for how long to believe it.</summary>
 /// <param name="FromWindow">
