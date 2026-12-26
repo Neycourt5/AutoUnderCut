@@ -4,12 +4,12 @@
 
 ## What the first live session showed
 
-- **The slots.** The first check recorded 18 sales, collected 2.26 million gil and filled all 60 from the bags. After that it was 60 of 60 except for three minutes in which one buyer took five listings, one slot that nothing was allowed to fill for a quarter of an hour, and 14 seconds at noon.
+- **The slots.** The first check recorded 18 sales, collected 2.26 million gil and filled all 60 from the bags. Until two o'clock it was 60 of 60 except for three minutes in which one buyer took five listings, one slot that nothing was allowed to fill for a quarter of an hour, and 14 seconds at noon. In the afternoon ten slots stood open for up to three minutes after a sale, and one for a quarter of an hour while a trip was out.
 - **The first trip bought too much at a thin margin.** Popcorn had its 20 listings, and nothing else in the bags could take the one open slot. That switched "enough stock" off although 56 listings waited. The plan had chosen 8 stacks of a potion at 24%, and on that board 14 were bought, because buying past the plan only asks how many days of stock are held. 55 Command Materia XI at 81% were refused in the same plan, since the potions had filled the listings of the trip, with four million gil left over.
 - **The second trip** left with 4.0 million gil, took three really good deals for 433,860 and came home. That is what was wanted.
 - **Three more in the afternoon.** One toured four worlds for their prices, with 76 listings waiting, and brought one lot of a dye for 259,875 gil. The next took two good deals for 335,816 in six minutes. On the last the player pressed Stop and went on by hand.
-- **The game crashed** two minutes after the first check, in the graphics driver through ReShade and not through the plugin, as on 23 December. The books on disk were up to a minute old, and two sales worth 474,784 gil could not be told any more. They stay gil that no listing explains, and that day's profit stays 170,389 too low.
-- **The net worth graph** rose by 474,702 in the evening of 24 December, which never happened. Stock whose cost is not on record had sold unseen, and the points before counted it for nothing.
+- **The game crashed** seconds after the slots were full, in the graphics driver through ReShade and not through the plugin, as on 23 December. The books on disk were up to a minute old, and two sales worth 474,784 gil could not be told any more. They stay gil that no listing explains, and that day's profit stays 170,389 too low.
+- **The net worth graph** rose by 868,000 in the evening of 24 December, and 474,702 of that never happened. Stock whose cost is not on record had sold unseen, and the points before counted it for nothing.
 - Every other gil of the day has its place, no price went under its cost, the settings upgrade changed what it was meant to, and the plugin logged no warning and no error.
 
 ## What was done
@@ -31,17 +31,21 @@
 - [x] O. The hour between two looks for deals counts from the last trip, also when the game was started since. The log says when the next one is due.
 - [x] P. A listing that an earlier look had queued, and that nothing allows any more, is forgotten. It went on counting as one that fills an open slot, and trips waited for it.
 - [x] Q. The net worth graph also gets its points where retainers are checked one at a time.
-- [x] R. A plan of more than 24 lots is no longer tried again without each of them. With everything abroad a third cheaper that took half a second of the game's own thread, every minute. At the player's prices a plan takes 11 to 49 milliseconds, as before.
+- [x] R. A plan of more than 24 lots, or than the trip has listings for where that is more, is no longer tried again without each of them. With everything abroad a third cheaper that took half a second of the game's own thread, every minute. At the player's prices a plan takes 11 to 49 milliseconds, as before.
+- [x] S. **Our share of a market is worked out again as soon as the retainers were read.** For up to five minutes after a start it went by listings half as large as ours are, and came out up to twice too high. In a replay the first trip then took four lots of a dye where one is right. And on the way to another world, where the bags cannot be read, the size of our listings stays what it was. It used to be worked out without them, for up to a minute after arriving.
+- [x] T. **What lies in the bags is valued at what it sells for**, also where few others are up. Half a day of sales is passed over when stock is valued, and with fewer than that on the board only the dear offers were left: 963 potions stood at 3,446 gil each that sell at 2,077. "Should bring" and the gray line were 1.3 million gil too high.
+- [x] U. **The number of units you keep counts at once.** Listings that an earlier look had prepared still went by the old one, so after it was raised some of what was to be kept went up. The same goes for a line that is added while the bags hold some of it.
 
-Settings stay at version 50. No margin, limit or price rule changed.
+Settings stay at version 50. None of the player's settings for margins, limits and prices changed.
 
 ## Validation
 
-- [x] NNN tests pass, NNN more than for v1.0.0.84. The Release build has no warnings.
+- [x] 1,476 tests pass, 67 more than for v1.0.0.84. The Release build has no warnings.
 - [x] Three readers went through the log, books and saved files of that session, and a fourth tried to prove them wrong.
 - [x] Simulator with December's markets, nine situations with eight seeds each, against v1.0.0.84 as it really buys: the same profit (+0.5% ±1.2, better in 36 of 72 pairs), with 37% less popcorn and 17% fewer potions in the bags, and 16.4 instead of 14.4 million gil at hand. Of the gil spent, 0.9 instead of 4.2% went into more of the same at a thin margin.
-- [x] NNN review
-- [x] The rebuilt net worth was tried on a copy of the player's own books. The points up to 21:36 on 24 December rise by 474,702, no other point changes, and the jump is gone.
+- [x] Seven reviewers went over the changes while they were made. Five fresh ones then took the finished commit apart, and a sixth tried to prove them wrong. They replayed that day's trips, played 244 long evenings with crashes, refusals and a player who meddles, changed 36 single things to see whether a test notices, read every changed line and checked every text against the log. What held up is S to U, the net worth in the minutes after a sale, and tests for what no test had noticed.
+- [x] After those repairs 96 more such evenings, with 1,472 trips and 246 crashes, went without a fault. Each repair was taken out once, and a test noticed every time.
+- [x] The rebuilt net worth was tried on a copy of the player's own books. The points up to 21:36 on 24 December rise by 474,702, no other point changes, and the step at 21:49 shrinks from 868,000 to 393,000, which is what sold while the game was off.
 - [x] The changed parts of the dashboard were drawn without the game.
 - [ ] Not run in the game yet. What to look for is under "To look at in the first live session" below.
 
@@ -49,13 +53,14 @@ Settings stay at version 50. No margin, limit or price rule changed.
 
 - **A better margin for every lot while plenty waits**, instead of fewer days: 10 points cost 2 to 4% of the profit in the simulator and 25 points 8 to 11%, because a line that had sold out stayed away.
 - **One lot that takes longer than ten days to sell** when what sells by then pays for it several times over. 96 Craftsman's Cunning Materia XII for 42,840 gil were refused twice that day, worth about 277,000 gil of profit within ten days. The ten days are the player's own limit, so the choice is theirs.
+- **Good deals without a single preferred or slow line that may be bought.** With full shelves and a dozen listings waiting the plan has no room at all then, and nothing is bought until fewer wait. That is as before, and it is not this player's setup.
 - **Holding the extra listings back while a trip is out**, so that better goods find an open slot at once: 35,000 to 40,000 gil, once, and nothing in the simulator. Slots would stand open for it.
 - **Booking the two lost sales by guesswork.** The books only take what the gil proves.
 - **Which units a sale takes first.** The books take the oldest, which are the player's own when they held some of a potion before the first purchase. The bought ones then count as those that are kept, so the first sale of such a line shows too little profit, once: about 45,000 gil for one stack.
 
 ## Publication
 
-- [ ] NNN
+- [ ] Release v1.0.0.85 and verify the public download.
 
 # Completed: full slots first, gil kept for good deals, and a net worth graph (v1.0.0.84)
 
@@ -413,7 +418,8 @@ New in v1.0.0.85:
 - `LEAVING with` ends with "With so much waiting, only 0.5 days of a preferred line are bought at its usual margin" when six listings or more wait. Then `PURCHASED` should show few potions and little popcorn at 20 to 30%.
 - That the piles get smaller over some days, and that a trip buys ordinary stock again once fewer than six listings wait, without a slot staying open in between.
 - `PASSED OVER`: only for lots that are too small, and that the full lot behind them is bought.
-- The net worth graph after the update: the points of 22 to 24 December move up by about 475,000 and the rise on the evening of the 24th is gone. Everything since stays as it was.
+- The net worth graph after the update: the points of 22 to 24 December move up by about 475,000, and the step on the evening of the 24th shrinks from 868,000 to 393,000. Everything since stays as it was.
+- "Should bring" under Stock and the gray line under Results > Wealth: lower than before by what the potions in the bags were valued too high, once.
 
 Seen on 25 December with v1.0.0.84: the settings upgrade, 60 of 60, a graph that stays level through a trip and moves with a sale. Still open of it:
 
